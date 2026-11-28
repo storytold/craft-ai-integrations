@@ -69,6 +69,37 @@ fn listing_apps_starts_nothing() {
 }
 
 #[test]
+fn gateway_distinguishes_disabled_access_from_an_empty_app_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let (apps, notes) = registry::discover_in(dir.path());
+    let on = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let switch = on.clone();
+    let hub = Hub::with_connector(apps, notes, Box::new(|_| Err("unexpected launch".into())))
+        .with_switch(Box::new(move || switch.load(Ordering::SeqCst)));
+
+    let disabled = tools::call(&hub, LIST_APPS, &json!({})).unwrap();
+    assert_eq!(disabled["isError"], true);
+    assert!(
+        disabled["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("If the AI agents settings are available")
+    );
+
+    craft_ai_agents::write(dir.path(), &[]).unwrap();
+    on.store(true, Ordering::SeqCst);
+    let (apps, notes) = registry::discover_in(dir.path());
+    let fresh = Hub::with_connector(apps, notes, Box::new(|_| Err("unexpected launch".into())));
+    for hub in [&hub, &fresh] {
+        let listed = text(&tools::call(hub, LIST_APPS, &json!({})).unwrap());
+        assert_eq!(listed["apps"], json!([]));
+        let note = listed["notes"][0].as_str().unwrap();
+        assert!(note.contains("No Craft app is available"), "{note}");
+        assert!(!note.contains("turned off"), "{note}");
+    }
+}
+
+#[test]
 fn find_in_one_app_starts_only_that_app_and_caches_its_tools() {
     let starts = Arc::new(AtomicUsize::new(0));
     let h = hub(starts.clone());
@@ -237,15 +268,14 @@ fn a_dead_connection_is_replaced() {
 }
 
 #[test]
-fn no_apps_says_how_to_turn_them_on() {
+fn no_apps_explains_how_to_find_a_reachable_app() {
     let h = Hub::with_connector(vec![], vec![], Box::new(|_| Err("unused".into())));
     let out = tools::call(&h, CALL_TOOL, &json!({"app": "photocraft", "tool": "x"})).unwrap();
-    assert!(
-        out["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("ArtCraft Launcher")
-    );
+    assert_eq!(out["isError"], true);
+    let note = out["content"][0]["text"].as_str().unwrap();
+    assert!(note.contains("command-line tool"), "{note}");
+    assert!(note.contains("photocraft"), "{note}");
+    assert!(!note.contains("turned off"), "{note}");
 }
 
 #[test]
