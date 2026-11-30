@@ -54,7 +54,6 @@ const MESSAGE_KEYS: &[&str] = &["role", "content", "name", "tool_calls", "tool_c
 #[derive(Debug)]
 pub(crate) struct ChatPlan {
     pub body: Value,
-    pub stream: bool,
     pub structured: bool,
     /// The request carried turns: the caller wants the whole reply back.
     pub conversation: bool,
@@ -147,7 +146,6 @@ pub(crate) fn plan(model: &str, req: &Request) -> Result<ChatPlan, AiError> {
     }
     Ok(ChatPlan {
         body: Value::Object(body),
-        stream: req.stream,
         structured: req.params.contains_key("response_format"),
         conversation,
     })

@@ -267,6 +267,7 @@ impl Transport {
             if u64::try_from(read).unwrap_or(u64::MAX) > MAX_BODY_BYTES {
                 return Err("the reply is too large to read".into());
             }
+            jobs::note_reply_streamed(false);
             return Ok(HttpResponse {
                 status,
                 headers,
@@ -276,6 +277,7 @@ impl Transport {
         let assembled = stream::assemble(BufReader::new(body), &mut jobs::emit_text, &|| {
             jobs::sink_stopped()
         })?;
+        jobs::note_reply_streamed(true);
         Ok(HttpResponse {
             status,
             headers,

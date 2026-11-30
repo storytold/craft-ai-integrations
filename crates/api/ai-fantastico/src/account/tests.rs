@@ -352,6 +352,60 @@ fn moderation_is_not_reminted_and_keeps_its_name() {
     assert_eq!(log.lock().unwrap().len(), 2);
 }
 
+/// A refusal whose message echoes the credentials it was sent returns neither the account key nor
+/// any runtime key, the one replaced by a new mint included.
+#[test]
+fn a_refusal_that_echoes_its_credential_returns_no_key() {
+    let refusal = |status: u16, error_type: &str, message: &str| {
+        res(
+            status,
+            json!({"error": {"code": status, "message": message, "metadata": {"error_type": error_type}}}),
+        )
+    };
+    let (mut c, _) = client(vec![
+        ("/edge/key", mint(5.0, "r1")),
+        (
+            "/chat/completions",
+            refusal(
+                403,
+                "permission_denied",
+                "Bearer rk-r1 (account ck-fant-abc) may not use this model",
+            ),
+        ),
+    ]);
+    let e = c.chat_completion(&ask()).unwrap_err();
+    assert!(
+        !e.message.contains("rk-r1") && !e.message.contains("ck-fant-abc"),
+        "{}",
+        e.message
+    );
+    assert!(
+        e.message.contains("may not use this model"),
+        "{}",
+        e.message
+    );
+
+    // Refused once (the key is replaced), then refused again naming both keys.
+    let (mut c, _) = client(vec![
+        ("/edge/key", mint(5.0, "r1")),
+        (
+            "/chat/completions",
+            refusal(401, "authentication", "rk-r1 is not valid"),
+        ),
+        ("/edge/key", mint(5.0, "r2")),
+        (
+            "/chat/completions",
+            refusal(403, "permission_denied", "rk-r1 and rk-r2 are refused"),
+        ),
+    ]);
+    let e = c.chat_completion(&ask()).unwrap_err();
+    assert!(
+        !e.message.contains("rk-r1") && !e.message.contains("rk-r2"),
+        "{}",
+        e.message
+    );
+}
+
 #[test]
 fn rate_limits_are_retried_with_backoff_then_named() {
     let mut limited = provider_err(429, Some("rate_limit_exceeded"));

@@ -482,6 +482,32 @@ impl Account {
     /// - `TIMEOUT` when the budget ran out before a request could be sent.
     /// - `NETWORK_ERROR` or `INVALID_RESPONSE` for transport and protocol failures.
     pub fn chat_completion(&mut self, request: &Value) -> Result<Value, Error> {
+        let mut used = Vec::new();
+        let result = self.complete(request, &mut used);
+        // A provider's refusal may echo the credential it was sent. Every runtime key this call
+        // used (the one replaced by a new mint too) and the account key are scrubbed here, while
+        // this layer still holds them, before the error goes anywhere else.
+        result.map_err(|e| {
+            let mut secrets: Vec<&SecretString> = used.iter().collect();
+            secrets.push(&self.key);
+            Error {
+                message: craft_ai_core::secret::redact(&e.message, &secrets),
+                ..e
+            }
+        })
+    }
+
+    /// The runtime key in hand, added to `used` once.
+    fn note_runtime_key(&self, used: &mut Vec<SecretString>) {
+        if let Some(k) = &self.runtime
+            && !used.iter().any(|u| u.expose() == k.secret.expose())
+        {
+            used.push(k.secret.clone());
+        }
+    }
+
+    /// [`Self::chat_completion`]'s work; `used` collects every runtime key it spends.
+    fn complete(&mut self, request: &Value, used: &mut Vec<SecretString>) -> Result<Value, Error> {
         let Some(obj) = request.as_object() else {
             return Err(Error::new(
                 "the request must be a JSON object",
@@ -494,6 +520,7 @@ impl Account {
         let deadline = Instant::now() + self.opts.budget;
         // A refused mint is the account service's verdict: pass it on.
         self.mint_if_needed()?;
+        self.note_runtime_key(used);
         // The model is chosen once, before the first attempt: a replacement key carries on the
         // same conversation, with the same model.
         let model = body
@@ -522,6 +549,7 @@ impl Account {
         }
         self.runtime = None;
         self.mint_if_needed()?;
+        self.note_runtime_key(used);
         match self.attempt(&body, &model, explicit_max, deadline) {
             Ok(v) => Ok(v),
             Err(Failure::Final(e)) => Err(e),

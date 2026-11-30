@@ -14,7 +14,7 @@
 //! under the connection's cap until it has finished, so cancelling never lets more workers run
 //! than the cap.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -219,6 +219,9 @@ struct Sink {
     cell: Arc<JobCell>,
     /// False for a structured request: its text is JSON, delivered whole at the end.
     deltas: bool,
+    /// Whether the last reply came as a stream, so its text has gone out as deltas. A server may
+    /// answer a streaming request with a whole reply, whose text then still has to be delivered.
+    streamed: Cell<bool>,
 }
 
 thread_local! {
@@ -233,15 +236,34 @@ fn set_sink(sink: Option<Sink>) {
     });
 }
 
-/// Runs `f` with this thread's streamed text going to `cell`.
-pub(crate) fn with_sink<R>(cell: &Arc<JobCell>, deltas: bool, f: impl FnOnce() -> R) -> R {
+/// Runs `f` with this thread's streamed text going to `cell`. Also says whether the last reply
+/// `f` received came as a stream ([`note_reply_streamed`]).
+pub(crate) fn with_sink<R>(cell: &Arc<JobCell>, deltas: bool, f: impl FnOnce() -> R) -> (R, bool) {
     set_sink(Some(Sink {
         cell: Arc::clone(cell),
         deltas,
+        streamed: Cell::new(false),
     }));
     let r = f();
+    let streamed = SINK.with(|s| {
+        s.try_borrow()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(|k| k.streamed.get()))
+            .unwrap_or(false)
+    });
     set_sink(None);
-    r
+    (r, streamed)
+}
+
+/// Records whether the reply just read came as a stream, for the job this thread works for.
+pub(crate) fn note_reply_streamed(streamed: bool) {
+    SINK.with(|s| {
+        if let Ok(slot) = s.try_borrow()
+            && let Some(sink) = slot.as_ref()
+        {
+            sink.streamed.set(streamed);
+        }
+    });
 }
 
 /// A piece of streamed text, for the job this thread works for (if any).

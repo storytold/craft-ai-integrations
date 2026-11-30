@@ -323,13 +323,15 @@ impl Provider for FantasticoProvider {
         let pool = Arc::clone(&self.pool);
         self.registry.spawn(move |cell| {
             let mut client = pool.take()?;
-            let reply = jobs::with_sink(cell, !plan.structured, || {
+            let (reply, streamed) = jobs::with_sink(cell, !plan.structured, || {
                 client.chat_completion(&plan.body)
             });
             pool.give_back(client);
             let reply = reply.map_err(|e| errors::to_ai(&e, &pool.key))?;
             let completion = chat::parse_completion(&reply)?;
-            for event in chat::events_for(&completion, plan.structured, plan.stream)? {
+            // Whether the text already went out as deltas depends on how the server answered,
+            // not on what was asked: a streaming request can get a whole reply.
+            for event in chat::events_for(&completion, plan.structured, streamed)? {
                 cell.push(event);
             }
             if plan.conversation {

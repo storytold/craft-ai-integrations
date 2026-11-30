@@ -34,6 +34,8 @@ enum Chat {
     Json,
     /// A stream that takes a long time, for cancelling.
     Slow,
+    /// A whole JSON reply even when the request asks for a stream.
+    WholeForStream,
 }
 
 struct Fake {
@@ -160,6 +162,11 @@ impl Wire for Fake {
         let usage = json!({"prompt_tokens": 3, "completion_tokens": 4, "cost": 0.00042});
         Ok(match (mode, stream) {
             (Chat::Slow, _) => reply(200, "text/event-stream", Slow(0)),
+            (Chat::WholeForStream, _) => json_reply(
+                200,
+                json!({"choices": [{"message": {"role": "assistant", "content": "Hello"},
+                        "finish_reason": "stop"}], "usage": usage}),
+            ),
             (Chat::Text, true) => reply(
                 200,
                 "text/event-stream",
@@ -275,6 +282,16 @@ fn a_streamed_reply_arrives_in_pieces_and_is_not_repeated_at_the_end() {
     assert_eq!(state, JobState::Succeeded);
     assert_eq!(texts(&events), ["Hel", "lo"]);
     assert_eq!(cost, Some(420));
+}
+
+/// A server may answer a streaming request with a whole reply: its text still reaches the caller,
+/// once.
+#[test]
+fn a_whole_reply_to_a_streaming_request_is_delivered_once() {
+    let p = provider(&Fake::new(Chat::WholeForStream));
+    let (state, events, _) = finish(&p, &chat("hi").streaming());
+    assert_eq!(state, JobState::Succeeded);
+    assert_eq!(texts(&events), ["Hello"]);
 }
 
 #[test]

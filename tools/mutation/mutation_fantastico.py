@@ -8,6 +8,7 @@ ACCOUNT = SRC + 'account.rs'
 CHAT = SRC + 'chat.rs'
 ERRORS = SRC + 'errors.rs'
 JOBS = SRC + 'jobs.rs'
+LIB = SRC + 'lib.rs'
 MODELS = SRC + 'models.rs'
 STREAM = SRC + 'stream.rs'
 TRANSPORT = SRC + 'transport.rs'
@@ -114,4 +115,23 @@ FA = [
     ('sleep-past-the-budget', ACCOUNT,
      'if Instant::now() + delay > deadline {', 'if false {',
      P, 'lib', 'the_budget_bounds_each_request_and_the_waits'),
+    # A whole reply to a streaming request still delivers its text: the worker goes by how the
+    # server answered, not by what was asked.
+    ('whole-reply-text-dropped', LIB,
+     'chat::events_for(&completion, plan.structured, streamed)?',
+     'chat::events_for(&completion, plan.structured, true)?',
+     P, 'conformance', 'a_whole_reply_to_a_streaming_request_is_delivered_once'),
+    ('whole-reply-marked-streamed', TRANSPORT,
+     'jobs::note_reply_streamed(false);', 'jobs::note_reply_streamed(true);',
+     P, 'conformance', 'a_whole_reply_to_a_streaming_request_is_delivered_once'),
+    # A refusal that echoes the runtime key returns it to no one.
+    ('runtime-key-not-scrubbed', ACCOUNT,
+     'let mut secrets: Vec<&SecretString> = used.iter().collect();',
+     'let mut secrets: Vec<&SecretString> = Vec::new();',
+     P, 'lib', 'a_refusal_that_echoes_its_credential_returns_no_key'),
+    # The key replaced by a new mint is scrubbed as well as the one in hand.
+    ('replaced-key-not-scrubbed', ACCOUNT,
+     '        self.runtime = None;\n        self.mint_if_needed()?;\n        self.note_runtime_key(used);\n',
+     '        self.runtime = None;\n        self.mint_if_needed()?;\n        used.clear();\n        self.note_runtime_key(used);\n',
+     P, 'lib', 'a_refusal_that_echoes_its_credential_returns_no_key'),
 ]
