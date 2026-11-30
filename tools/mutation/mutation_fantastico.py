@@ -1,9 +1,9 @@
-"""Deliberate-bug checks for the FANTASTICO adapter (`crates/ai-fantastico`).
+"""Deliberate-bug checks for the FANTASTICO adapter (`crates/api/ai-fantastico`).
 
 Do not import the runner here: it executes immediately. Each case breaks one safety rule and names
 the focused runtime test that must fail, so a compile error never counts as evidence.
 """
-SRC = 'crates/ai-fantastico/src/'
+SRC = 'crates/api/ai-fantastico/src/'
 ACCOUNT = SRC + 'account.rs'
 CHAT = SRC + 'chat.rs'
 ERRORS = SRC + 'errors.rs'
