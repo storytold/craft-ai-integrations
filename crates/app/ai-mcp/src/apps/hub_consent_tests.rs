@@ -258,3 +258,69 @@ fn a_held_app_taken_off_the_list_is_stopped_when_it_is_let_go() {
         "its server is stopped once the holder let go"
     );
 }
+
+/// An app taken off the list while it starts or lists its tools is not called: the call is
+/// refused before it reaches the app (storytold/craft-ai-integrations#209 review).
+#[test]
+fn an_app_taken_off_the_list_while_it_starts_is_not_called() {
+    let listed: Listed = Arc::new(Mutex::new(vec!["photocraft"]));
+    let during = listed.clone();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    let h = Hub::with_connector(
+        vec![entry("photocraft", "PhotoCraft")],
+        vec![],
+        Box::new(move |_| {
+            let (during, counted) = (during.clone(), counted.clone());
+            Ok(super::child::tests::fake(move |m, req| {
+                let r = match m {
+                    "tools/list" => {
+                        during.lock().unwrap().clear();
+                        json!({"tools": [{"name": "layer.new"}]})
+                    }
+                    "tools/call" => {
+                        counted.fetch_add(1, Ordering::SeqCst);
+                        json!({"content": []})
+                    }
+                    _ => return None,
+                };
+                Some(vec![
+                    json!({"jsonrpc": "2.0", "id": req["id"], "result": r}).to_string(),
+                ])
+            }))
+        }),
+    )
+    .with_allow(allow_from(&listed));
+    let r = h.with_conn(0, |conn, _| {
+        conn.call_tool("layer.new", json!({}), Duration::from_secs(5))
+    });
+    let e = r.unwrap_err();
+    assert!(e.contains("no longer available"), "{e}");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "the call never reached the app"
+    );
+    assert!(!running(&h, 0), "its server is stopped");
+}
+
+/// A call refused because agents are off or the app was taken off the list does not start the
+/// app's server first (storytold/craft-ai-integrations#209 review).
+#[test]
+fn a_refused_call_does_not_start_the_app() {
+    use std::sync::atomic::AtomicBool;
+    let starts = Arc::new(AtomicUsize::new(0));
+    let listed: Listed = Arc::new(Mutex::new(vec![]));
+    let on = Arc::new(AtomicBool::new(true));
+    let switch = on.clone();
+    let h = hub(starts.clone())
+        .with_allow(allow_from(&listed))
+        .with_switch(Box::new(move || switch.load(Ordering::SeqCst)));
+    let e = h.with_conn(0, |_, _| Ok(())).unwrap_err();
+    assert!(e.contains("no longer available"), "{e}");
+    listed.lock().unwrap().push("photocraft");
+    on.store(false, Ordering::SeqCst);
+    let e = h.with_conn(0, |_, _| Ok(())).unwrap_err();
+    assert!(e.contains("turned off"), "{e}");
+    assert_eq!(starts.load(Ordering::SeqCst), 0, "nothing was started");
+}

@@ -191,8 +191,9 @@ impl Hub {
         };
         let out = f(&mut conn);
         drop(conn);
-        // If someone else holds it now, they see the flag when they let go.
-        if slot.stop.load(Ordering::SeqCst)
+        // If someone else holds it now, they see the flag when they let go. Asked again after
+        // each turn: a stop flagged while this one checked is not missed.
+        while slot.stop.load(Ordering::SeqCst)
             && let Some(mut conn) = try_lock(&slot.conn)
         {
             slot.stop.store(false, Ordering::SeqCst);
@@ -294,6 +295,13 @@ impl Hub {
                     list
                 }
             };
+            // Asked again: the switch or the list may have changed while it started or listed.
+            if !(self.switch)() {
+                return Err(SWITCHED_OFF.into());
+            }
+            if !(self.allow)(&app.id) {
+                return Err(not_offered(&app.name));
+            }
             f(c, &list)
         };
         let run = |conn: &mut Option<Conn>| {
