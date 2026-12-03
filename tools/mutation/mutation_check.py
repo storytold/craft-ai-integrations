@@ -357,7 +357,7 @@ RX = [
     ('handle-expiry-ignored', EXPIRY, 'match (own, link_expiry(url)) {', 'match (None::<u64>, link_expiry(url)) {', CM, 'expiry', 'says_it_expired'),
     ('later-deadline-kept', EXPIRY, '(Some(a), Some(b)) => Some(a.min(b)),', '(Some(a), Some(b)) => Some(a.max(b)),', CM, 'expiry', 'the_earlier_of_two_deadlines'),
     ('redirect-expiry-unchecked', MEDIA, 'expiry::earliest(handle.expires_at, &url)\n', 'expiry::earliest(handle.expires_at, &url).filter(|_| hops == 0)\n', CM, 'expiry', 'redirect_to_an_expired_link'),
-    ('weekday-unchecked', EXPIRY, 'NaiveDateTime::parse_from_str(s, "%a, %d %b %Y %H:%M:%S GMT")', 'NaiveDateTime::parse_from_str(&s[5..], "%d %b %Y %H:%M:%S GMT")', CM, 'lib', 'http_dates_are_read'),
+    ('weekday-unchecked', EXPIRY, 'if date.weekday() != weekday.1 {', 'if false {', CM, 'lib', 'http_dates_are_read'),
     ('other-version-joined', MEDIA, 'if (part.validator.as_deref()).is_none_or(|v| partial::contradicts(v, headers)) {', 'if false {', CM, 'resume', 'a_piece_of_another_version'),
     ('known-total-forgotten', MEDIA, 'part.whole = total.or(part.whole);', 'part.whole = total;', CM, 'resume', 'a_lost_total_is_still_enforced'),
     ('total-mismatch-ignored', MEDIA, 'if total.zip(part.whole).is_some_and(|(t, w)| t != w) {', 'if false {', CM, 'resume', 'a_different_total_starts_over'),
