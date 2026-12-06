@@ -1,0 +1,21 @@
+# Wingman
+
+Place this checkout beside an editor checkout, named `craft-ai-integrations`. From the editor directory run `cargo build --release`. The same command builds the stock editor if the integration is absent. There is no Wingman download, server probe, prebuilt binary, or setup script.
+
+The editor’s optional Cargo include selects the local [permissions bridge](bridge/agents) and enables its source hooks. The bridge uses this checkout’s actual agent-permissions code and re-exports the panel. Without the include, native Rust selects the original editor sources; the suite’s existing official permissions dependency is unchanged. SoundCraft alone also selects its [compatible session format](editors/soundcraft/session-format). As with other local Cargo patches, enabling the integration can update the editor’s working lockfile; keep the standalone lockfile in the editor PR.
+
+| Change | Location |
+| --- | --- |
+| Chat, providers, tools, rich text, and shared UI | [craft-wingman](all/runtime) |
+| Build integration used by all editors | [all/source](all/source) |
+| One editor’s tools, UI, native changes, and guide | [editors](editors)/<editor>/ |
+
+This directory is a standalone Cargo workspace. Developing Wingman here does not alter the parent AI workspace’s dependencies or lockfile. Run `cargo test --workspace --manifest-path integrations/wingman/Cargo.toml --locked` from the repository root.
+
+Each editor has one patch under `editors/<app>/<app>.patch`. The builder applies only the current package’s changes to a mirror in Cargo’s build directory. The editor’s commands and undo stack still own the document. Independent edits stay in place; an ambiguous or missing edit target reports its file and hunk. See [verification](overlays) for historical and current-checkout checks.
+
+Edit the shared runtime or the appropriate editor directory here. The app’s guide stays under `docs/wingman.md`. Wingman’s licenses and artwork attribution live with the [shared crate](all/runtime/NOTICE); the desktop panel can display them with `/licenses`.
+
+Browser builds connect directly from the page to the configured provider. For an endpoint on another origin, allow the editor’s origin, GET/POST and its configured request headers (including `Content-Type` and `Authorization` if used). Use the final API URL: requests do not follow redirects or include ambient cookies. The browser still enforces mixed-content and local-network restrictions. Stop and panel close cancel the active request.
+
+In the browser, **Open JSON** (or `/settings`) opens an editor inside the pane. Save, then use **Find models** to contact the endpoint. Settings last for the tab unless you choose **Remember provider settings on this device**; remembered settings are separate per editor. Enter bearer tokens under **API key for this tab** instead of including them in the JSON. Keys are scoped to the provider and endpoint and disappear on reload. Native MCP servers and environment variables remain desktop-only.
