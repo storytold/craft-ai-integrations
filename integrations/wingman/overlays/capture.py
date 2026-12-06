@@ -90,7 +90,7 @@ def run(apps_dir):
         dest = EDITORS / app / f"{app}.patch"
         payload = git(repo, "-c", "core.quotePath=true", "diff", "--no-ext-diff", "--no-textconv",
                       "--diff-algorithm=myers", "--no-indent-heuristic", "--no-renames", "--binary",
-                      "--full-index", "--unified=3", "--no-color", "--src-prefix=a/", "--dst-prefix=b/",
+                      "--full-index", "--unified=3", "--inter-hunk-context=0", "--no-color", "--src-prefix=a/", "--dst-prefix=b/",
                       base, feature, "--", *paths)
         if hashlib.sha256(payload).hexdigest() != record["sha256"]:
             raise ValueError(f"{app}: original capture changed")

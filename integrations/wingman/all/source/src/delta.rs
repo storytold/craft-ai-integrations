@@ -87,10 +87,29 @@ fn content(line: &str) -> &str {
     line.strip_suffix("\r\n").or_else(|| line.strip_suffix('\n')).unwrap_or(line)
 }
 
-fn unique(lines: &[&str], anchor: &[&str]) -> Option<usize> {
-    let mut positions = lines.windows(anchor.len()).enumerate().filter(|(_, run)| *run == anchor);
-    let (first, _) = positions.next()?;
-    positions.next().is_none().then_some(first)
+fn split_context(lines: &[&str], old: &[&str], retained: &[bool], range: &str) -> Result<Option<Vec<usize>>, String> {
+    // Context may acquire native lines; the two neighbors of a deletion must still touch it.
+    let splits: Vec<_> = std::iter::once(0).chain((1..old.len()).filter(|&i| retained[i - 1] && retained[i])).chain([old.len()]).collect();
+    let mut first = Vec::with_capacity(old.len());
+    let mut begin = 0;
+    for span in splits.windows(2) {
+        let anchor = &old[span[0]..span[1]];
+        let Some(offset) = lines[begin..].windows(anchor.len()).position(|w| w == anchor) else { return Ok(None) };
+        let start = begin + offset;
+        begin = start + anchor.len();
+        first.extend(start..begin);
+    }
+    // Every possible ordered mapping lies between its earliest and latest placements.
+    let mut end = lines.len();
+    for span in splits.windows(2).rev() {
+        let anchor = &old[span[0]..span[1]];
+        let last = lines[..end].windows(anchor.len()).rposition(|w| w == anchor);
+        if last != Some(first[span[0]]) {
+            return Err(format!("ambiguous split context for @@ {range} @@"));
+        }
+        end = first[span[0]];
+    }
+    Ok(Some(first))
 }
 
 /// Keep both sides of an edit anchored. An unrelated insertion between two
@@ -103,21 +122,7 @@ fn locate(lines: &[&str], old: &[&str], retained: &[bool], range: &str) -> Resul
         }
         return Ok((start..start + old.len()).collect());
     }
-    let mut found = None;
-    for split in 1..old.len() {
-        if !retained[split - 1] || !retained[split] {
-            continue;
-        }
-        let (Some(left), Some(right)) = (unique(lines, &old[..split]), unique(lines, &old[split..])) else { continue };
-        if left + split >= right {
-            continue;
-        }
-        let mapping: Vec<_> = (left..left + split).chain(right..right + old.len() - split).collect();
-        if found.replace(mapping).is_some() {
-            return Err(format!("ambiguous split context for @@ {range} @@"));
-        }
-    }
-    if let Some(mapping) = found {
+    if let Some(mapping) = split_context(lines, old, retained, range)? {
         return Ok(mapping);
     }
     // An insertion owns no existing source. A renamed command caption or a
@@ -193,9 +198,16 @@ fn text_patch(source: &str, body: &str) -> Result<String, String> {
                 _ => {
                     // Context lines are copied verbatim. Match generated
                     // lines to their neighbors even in a mixed-EOL checkout.
-                    let neighbor = original.get(cursor).or_else(|| original.last());
+                    let neighbor = original
+                        .get(cursor)
+                        .filter(|line| line.ends_with('\n'))
+                        .or_else(|| original[..cursor].iter().rev().find(|line| line.ends_with('\n')));
+                    let eol = if neighbor.is_some_and(|line| line.ends_with("\r\n")) { "\r\n" } else { "\n" };
+                    if !replacement.is_empty() && !replacement.ends_with('\n') {
+                        replacement.push_str(eol);
+                    }
                     replacement.push_str(&op[1..]);
-                    replacement.push_str(if neighbor.is_some_and(|line| line.ends_with("\r\n")) { "\r\n" } else { "\n" });
+                    replacement.push_str(eol);
                 }
             }
         }
@@ -230,6 +242,21 @@ mod tests {
     fn shifted_crlf_hunk_keeps_local_edits_and_missing_final_newline() {
         let src = "new local line\r\nkeep\r\ngone\r\nafter\r\nlocal tail";
         assert_eq!(text_patch(src, PATCH).unwrap(), "new local line\r\nkeep\r\nnew\r\nanother\r\nafter\r\nlocal tail");
+    }
+
+    #[test]
+    fn retained_context_accepts_independent_insertions_only_when_unambiguous() {
+        let patch = "--- a/f\n+++ b/f\n@@ -1,4 +1,5 @@\n mod viewports;\n mod widgets;\n+mod wingman;\n mod window_ui;\n mod wordart;\n";
+        let host = "mod viewports;\r\nmod native;\r\nmod widgets;\r\nmod window_ui;\r\n#[cfg(unix)]\r\nmod another;\r\nmod wordart;\r\n";
+        assert_eq!(text_patch(host, patch).unwrap(), host.replace("mod widgets;\r\n", "mod widgets;\r\nmod wingman;\r\n"));
+        assert!(text_patch(&host.replace("mod widgets;", "mod widgets;\r\nmod widgets;"), patch).is_err());
+        assert!(text_patch("keep\none\ngone\ntwo\nafter\n", PATCH).is_err());
+    }
+
+    #[test]
+    fn adding_after_unterminated_native_comment_starts_a_new_line() {
+        let patch = "--- a/f\n+++ b/f\n@@ -1,2 +1,3 @@\n first\n mod app; // native module\n+mod wingman;\n";
+        assert_eq!(text_patch("first\r\nmod app; // native module", patch).unwrap(), "first\r\nmod app; // native module\r\nmod wingman;\r\n");
     }
 
     #[test]

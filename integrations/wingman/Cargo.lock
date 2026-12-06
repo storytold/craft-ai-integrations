@@ -346,6 +346,7 @@ version = "0.1.0"
 dependencies = [
  "craft-wingman-hosts",
  "junction",
+ "proc-macro2",
  "sha2",
 ]
 

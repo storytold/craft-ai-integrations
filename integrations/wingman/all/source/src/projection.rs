@@ -1,7 +1,5 @@
 //! Present the editor's native source layout to rustc without touching the checkout.
 use sha2::{Digest, Sha256};
-#[cfg(windows)]
-use std::time::UNIX_EPOCH;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -11,11 +9,15 @@ use std::{
 const EDITORS: [&str; 8] = ["deckcraft", "designcraft", "filmcraft", "gridcraft", "pdfcraft", "photocraft", "soundcraft", "wordcraft"];
 #[cfg(test)]
 mod checkout_tests;
+mod hidden;
+#[cfg(test)]
+mod input_tests;
+mod inputs;
 type Prepared = (PathBuf, Vec<PathBuf>);
 
 enum Entry {
     Bytes(Vec<u8>),
-    File,
+    File(inputs::Stamp),
     Directory,
 }
 
@@ -60,11 +62,18 @@ fn layout(
 ) -> io::Result<()> {
     let source = workspace.join(rel);
     let mut names = BTreeSet::new();
+    let mut hidden = Vec::new();
     if source.is_dir() {
         for entry in fs::read_dir(&source)? {
             let entry = entry?;
             let name = entry.file_name();
-            if name.to_string_lossy().starts_with('.') || name == "target" || name == "node_modules" {
+            if name == "target" || name == "node_modules" {
+                continue;
+            }
+            if name.to_string_lossy().starts_with('.') {
+                if !rel.as_os_str().is_empty() && entry.file_type()?.is_file() {
+                    hidden.push(name);
+                }
                 continue;
             }
             let child = rel.join(&name);
@@ -77,6 +86,9 @@ fn layout(
             }
             names.insert(child);
         }
+    }
+    if !hidden.is_empty() {
+        names.extend(hidden::referenced(workspace, rel, &names, changed, hidden)?);
     }
     for path in changed.keys() {
         if let Ok(rest) = path.strip_prefix(rel)
@@ -95,7 +107,7 @@ fn layout(
             if path.is_dir() {
                 entries.insert(child, Entry::Directory);
             } else if path.is_file() {
-                entries.insert(child, Entry::File);
+                entries.insert(child, Entry::File(inputs::stamp(&path)?));
             }
         }
     }
@@ -110,17 +122,6 @@ fn link_directory(source: &Path, dest: &Path) -> io::Result<()> {
 fn link_directory(source: &Path, dest: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(source, dest)
 }
-#[cfg(windows)]
-fn link_file(source: &Path, dest: &Path) -> io::Result<()> {
-    // Hard links work without Developer Mode. The original is a dep-info input, so editors
-    // that replace an inode on save cause a new projection even when its pathname is unchanged.
-    fs::hard_link(source, dest).or_else(|_| fs::copy(source, dest).map(|_| ()))
-}
-#[cfg(unix)]
-fn link_file(source: &Path, dest: &Path) -> io::Result<()> {
-    std::os::unix::fs::symlink(source, dest)
-}
-
 pub(super) fn prepare(workspace: &Path, file: &Path) -> Result<Prepared, String> {
     let editor = EDITORS
         .iter()
@@ -169,19 +170,11 @@ pub(super) fn prepare(workspace: &Path, file: &Path) -> Result<Prepared, String>
                     track.push(src);
                 }
             }
-            Entry::File => {
+            Entry::File(_stamp) => {
                 digest.update([1]);
                 #[cfg(windows)]
                 {
-                    let meta = fs::metadata(&src).map_err(|e| e.to_string())?;
-                    digest.update(meta.len().to_le_bytes());
-                    digest.update(
-                        meta.modified()
-                            .and_then(|v| v.duration_since(UNIX_EPOCH).map_err(io::Error::other))
-                            .map_err(|e| e.to_string())?
-                            .as_nanos()
-                            .to_le_bytes(),
-                    );
+                    fields(&mut digest, _stamp);
                     track.push(src);
                 }
             }
@@ -216,7 +209,7 @@ pub(super) fn prepare(workspace: &Path, file: &Path) -> Result<Prepared, String>
                 let src = workspace.join(path);
                 let result = match entry {
                     Entry::Bytes(bytes) => fs::write(&dest, bytes),
-                    Entry::File => link_file(&src, &dest),
+                    Entry::File(stamp) => inputs::publish(&src, &dest, stamp),
                     Entry::Directory => link_directory(&src, &dest),
                 };
                 result.map_err(|e| format!("projecting {}: {e}", path.display()))?;
