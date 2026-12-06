@@ -253,6 +253,10 @@ impl Host for DesignApp {
     fn app_name(&self) -> &'static str {
         "DesignCraft"
     }
+    fn initial_scope(&self) -> (String, String) {
+        (self.target(), self.session.active().map_or_else(String::new, |d| format!("{}:{}", d.identity_epoch, d.uid)))
+    }
+
     fn target(&self) -> String {
         self.session.active().map_or_else(
             || "home".into(),

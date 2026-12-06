@@ -113,6 +113,7 @@ fn compact_title_ribbon_stays_reachable_on_home_and_focus_returns_on_close() {
     use egui_kittest::{Harness, kittest::Queryable};
     let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
     app.ui.show_wingman_pane = true;
+    app.wingman = craft_ai_agents::wingman::Wingman::offline_test_fixture();
     let ctx = egui::Context::default();
     app.install_framework(&ctx);
     let mut h = Harness::builder().with_context(ctx).with_size(egui::vec2(740.0, 650.0)).build_ui_state(
@@ -129,12 +130,12 @@ fn compact_title_ribbon_stays_reachable_on_home_and_focus_returns_on_close() {
     h.set_size(egui::vec2(1200.0, 760.0));
     h.state_mut().run("file.new", json!({})).unwrap();
     h.run_steps(3);
-    let message = h.get_by_label("Wingman message");
+    let message = h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Message");
     assert!(h.state().canvas_rect.unwrap().right() <= message.rect().left());
     message.click();
     h.run_steps(2);
     assert!(h.state().wingman.composer_focused(&h.ctx));
-    h.get_by_label("Close Wingman").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close").click();
     h.run_steps(2);
     assert!(!h.state().wingman_open);
     assert!(h.state().wingman_launcher.is_some_and(|id| h.ctx.memory(|m| m.has_focus(id))));

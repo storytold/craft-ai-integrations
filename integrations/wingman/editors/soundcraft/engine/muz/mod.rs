@@ -180,9 +180,7 @@ fn apply(e: &mut Engine, p: &Value) -> Result<Value> {
         return Err(bad(APPLY, "too many tracks or source too large to attach to each voice"));
     }
     let session = e.session();
-    if session.next_id.max(1).checked_add(2 * score.tracks.len() as u64).is_none() {
-        return Err(bad(APPLY, "session id space exhausted"));
-    }
+    session.ensure_ids(2 * score.tracks.len() as u64).map_err(|err| bad(APPLY, err.to_string()))?;
     let map = conductor(session, &score, tick, end_tick(tick, longest)?)?;
     let rate = session.sample_rate;
     let start = sample_at(&map, rate, tick)?;

@@ -7,6 +7,7 @@ fn ribbon_opens_a_writable_composer_and_sends_without_editing_the_document() {
     let mut app = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
     app.ui.language = "en".into();
     app.ui.show_wingman = true;
+    app.wingman = craft_ai_agents::wingman::Wingman::offline_test_fixture();
     let before = app.target();
     let mut h = crate::test_harness::builder().with_size(egui::vec2(1024.0, 768.0)).build_ui_state(
         |ui, app: &mut WordApp| {
@@ -19,15 +20,18 @@ fn ribbon_opens_a_writable_composer_and_sends_without_editing_the_document() {
     h.get_by_label("Wingman").click();
     h.run_steps(3);
     let canvas = h.state().canvas.canvas_rect().expect("the editor canvas stays visible");
-    assert!(canvas.right() <= h.get_by_label("Wingman message").rect().left(), "the canvas cannot cover the dock");
-    h.get_by_label("Wingman message").click();
+    assert!(
+        canvas.right() <= h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Message").rect().left(),
+        "the canvas cannot cover the dock"
+    );
+    h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Message").click();
     h.run_steps(2);
-    h.get_by_label("Wingman message").type_text("/help");
+    h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Message").type_text("/help");
     h.run_steps(2);
-    assert_eq!(h.get_by_label("Wingman message").value().as_deref(), Some("/help"));
+    assert_eq!(h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Message").value().as_deref(), Some("/help"));
     h.get_by_label("Send").click();
     h.run_steps(3);
-    assert_eq!(h.get_by_label("Wingman message").value().unwrap_or_default(), "");
+    assert_eq!(h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Message").value().unwrap_or_default(), "");
     assert!(
         h.root()
             .children_recursive()
@@ -35,9 +39,20 @@ fn ribbon_opens_a_writable_composer_and_sends_without_editing_the_document() {
         "the transcript contains the local command's reply"
     );
     assert_eq!(h.state().target(), before, "typing into the dock never edits the document");
-    h.get_by_label("Close Wingman").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close").click();
     h.run_steps(2);
-    assert!(h.query_by_label("Wingman message").is_none());
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Message").is_none());
+}
+
+#[test]
+fn edits_rebind_to_the_same_document_but_not_another_open_document() {
+    let mut app = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
+    let (mut target, mut destination) = app.initial_scope();
+    app.call("text_insert", &json!({"text":"first","raw":true})).unwrap();
+    assert!(!app.matches_target(&(), &target), "a pending approval must not survive an external revision");
+    assert!(!app.rebind(&mut (), &mut target, &mut destination).unwrap(), "our own edit may continue the batch");
+    let other = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
+    assert!(other.rebind(&mut (), &mut target, &mut destination).unwrap());
 }
 
 #[test]

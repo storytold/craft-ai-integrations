@@ -253,7 +253,7 @@ impl AutomationLane {
     pub fn shift_from(&mut self, from: Samples, delta: Samples) {
         for p in &mut self.points {
             if p.at >= from {
-                p.at = p.at.saturating_add(delta).max(0);
+                p.at = p.at.saturating_add(delta);
             }
         }
         self.points.sort_by_key(|p| p.at);
@@ -323,6 +323,18 @@ mod tests {
         l.set_point(11, -100.0);
         l.write_range(2, 10, -20.0, 0.0);
         assert_eq!(l.value_at(11, 0.0), -100.0);
+    }
+
+    #[test]
+    fn shifted_preroll_automation_keeps_negative_times() {
+        let mut lane = AutomationLane::new(AutoParam::Volume);
+        lane.set_point(-20, -40.0);
+        lane.set_point(-10, -20.0);
+        lane.shift_from(-20, 0);
+        assert_eq!(lane.points.len(), 2);
+        assert_eq!(lane.points[0].at, -20);
+        lane.shift_from(-10, -3);
+        assert_eq!(lane.points[1].at, -13);
     }
 
     #[test]

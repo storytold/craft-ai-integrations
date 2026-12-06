@@ -74,6 +74,10 @@ impl Host for SoundApp {
     fn app_name(&self) -> &'static str {
         "SoundCraft"
     }
+    fn initial_scope(&self) -> (String, String) {
+        (self.target(), self.doc_epoch.to_string())
+    }
+
     fn target(&self) -> String {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let edit = &self.engine.session().edit;
@@ -286,10 +290,10 @@ impl Host for SoundApp {
                         if index > 1 {
                             return Err("Expected channel index 0 or 1".into());
                         }
-                        ("mix.pan", json!({"track":track,"pan":pan,"index":index}))
+                        ("mix.pan", json!({"tracks":[track],"pan":pan,"index":index}))
                     }
                     "rename_track" => ("track.rename", json!({"track":track,"name":name_arg(p)?})),
-                    _ => ("mix.volume", json!({"track":track,"db":db(12.)?})),
+                    _ => ("mix.volume", json!({"tracks":[track],"db":db(12.)?})),
                 }
             }
             "rename_clip" | "set_clip_gain" | "trim_clip" => {

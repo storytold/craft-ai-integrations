@@ -17,6 +17,13 @@ fn events(track: &Voice) -> Vec<(i64, i64, u8, u8)> {
 }
 
 #[test]
+fn zero_gain_is_a_rest_but_positive_gain_still_sounds() {
+    let score = compile(r#"song({tracks:[track("v", seq([note(60,1b).gain(0), note(61,1b).velocity(0.001)]), synth("glass-lead"))]})"#).unwrap();
+    assert_eq!(score.tracks[0].span, 1920);
+    assert_eq!(events(&score.tracks[0]), [(960, 960, 61, 1)]);
+}
+
+#[test]
 fn native_score_preserves_chords_rests_triplets_and_quarter_beat_bars() {
     let score = compile(STUDY).expect("valid native score");
     assert_eq!(score.tempo, Some(108.0));

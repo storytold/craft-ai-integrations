@@ -10,7 +10,7 @@ Most timeline operations use session samples. MIDI region positions use musical 
 | --- | --- |
 | `muz_reference` | Read the built-in composition language guide and a complete two-track .muz example. |
 | `muz_check` | Compile source without editing; inspect voices, note counts, spans and diagnostics. |
-| `muz_read` | Retrieve a source-backed clip's authored text, voice, revision and whether the current notes match. |
+| `muz_read` | Retrieve a source-backed clip's authored text, voice, revision and whether the current notes match. For long scores, pass `next_offset` as `offset` with the same `revision` until it is null. |
 | `muz_apply` | Create playable tracks or revise one identified score clip as one Undo step. |
 | `session_info` | Read session format, sample rate and current edit range. |
 | `list_tracks` | List tracks and mixer state, in pages of 40. |

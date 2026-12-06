@@ -72,7 +72,7 @@ impl Inventory {
             ("home.conditionalFormat", group, _) if group.ends_with("Icon Sets") && adapter != Some("conditional_format") => ("guide", None),
             ("dialog:cfQuick", _, _) if self.adapters.contains_key("home.conditionalFormat") => ("equivalent", Some("conditional_format")),
             ("home.clearRules", _, "Clear Rules from Entire Sheet" | "Clear Rules From Sheet" | "Clear Rules From Table") => ("guide", None),
-            ("insert.chart", _, "Map Chart") => ("guide", None),
+            ("insert.chart" | "chart.set", _, "Pareto") | ("insert.chart", _, "Map Chart") => ("guide", None),
             ("chart.set", _, "Show Data Table") => ("guide", None),
             ("", "Paste Special", "Keep formula references unchanged") if tab == "Dialogs" => ("equivalent", Some("transfer_range")),
             ("edit.pasteSpecial", _, "Transpose") => ("equivalent", Some("transfer_range")),

@@ -14,7 +14,7 @@ pub(super) fn masked(doc: &Document, mask: &Surface, r: Rect) -> Result<Rgba8Ima
     let mut image = Rgba8Image::new(w, h);
     let mut bins = vec![[0.0f64; 5]; w as usize]; // premultiplied RGB, covered alpha, source pixel count
     let mut coverage = [0.0f32; 256];
-    let mut has_coverage = false;
+    let mut has_visible_pixel = false;
     let bin = |src: u32, dst: u32, extent: u32| (u64::from(src) * u64::from(dst) / u64::from(extent)) as usize;
     let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     photocraft_compose::try_render_bands(doc, r, 0, |band| {
@@ -26,7 +26,6 @@ pub(super) fn masked(doc: &Document, mask: &Surface, r: Rect) -> Result<Rgba8Ima
                 for (i, p) in chunk.iter().enumerate() {
                     let sum = &mut bins[bin((x0 + i) as u32, w, sw)];
                     sum[4] += 1.0;
-                    has_coverage |= coverage[i] > 0.0;
                     let a = f64::from(coverage[i].clamp(0.0, 1.0)) * f64::from(p[3].clamp(0.0, 1.0));
                     if a > 0.0 && p[..3].iter().all(|v| v.is_finite()) {
                         for c in 0..3 {
@@ -43,6 +42,7 @@ pub(super) fn masked(doc: &Document, mask: &Surface, r: Rect) -> Result<Rgba8Ima
                     let [red, green, blue, a, samples] = std::mem::take(sums);
                     let alpha = byte(a / samples);
                     if alpha != 0 {
+                        has_visible_pixel = true;
                         let i = (dy * w as usize + col) * 4;
                         image.pixels[i..i + 4].copy_from_slice(&[byte(red / a), byte(green / a), byte(blue / a), alpha]);
                     }
@@ -55,8 +55,8 @@ pub(super) fn masked(doc: &Document, mask: &Surface, r: Rect) -> Result<Rgba8Ima
         photocraft_compose::RenderBandsError::Allocation(e) => format!("Could not render selected pixels: {e}"),
         photocraft_compose::RenderBandsError::Sink(never) => match never {},
     })?;
-    if !has_coverage {
-        return Err("The selected region contains no selected pixels.".into());
+    if !has_visible_pixel {
+        return Err("No selected pixels are visible at preview resolution. Narrow the selection.".into());
     }
     Ok(image)
 }
@@ -66,6 +66,20 @@ mod tests {
     use super::*;
     use photocraft_color::{ColorMode, PixelFormat, SampleType};
     use photocraft_doc::{Layer, Size};
+
+    #[test]
+    fn sparse_mask_does_not_send_an_invisible_thumbnail() {
+        let mut doc = Document::new("sparse", Size::new(32768, 32), ColorMode::Rgb, SampleType::U8);
+        let mut layer = Layer::raster("two pixels", PixelFormat::RGBA8);
+        let mut mask = Surface::new(PixelFormat::GRAY8);
+        for (x, y) in [(0, 0), (32767, 31)] {
+            layer.surface_mut().unwrap().write_pixel(x, y, &[1.0, 0.0, 0.0, 1.0]);
+            mask.write_pixel(x, y, &[1.0]);
+        }
+        doc.layers.push(layer);
+        assert!(masked(&doc, &mask, doc.bounds()).is_err());
+        assert!(masked(&doc, &mask, Rect::new(0, 0, 1, 1)).is_ok());
+    }
 
     #[test]
     fn downsampling_never_mixes_excluded_pixels_into_a_returned_color() {

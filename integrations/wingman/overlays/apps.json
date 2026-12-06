@@ -23,7 +23,7 @@
       "base": "44e40fd606f821a810d902dae104b74cb99406e0",
       "feature": "d6f2e5c6110d74f6300b09e949af185be7dbfc5f",
       "sha256": "4ad6cfb8cf494f499a99a5b18cdb518b4338b0389db2fddd4324009de2c81b47",
-      "integration_sha256": "c84b572bdc5202d9fe3253ecf780ee7ad845bdaf53793a856887c63ac8eb49a6"
+      "integration_sha256": "9cbe77ff54853fc076fada15ceb42be42f6f574bc67080348d2e4f9d8d043d28"
     },
     "pdfcraft": {
       "base": "dc3ad35f9cb282fb92bc0b36c32205bd4a61bbac",
@@ -35,13 +35,13 @@
       "base": "eb20381039d5db9dd15b0c31481570b66be6eb69",
       "feature": "8fa86d055b9bd2fcd5e4bea8c9a7e5f9c2713239",
       "sha256": "4507617c629d349fbf560be37f1188e48b4ee91ca585c8c31401902ac4a1c40e",
-      "integration_sha256": "d8e9c211e99ca56d96d0a030ff97f2e39ef75da6b2e333ed13ded3b46192a111"
+      "integration_sha256": "ac1528a09726d162ad64be3a4dddc8c25438fa7dcfa7522cd42ed48c3e8b9150"
     },
     "soundcraft": {
       "base": "bebeea7bf9a167f884734209b27eb93403320be3",
       "feature": "7cf30c244ab0a6582142e8db47786ed66fa2024f",
       "sha256": "7f47f1ae1a85d879a61aa63c57d1e00123a34056e49e1a0e3c31a9dfc7ebc043",
-      "integration_sha256": "189e31fa834356662402722c34d1ad821cddd6cd93dbe7ff0afb05943ac9cb26"
+      "integration_sha256": "6137424f87609456cc8ada4f7f930f159e7aa25c5ccc89726e7114caf9264f49"
     },
     "wordcraft": {
       "base": "c658b7a3bab2cc7eca452772ea9c31be9322897b",

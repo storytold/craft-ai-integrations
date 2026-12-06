@@ -183,7 +183,8 @@ fn objects(d: &DocState, sh: &Sheet, kind: &str, column: Option<&str>, search: O
             .map(|(cell,c)| json!({"cell":cell.a1(),"comment":comment(c,false)})),offset,32),
         "tables" => page(sh.tables.iter().filter(|t|matches(&t.name)).skip(offset).map(|t|json!({"name":clip(&t.name,255),"range":t.range.a1(),"columns":t.columns.len()})),offset,32),
         "names" => page(d.wb.names.iter().filter(|n| !n.hidden && n.scope.is_none_or(|i|d.wb.sheet(i).is_some_and(|s|s.visibility==Visibility::Visible)) && matches(&n.name))
-            .skip(offset).map(|n|json!({"name":clip(&n.name,255),"refersTo":clip(&n.formula,256),"scope":n.scope.and_then(|i|d.wb.sheet(i)).map(|s|clip(&s.name,128))})),offset,32),
+            .skip(offset).map(|n|json!({"name":clip(&n.name,255),"refersTo":super::analysis::visible_ref(&d.wb,Some(&n.formula)),
+                "scope":n.scope.and_then(|i|d.wb.sheet(i)).map(|s|clip(&s.name,128))})),offset,32),
         _ => return Err("Unknown object category".into()),
     };
     let mut out = json!({"sheet":clip(&sh.name,128),"kind":kind,"page":data});

@@ -191,6 +191,10 @@ impl Host for PdfHost<'_> {
         }
         Err("Rendered scan exceeds the visual transfer limit".into())
     }
+    fn initial_scope(&self) -> (String, String) {
+        (self.target(), self.app.active_ids().map_or_else(String::new, |(_, id)| id.0.to_string()))
+    }
+
     fn target(&self) -> String {
         let Some((i, id)) = self.app.active_ids() else { return String::new() };
         let Some(doc) = self.app.session.get(id) else { return String::new() };

@@ -229,8 +229,13 @@ pub struct EditState {
     #[serde(default)]
     pub flags: std::collections::BTreeSet<String>,
     /// Numeric settings keyed by id (e.g. `click.volume_db`, `engine.buffer_size`).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "finite_edit_values")]
     pub values: std::collections::BTreeMap<String, f64>,
+}
+
+fn finite_edit_values<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::collections::BTreeMap<String, f64>, D::Error> {
+    let values: std::collections::BTreeMap<String, Option<f64>> = serde::Deserialize::deserialize(d)?;
+    Ok(values.into_iter().filter_map(|(k, v)| Some((k, v.filter(|v| v.is_finite())?))).collect())
 }
 
 impl EditState {
@@ -371,6 +376,7 @@ pub struct Session {
     #[serde(default)]
     pub auto_names: std::collections::BTreeMap<u64, crate::AutoName>,
     pub edit: EditState,
+    #[serde(serialize_with = "write_next_id")]
     pub next_id: u64,
     #[serde(default)]
     pub comments: String,
@@ -397,6 +403,12 @@ where
 {
     let hz = <u32 as serde::Deserialize>::deserialize(deserializer)?;
     Ok(SampleRate::new(hz).unwrap_or_default())
+}
+
+const IDS_EXHAUSTED: &str = "the session id space is exhausted";
+
+fn write_next_id<S: serde::Serializer>(next_id: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+    if *next_id == u64::MAX { Err(serde::ser::Error::custom(IDS_EXHAUSTED)) } else { serializer.serialize_u64(*next_id) }
 }
 
 impl Default for Session {
@@ -439,11 +451,27 @@ impl Session {
         s
     }
 
-    /// Allocate a fresh id.
+    /// Check the complete allocation before starting a compound edit. MAX is the
+    /// exhausted counter that the native document reader cannot reopen.
+    pub fn ensure_ids(&self, count: u64) -> Result<(), SessionError> {
+        if self.next_id.max(1).checked_add(count).is_some_and(|next| next < u64::MAX) {
+            Ok(())
+        } else {
+            Err(SessionError::Invalid(IDS_EXHAUSTED.into()))
+        }
+    }
+
+    /// Allocate a fresh id. Native commands use this infallible ABI inside a
+    /// transaction; callers outside one should use `try_alloc` or preflight a batch.
     pub fn alloc(&mut self) -> u64 {
         let id = self.next_id.max(1);
         self.next_id = id.saturating_add(1);
         id
+    }
+
+    pub fn try_alloc(&mut self) -> Result<u64, SessionError> {
+        self.ensure_ids(1)?;
+        Ok(self.alloc())
     }
 
     // ---- lookups -------------------------------------------------------------------------
@@ -752,6 +780,7 @@ impl Session {
     // ---- persistence ---------------------------------------------------------------------
 
     pub fn to_json(&self) -> Result<String, SessionError> {
+        self.ensure_ids(0)?;
         serde_json::to_string_pretty(self).map_err(|e| SessionError::Format(e.to_string()))
     }
 
@@ -894,9 +923,7 @@ impl Session {
     /// existing id, which `sanitize` folds into `next_id` -- makes every later allocation return
     /// `u64::MAX` and repeat itself.
     fn validate(&self) -> Result<(), SessionError> {
-        if self.next_id == u64::MAX {
-            return Err(SessionError::Invalid("the session id space is exhausted".into()));
-        }
+        self.ensure_ids(0)?;
         distinct("track", self.tracks.iter().map(|t| t.id.0))?;
         distinct("clip", self.tracks.iter().flat_map(|t| t.playlists.iter().flat_map(|p| p.clips.iter().map(|c| c.id.0))))?;
         distinct("source", self.sources.iter().map(|s| s.id.0))?;
@@ -1270,6 +1297,16 @@ mod tests {
     }
 
     #[test]
+    fn nonfinite_edit_settings_do_not_hide_finite_settings_or_prevent_reopen() {
+        let mut session = Session::default();
+        session.edit.values.insert("bad".into(), f64::NAN);
+        session.edit.values.insert("good".into(), 2.5);
+        let restored = Session::from_json(&session.to_json().unwrap()).unwrap();
+        assert!(!restored.edit.values.contains_key("bad"));
+        assert_eq!(restored.edit.values["good"], 2.5);
+    }
+
+    #[test]
     fn duplicate_ids_are_rejected_on_load() {
         let mut s = Session::default();
         s.add_track(TrackKind::Audio, ChannelFormat::Mono, None);
@@ -1294,6 +1331,24 @@ mod tests {
         v["tracks"][0]["id"] = serde_json::json!(u64::MAX);
         let err = Session::from_json(&v.to_string()).unwrap_err();
         assert!(matches!(&err, SessionError::Invalid(m) if m.contains("exhausted")), "{err}");
+    }
+
+    #[test]
+    fn id_batches_never_commit_an_unreadable_counter() {
+        let mut s = Session::default();
+        s.next_id = u64::MAX - 3;
+        assert!(s.ensure_ids(2).is_ok());
+        assert!(s.ensure_ids(3).is_err());
+        assert!(s.ensure_ids(u64::MAX).is_err());
+        assert_eq!(s.try_alloc().unwrap(), u64::MAX - 3);
+        assert_eq!(s.try_alloc().unwrap(), u64::MAX - 2);
+        assert!(s.try_alloc().is_err());
+        assert_eq!(s.next_id, u64::MAX - 1);
+        assert_eq!(Session::from_json(&s.to_json().unwrap()).unwrap().next_id, s.next_id);
+        s.next_id = u64::MAX;
+        assert!(s.to_json().is_err());
+        assert!(crate::session_json_len(&s).is_err());
+        assert!(crate::write_session(&s, u64::MAX).is_err());
     }
 
     #[test]

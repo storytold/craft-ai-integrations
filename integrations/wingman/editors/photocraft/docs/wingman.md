@@ -10,7 +10,7 @@ Use `@document` for canvas dimensions, `@layer` for the active layer, `@layers` 
 
 For example: “Find the ‘Labels’ group, create a type layer reading ‘Draft’ at (48, 72), set its opacity to 60%, and tell me its layer ID.”
 
-**Draw:** “Put a flower in a clear space in the top-left quadrant. Keep it editable.” Use the document dimensions and layer bounds to choose the spot. `draw_pen_contour` accepts explicit anchors and cubic handles, or a polar contour such as `{"center":[96,72],"radii":[38,32],"lobes":5,"depth":0.55}`. Apply a gradient to the petal layer, then add the center on a separate layer.
+**Draw:** “Put a flower in a clear space in the top-left quadrant. Keep it editable.” Use the document dimensions and layer bounds to choose the spot. `draw_pen_contour` accepts explicit anchors and cubic handles, or a polar contour such as `{"polar":{"center":[96,72],"radii":[38,32],"lobes":5,"depth":0.55}}`. Apply a gradient to the petal layer, then add the center on a separate layer.
 
 **Inspect:** With an image-capable model, `inspect_visual({"scope":"selection"})` asks to send the actual selected composite pixels. Holes and pixels outside the lasso are transparent; the receipt includes the source rectangle for mapping back to the canvas. Right-click a pixel selection with a selection tool and choose **Open selection in Wingman** to make this the default. Opening the pane sends nothing. Text-only models can use `inspect_canvas_point` for the layer stack under a point and `sample_canvas_regions` for measured colors, without sending an image.
 

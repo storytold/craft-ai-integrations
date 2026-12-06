@@ -146,7 +146,7 @@ enum Node<'a> {
     Call(&'a str, Vec<Expr<'a>>),
     Method(Box<Expr<'a>>, &'a str, Vec<Expr<'a>>),
     Array(Vec<Expr<'a>>),
-    Object(Vec<(String, Expr<'a>)>),
+    Object(Vec<(Rc<str>, Expr<'a>)>),
     Neg(Box<Expr<'a>>),
     Op(Box<Expr<'a>>, &'a str, Box<Expr<'a>>),
 }
@@ -297,11 +297,11 @@ impl<'a> Parser<'a> {
                         Kind::Str(s) => s,
                         _ => return Err("expected field name".into()),
                     };
-                    if fields.iter().any(|(k, _)| k == &name) {
+                    if fields.iter().any(|(k, _): &(Rc<str>, _)| k.as_ref() == name) {
                         return Err(format!("duplicate field: {name}"));
                     }
                     self.expect(':')?;
-                    fields.push((name, self.expr(d + 1, 0)?));
+                    fields.push((name.into(), self.expr(d + 1, 0)?));
                     if !self.eat(',') {
                         self.expect('}')?;
                         break;

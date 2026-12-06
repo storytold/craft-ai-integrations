@@ -52,6 +52,25 @@ index f8a100eb361498ddb938b93962419dc91faa7159..1f6381aafcbe00c8a6697404f60da55f
      }
 +
  }
+diff --git a/crates/engine/src/chart_svg.rs b/crates/engine/src/chart_svg.rs
+--- a/crates/engine/src/chart_svg.rs
++++ b/crates/engine/src/chart_svg.rs
+@@ -48,3 +48,3 @@
+ /// The `<svg>` element, or `None` as soon as it grows past `budget` bytes.
+-fn prims_svg_within(prims: &[Prim], w: f32, h: f32, style: &str, budget: usize) -> Option<String> {
++pub(super) fn prims_svg_within(prims: &[Prim], w: f32, h: f32, style: &str, budget: usize) -> Option<String> {
+     let mut out = String::new();
+diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
+--- a/crates/engine/src/lib.rs
++++ b/crates/engine/src/lib.rs
+@@ -12,3 +12,7 @@
+ pub mod chart_data;
+ mod chart_svg;
++#[cfg(target_arch = "wasm32")]
++pub fn wingman_chart_svg(prims: &[gridcraft_chart::Prim], width: u32, height: u32) -> Option<String> {
++    chart_svg::prims_svg_within(prims, width as f32, height as f32, "", chart_svg::MAX_PAGE_SVG_BYTES)
++}
+ mod clip_html;
 diff --git a/crates/engine/src/cmd/data.rs b/crates/engine/src/cmd/data.rs
 index b53db3d35388ba802e15568deb8b6fc75534718a..f47ae71c71c056ee9d2bbaffcc3fb3a5b0441cf3 100644
 --- a/crates/engine/src/cmd/data.rs
@@ -415,11 +434,13 @@ index 5a254c615095148400052a6679e7cdc21afa7894..0a40649bf78569ed40c143a83eceaa60
 -        rule.ranges = ranges;
 -        rules.push(rule);
 +        let Some(anchor) = RangeRef::top_left(&ranges) else { continue };
++        let from_cell = |at: CellRef| CellRef::new(src.start.row + (at.col - pasted.start.col) % w, src.start.col + (at.row - pasted.start.row) % h);
 +        let split = transpose
 +            && !keep_references
 +            && dv.formulas().iter().any(|f| {
-+                f.contains('$')
-+                    && gridcraft_formula::parse(f.trim_start_matches('=')).is_ok_and(|e| gridcraft_formula::adjust::has_mixed_transpose_refs(&e))
++                gridcraft_formula::parse(f.trim_start_matches('=')).is_ok_and(|e| {
++                    gridcraft_formula::adjust::transpose_needs_cell_rules(&e, first, from_cell(anchor), anchor, tiles_r > 1, tiles_c > 1)
++                })
 +            });
 +        let n = if split { ranges.iter().map(RangeRef::count).sum::<u64>() } else { ranges.len() as u64 };
 +        if n > (MAX_PASTE_VALIDATION_RANGES - total) as u64 {
@@ -439,9 +460,7 @@ index 5a254c615095148400052a6679e7cdc21afa7894..0a40649bf78569ed40c143a83eceaa60
 +            if !keep_references {
 +                for f in rule.formulas_mut() {
 +                    *f = if transpose {
-+                        let sc =
-+                            CellRef::new(src.start.row + (anchor.col - pasted.start.col) % w, src.start.col + (anchor.row - pasted.start.row) % h);
-+                        super::super::data::transpose_rule_formula(f, first, sc, anchor)
++                        super::super::data::transpose_rule_formula(f, first, from_cell(anchor), anchor)
 +                    } else {
 +                        super::super::data::move_rule_formula(f, first, anchor)
 +                    };
@@ -792,7 +811,7 @@ index ed76fe310011a2f70837e73b50222cb171a2870d..a2d3c2c99849a0bb84668b7b60e773c1
              Some(r) => Expr::Ref(r),
              None => Expr::Error(CellError::Ref),
          },
-@@ -70,41 +77,55 @@ fn transpose_anchor(a: &Anchor, src: CellRef, dest: CellRef) -> Option<(u32, u32
+@@ -70,41 +77,62 @@ fn transpose_anchor(a: &Anchor, src: CellRef, dest: CellRef) -> Option<(u32, u32
  
  /// Turns one reference with `src` → `dest`: `None` when an end falls outside the sheet, which
  /// the caller turns into `#REF!`.
@@ -843,10 +862,17 @@ index ed76fe310011a2f70837e73b50222cb171a2870d..a2d3c2c99849a0bb84668b7b60e773c1
 +    e.references().into_iter().any(has_relative)
 +}
 +
-+/// A pinned reference that still has a relative coordinate is not rotated by
-+/// transpose, but its relative coordinate still varies with the *source* cell.
-+pub fn has_mixed_transpose_refs(e: &Expr) -> bool {
-+    e.references().into_iter().any(|r| has_absolute(r) && has_relative(r))
++/// A shared rule cannot recover a reference lost at its anchor, rotate mixed
++/// offsets, or restart the pinned edge of a whole axis on each repeated tile.
++pub fn transpose_needs_cell_rules(e: &Expr, first: CellRef, src: CellRef, anchor: CellRef, tiled_rows: bool, tiled_cols: bool) -> bool {
++    e.references().into_iter().any(|r| {
++        if has_absolute(r) {
++            return has_relative(r);
++        }
++        matches!(r.kind, RefKind::Rows(..)) && tiled_rows
++            || matches!(r.kind, RefKind::Cols(..)) && tiled_cols
++            || transpose_ref(r.clone(), first, src, anchor).is_none()
++    })
 +}
 +
 +fn has_relative(r: &Reference) -> bool {
@@ -1787,7 +1813,7 @@ index 60b1bb86fff962d57e6c1faa12977713960dcfeb..a76b8f7ac08f29ec2dba141e0efa1ba9
  #[test]
  fn file_account_shows_the_version_and_opens_about() {
      let mut h = harness(Services::default());
-@@ -1073,3 +1114,31 @@ fn a_download_asks_before_it_drops_a_print_exclusion() {
+@@ -1073,3 +1114,44 @@ fn a_download_asks_before_it_drops_a_print_exclusion() {
          assert_eq!((names.len(), names.first().map(|n| n.ends_with(kind.unwrap_or_default()))), (usize::from(kind.is_some()), kind.map(|_| true)));
      }
  }
@@ -1817,7 +1843,20 @@ index 60b1bb86fff962d57e6c1faa12977713960dcfeb..a76b8f7ac08f29ec2dba141e0efa1ba9
 +    });
 +    h.run_steps(30);
 +    let r = size(&h);
-+    assert!(r.left() >= 0.0 && r.right() <= 320.0, "the drop-down is in view: {r:?}");
++    let content = egui::Rect::from_min_max(egui::pos2(196.0, 0.0), egui::pos2(320.0, 420.0));
++    let visible = r.intersect(content);
++    assert!(visible.is_positive(), "the drop-down has no visible hit target: {r:?}");
++    let pos = visible.center();
++    h.input_mut().events.push(egui::Event::PointerMoved(pos));
++    for pressed in [true, false] {
++        h.input_mut().events.push(egui::Event::PointerButton {
++            pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
++        });
++        h.run_steps(1);
++    }
++    h.get_by_label("150%").click();
++    h.run_steps(3);
++    assert_eq!(h.state().ui.interface_scale, 150);
 +}
 diff --git a/xtask/src/main.rs b/xtask/src/main.rs
 index 26e3a7770894581a81c80b2f371bd136e82fc132..1a85d28fc8f8221f7109d0722c8c3a7721e6d986 100644
@@ -1868,3 +1907,112 @@ index 26e3a7770894581a81c80b2f371bd136e82fc132..1a85d28fc8f8221f7109d0722c8c3a77
      ];
      let mut done = Vec::new();
      for (name, f) in &steps {
+diff --git a/crates/engine/src/cmd/pivot/create.rs b/crates/engine/src/cmd/pivot/create.rs
+index 2c29eb5975844a8d31aa214362ef5726c0991847..b9f9604e6eb346891ade53a8d6feb396b8043239 100644
+--- a/crates/engine/src/cmd/pivot/create.rs
++++ b/crates/engine/src/cmd/pivot/create.rs
+@@ -156,7 +156,8 @@ pub(super) fn insert_pivot(s: &mut Session, p: &Json) -> Result<Json> {
+         let sh = cx.sheet_mut(si)?;
+         sh.pivots.push(pt);
+         let pi = sh.pivots.len() - 1;
+-        let area = pv::refresh(&mut cx.wb, si, pi, replace).map_err(other)?;
++        let limit = p["maxReportCells"].as_u64().unwrap_or(pv::MAX_OUTPUT_CELLS);
++        let area = pv::refresh_limited(&mut cx.wb, si, pi, replace, limit).map_err(other)?;
+         cx.wb.set_active_sheet(si);
+         *cx.sel = crate::Selection::at(anchor);
+         cx.structural = true;
+diff --git a/crates/engine/src/cmd/pivot/fields.rs b/crates/engine/src/cmd/pivot/fields.rs
+index 70d6f991cc6cb48a375f8bf8495b66681edc49b6..bad34445bcc5b59a6f58c0b8f7b32336f0ec8bf8 100644
+--- a/crates/engine/src/cmd/pivot/fields.rs
++++ b/crates/engine/src/cmd/pivot/fields.rs
+@@ -224,7 +224,8 @@ pub(super) fn update(s: &mut Session, p: &Json, f: impl FnOnce(&mut PivotTable,
+         if let Some(slot) = cx.sheet_mut(si)?.pivots.get_mut(pi) {
+             *slot = new;
+         }
+-        let area = pv::refresh(&mut cx.wb, si, pi, replace).map_err(other)?;
++        let limit = p["maxReportCells"].as_u64().unwrap_or(pv::MAX_OUTPUT_CELLS);
++        let area = pv::refresh_limited(&mut cx.wb, si, pi, replace, limit).map_err(other)?;
+         cx.structural = true;
+         if out.is_null() {
+             out = json!({});
+diff --git a/crates/engine/src/pivot.rs b/crates/engine/src/pivot.rs
+index ea1953db2ed862924be1823a390a3ceb5717e0b9..242435606927fb322f14550dcda6c8fe76a49b10 100644
+--- a/crates/engine/src/pivot.rs
++++ b/crates/engine/src/pivot.rs
+@@ -239,8 +239,13 @@ pub fn compute(wb: &Workbook, pt: &PivotTable, pivot_sheet: usize) -> Result<Out
+ /// Recomputes a pivot and writes its report. With `replace` false, refuses when the target area
+ /// holds other data. Returns the written area.
+ pub fn refresh(wb: &mut Workbook, sheet: usize, idx: usize, replace: bool) -> Result<RangeRef, String> {
++    refresh_limited(wb, sheet, idx, replace, MAX_OUTPUT_CELLS)
++}
++
++pub(crate) fn refresh_limited(wb: &mut Workbook, sheet: usize, idx: usize, replace: bool, limit: u64) -> Result<RangeRef, String> {
+     let pt = wb.sheet(sheet).and_then(|s| s.pivots.get(idx)).cloned().ok_or("There's no such PivotTable.")?;
+-    let out = compute(wb, &pt, sheet)?;
++    let src = read_source(wb, &pt.source, sheet)?;
++    let out = compute::compute_from_limited(wb, &pt, &src, None, limit.min(MAX_OUTPUT_CELLS))?;
+     let h = out.height().max(1);
+     let w = out.width.max(1);
+     let k = out.body_offset;
+diff --git a/crates/engine/src/pivot/compute.rs b/crates/engine/src/pivot/compute.rs
+index ff60655534a10f63a11750e886464bcfadaccfab..f9cc03c77a38bcc642f15b1c2cbbfbc78b3abc4c 100644
+--- a/crates/engine/src/pivot/compute.rs
++++ b/crates/engine/src/pivot/compute.rs
+@@ -547,7 +547,11 @@ fn data_columns(specs: &[ColSpec], has_column_fields: bool, on_rows: bool, value
+     Ok(columns)
+ }
+ 
+-pub(super) fn compute_from(wb: &Workbook, pt: &PivotTable, src: &Source, mut probe: Option<&mut Probe>) -> Result<Output, String> {
++pub(super) fn compute_from(wb: &Workbook, pt: &PivotTable, src: &Source, probe: Option<&mut Probe>) -> Result<Output, String> {
++    compute_from_limited(wb, pt, src, probe, super::MAX_OUTPUT_CELLS)
++}
++
++pub(super) fn compute_from_limited(wb: &Workbook, pt: &PivotTable, src: &Source, mut probe: Option<&mut Probe>, limit: u64) -> Result<Output, String> {
+     let fmt_of = |c: usize| src.formats.get(c).cloned().unwrap_or_else(|| "General".into());
+     let rows: Vec<(usize, &PivotField)> = pt.rows.iter().filter_map(|f| src.col(&f.source_col).map(|c| (c, f))).collect();
+     let cols: Vec<(usize, &PivotField)> = pt.columns.iter().filter_map(|f| src.col(&f.source_col).map(|c| (c, f))).collect();
+@@ -724,7 +728,7 @@ pub(super) fn compute_from(wb: &Workbook, pt: &PivotTable, src: &Source, mut pro
+         width = width.max(1);
+     }
+     let width = width.max(1);
+-    let mut g = Grid { rows: vec![], kinds: vec![], width };
++    let mut g = Grid { rows: vec![], kinds: vec![], width, limit };
+ 
+     // ---- report filters
+     for (c, f, _, _) in &shown_filters {
+@@ -783,6 +787,9 @@ pub(super) fn compute_from(wb: &Workbook, pt: &PivotTable, src: &Source, mut pro
+             show_values_row: pt.show_values_row,
+         },
+     )?;
++    if (g.rows.len() as u64 + lines.len() as u64) * width as u64 > limit {
++        return Err("The PivotTable report is too large.".into());
++    }
+     let val_name = |vi: usize| vals.get(vi).map(|(_, value)| value.name.clone()).unwrap_or_default();
+ 
+     // ---- body
+diff --git a/crates/engine/src/pivot/output.rs b/crates/engine/src/pivot/output.rs
+index 56dbf526effd304c2e172f7b66c901e8d3735cdd..35061c29053ea89f6058d5f81aa0b5c326b59b92 100644
+--- a/crates/engine/src/pivot/output.rs
++++ b/crates/engine/src/pivot/output.rs
+@@ -1,6 +1,6 @@
+ use super::items::{Acc, FieldItems, Node, is_collapsed};
+ use super::{
+-    BorderLine, BorderStyle, Color, Fill, HAlign, HashMap, MAX_COLS, MAX_OUTPUT_CELLS, MAX_ROWS, NumFmt, PivotDataCell, PivotField, PivotLayout,
++    BorderLine, BorderStyle, Color, Fill, HAlign, HashMap, MAX_COLS, MAX_ROWS, NumFmt, PivotDataCell, PivotField, PivotLayout,
+     PivotTable, Style, Value,
+ };
+ 
+@@ -79,11 +79,12 @@ pub(super) struct Grid {
+     pub(super) rows: Vec<Vec<OutCell>>,
+     pub(super) kinds: Vec<RowKind>,
+     pub(super) width: usize,
++    pub(super) limit: u64,
+ }
+ 
+ impl Grid {
+     pub(super) fn push_row(&mut self, kind: RowKind) -> Result<usize, String> {
+-        if (self.rows.len() as u64 + 1) * self.width.max(1) as u64 > MAX_OUTPUT_CELLS || self.rows.len() as u64 >= MAX_ROWS as u64 {
++        if (self.rows.len() as u64 + 1) * self.width.max(1) as u64 > self.limit || self.rows.len() as u64 >= MAX_ROWS as u64 {
+             return Err("The PivotTable report is too large.".into());
+         }
+         self.rows.push(vec![OutCell::empty(); self.width]);

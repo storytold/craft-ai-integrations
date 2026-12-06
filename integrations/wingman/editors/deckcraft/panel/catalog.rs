@@ -158,7 +158,7 @@ impl Kind {
     fn accepts(self, v: &Value) -> bool {
         match self {
             Self::Any => true,
-            Self::Text => v.as_str().is_some_and(|s| s.len() <= 65536),
+            Self::Text => v.as_str().is_some_and(|s| s.chars().take(65537).count() <= 65536),
             Self::Bool => v.is_boolean(),
             Self::Object => v.is_object(),
             Self::Number => v.is_number(),
@@ -175,7 +175,9 @@ impl Kind {
                         .iter()
                         .all(|g| g.as_object().is_some_and(|fields| fields.len() == 2) && g["vertical"].is_boolean() && g["pos"].is_number())
             }),
-            Self::Strings => v.as_array().is_some_and(|a| a.len() <= 256 && a.iter().all(|x| x.as_str().is_some_and(|s| s.len() <= 1024))),
+            Self::Strings => {
+                v.as_array().is_some_and(|a| a.len() <= 256 && a.iter().all(|x| x.as_str().is_some_and(|s| s.chars().take(1025).count() <= 1024)))
+            }
             Self::Series => v.as_array().is_some_and(|a| {
                 a.len() <= 32
                     && a.iter().all(|s| {
@@ -319,6 +321,14 @@ pub(super) fn command(name: &str, args: &Value) -> Result<&'static str, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn schema_lengths_count_unicode_characters() {
+        assert!(Kind::Text.accepts(&json!("é".repeat(65536))));
+        assert!(!Kind::Text.accepts(&json!("é".repeat(65537))));
+        assert!(Kind::Strings.accepts(&json!(["界".repeat(1024)])));
+        assert!(!Kind::Strings.accepts(&json!(["界".repeat(1025)])));
+    }
     #[test]
     fn table_dimensions_must_fit_the_native_grid() {
         assert_eq!(command("insert_table", &json!({"rows":75,"cols":75})), Ok("insert.table"));

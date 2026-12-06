@@ -16,6 +16,7 @@ fn muz_checks_stdin_and_never_saves_over_its_source() {
     std::fs::write(&path, original).unwrap();
     let refused = bin().args(["muz", "apply"]).arg(&path).arg("--save").arg(&path).output().unwrap();
     assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("is the score file, which it would replace"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
     std::fs::remove_dir_all(dir).unwrap();
 }

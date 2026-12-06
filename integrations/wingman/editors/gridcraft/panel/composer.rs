@@ -63,7 +63,7 @@ pub(super) fn at(text: &str, pos: usize, app: &SheetApp) -> Option<Completion> {
     }
     let start = word_start.checked_sub(1)?;
     let heading = &text[..start];
-    if (sigil == '/' && !heading.trim().is_empty()) || (sigil == '@' && !references::boundary(heading)) || references::in_code(heading) {
+    if (sigil == '/' && !heading.trim().is_empty()) || (sigil == '@' && !references::boundary(heading)) || references::in_code(text, start) {
         return None;
     }
     // A caret inside an explicit range must not replace just the '@read' part.
@@ -86,7 +86,7 @@ fn sheet_at(text: &str, pos: usize, app: &SheetApp) -> Option<Completion> {
         || target.len() > 260
         || (!quoted && references::looks_like_a1(target))
         || !references::boundary(&text[..start])
-        || references::in_code(&text[..start])
+        || references::in_code(text, start)
     {
         return None;
     }

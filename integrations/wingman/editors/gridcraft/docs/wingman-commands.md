@@ -20,7 +20,7 @@ A few controls share an engine command but have different routes:
 | Section | Direct | Equivalent | Inspect | Guide |
 |---|---:|---:|---:|---:|
 | Automate | 1 | 3 | 5 | 77 |
-| Chart Design | 21 | 5 | 7 | 9 |
+| Chart Design | 20 | 5 | 7 | 10 |
 | Data | 20 | 10 | 2 | 56 |
 | Desktop | 0 | 0 | 0 | 27 |
 | Developer | 0 | 0 | 0 | 7 |
@@ -31,8 +31,8 @@ A few controls share an engine command but have different routes:
 | Format | 2 | 0 | 2 | 0 |
 | Formulas | 1 | 2 | 32 | 36 |
 | Grid context | 9 | 13 | 0 | 33 |
-| Home | 127 | 230 | 12 | 148 |
-| Insert | 49 | 5 | 3 | 106 |
+| Home | 127 | 228 | 12 | 150 |
+| Insert | 48 | 5 | 3 | 107 |
 | Keyboard | 0 | 1 | 0 | 65 |
 | Page Layout | 1 | 40 | 0 | 61 |
 | PivotTable Analyze | 0 | 0 | 0 | 15 |
@@ -43,7 +43,7 @@ A few controls share an engine command but have different routes:
 | View | 5 | 6 | 1 | 52 |
 | Window | 0 | 1 | 2 | 24 |
 | Wingman | 0 | 0 | 0 | 24 |
-| Workbook | 41 | 0 | 4 | 175 |
+| Workbook | 40 | 0 | 4 | 176 |
 
 ## Automate
 
@@ -163,7 +163,7 @@ A few controls share an engine command but have different routes:
 | Chart Design | Legend: Right | `chart.set` | direct | `update_chart` |
 | Chart Design | Legend: Top | `chart.set` | direct | `update_chart` |
 | Chart Design | Line | `chart.set` | direct | `update_chart` |
-| Chart Design | Pareto | `chart.set` | direct | `update_chart` |
+| Chart Design | Pareto | `chart.set` | guide | — |
 | Chart Design | Pie | `chart.set` | direct | `update_chart` |
 | Chart Design | Radar | `chart.set` | direct | `update_chart` |
 | Chart Design | Scatter | `chart.set` | direct | `update_chart` |
@@ -887,7 +887,7 @@ A few controls share an engine command but have different routes:
 | Editing | Go To Special | `edit.goToSpecial` | guide | — |
 | Editing | Reapply | `data.reapply` | direct | `reapply_filter` |
 | Editing | Replace | `edit.replace` | guide | — |
-| Editing | Series | `edit.fillSeries` | equivalent | `drag_fill` |
+| Editing | Series | `edit.fillSeries` | guide | — |
 | Editing | Sort A to Z | `data.sortAscending` | equivalent | `sort_rows` |
 | Editing | Sort Z to A | `data.sortDescending` | equivalent | `sort_rows` |
 | Font | Bold | `home.bold` | equivalent | `format_range` |
@@ -1083,7 +1083,7 @@ A few controls share an engine command but have different routes:
 | Home | Rotate Text Down | `home.orientation` | equivalent | `format_range` |
 | Home | Rotate Text Up | `home.orientation` | equivalent | `format_range` |
 | Home | Row Height… | `dialog:rowHeight` | equivalent | `size_rows` |
-| Home | Series… | `dialog:series` | equivalent | `drag_fill` |
+| Home | Series… | `dialog:series` | guide | — |
 | Home | Sort & Filter | — | guide | — |
 | Home | Sort A to Z | `data.sortAscending` | equivalent | `sort_rows` |
 | Home | Sort Z to A | `data.sortDescending` | equivalent | `sort_rows` |
@@ -1334,7 +1334,7 @@ A few controls share an engine command but have different routes:
 | Insert | Line with Markers | `insert.chart` | direct | `create_chart` |
 | Insert | Link | `dialog:insertLink` | guide | — |
 | Insert | Oval | `insert.shape` | direct | `create_shape` |
-| Insert | Pareto | `insert.chart` | direct | `create_chart` |
+| Insert | Pareto | `insert.chart` | guide | — |
 | Insert | Pictures | — | guide | — |
 | Insert | Pie | `insert.chart` | direct | `create_chart` |
 | Insert | Pie or Doughnut | `insert.chart.pie` | guide | — |
@@ -2065,7 +2065,7 @@ A few controls share an engine command but have different routes:
 | Format Chart | Line | `chart.set` | direct | `update_chart` |
 | Format Chart | None | `chart.set` | direct | `update_chart` |
 | Format Chart | Outline | `chart.set` | guide | — |
-| Format Chart | Pareto | `chart.set` | direct | `update_chart` |
+| Format Chart | Pareto | `chart.set` | guide | — |
 | Format Chart | Pie | `chart.set` | direct | `update_chart` |
 | Format Chart | Radar | `chart.set` | direct | `update_chart` |
 | Format Chart | Right | `chart.set` | direct | `update_chart` |

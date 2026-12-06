@@ -6,6 +6,22 @@ use soundcraft_time::Range;
 const SOURCE: &str = "let cell = phrase(\"D4:e F4:e r:q\");\nsong({tracks:[track(\"ember\",cell.repeat(2),synth(\"bell\")),track(\"floor\",note(\"D2\",4b),synth(\"pad\"))]})";
 
 #[test]
+fn unusable_id_batches_do_not_publish_session_changes_or_history() {
+    for (command, params, remaining) in
+        [("track.new", json!({"count": 1}), 1), ("track.new", json!({"count": 4}), 2), ("muz.apply", json!({"source": SOURCE}), 4)]
+    {
+        let mut session = Session::default();
+        session.next_id = u64::MAX - remaining;
+        let mut e = Engine::new(session);
+        let before = e.session().to_json().unwrap();
+        assert!(e.execute(command, &params).unwrap_err().to_string().contains("id space is exhausted"));
+        assert_eq!(e.session().to_json().unwrap(), before);
+        assert!(!e.can_undo());
+        assert!(e.journal.is_empty());
+    }
+}
+
+#[test]
 fn check_then_apply_is_playable_undoable_and_saved_as_editable_source() {
     let mut e = Engine::default();
     let rev = e.revision;

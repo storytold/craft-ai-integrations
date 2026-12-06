@@ -60,6 +60,10 @@ impl Host for SlideApp {
         if png.is_empty() { Err("Could not render the slide".into()) } else { Ok(png) }
     }
 
+    fn initial_scope(&self) -> (String, String) {
+        (self.target(), self.session.active().map_or_else(String::new, |d| d.uid.to_string()))
+    }
+
     fn target(&self) -> String {
         self.session.active().map_or_else(String::new, |d| format!("{}:{}:{:?}:{}", d.uid, d.revision, d.selection, self.wingman_picture.revision()))
     }

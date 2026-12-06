@@ -37,6 +37,7 @@ fn home_ribbon_opens_the_pane_and_close_returns_focus() {
         let mut app = PdfCraftApp::for_unit_tests();
         app.set_option(&cc.egui_ctx, "language", "en").unwrap();
         app.show_wingman = true;
+        app.wingman = craft_ai_agents::wingman::Wingman::offline_test_fixture();
         app
     });
     h.run_steps(4);
@@ -46,12 +47,12 @@ fn home_ribbon_opens_the_pane_and_close_returns_focus() {
     let ctx = h.ctx.clone();
     h.state_mut().open_bytes(&ctx, "form.pdf", None, include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/form.pdf")).to_vec()).unwrap();
     h.run_steps(3);
-    let message = h.get_by_label("Wingman message");
+    let message = h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Message");
     assert!(h.state().views[0].viewport_rect().right() <= message.rect().left());
     message.click();
     h.run_steps(2);
     assert!(h.state().wingman.composer_focused(&ctx));
-    h.get_by_label("Close Wingman").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close").click();
     h.run_steps(2);
     assert!(!h.state().wingman_open);
     assert!(h.state().wingman_launcher.is_some_and(|id| h.ctx.memory(|m| m.has_focus(id))));

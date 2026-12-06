@@ -190,6 +190,16 @@ index 3764b7ae33b665c36bcc1efd446f4b9ba5fc593e..dd32de869f6f944e76e291c0e6e9c533
          v.extend(view_more::specs());
          v.extend(track_more::specs());
          v.extend(clip_more::specs());
+diff --git a/crates/engine/src/cmd/plugin_state.rs b/crates/engine/src/cmd/plugin_state.rs
+--- a/crates/engine/src/cmd/plugin_state.rs
++++ b/crates/engine/src/cmd/plugin_state.rs
+@@ -67,4 +67,5 @@
+     match state {
+-        Some(bytes) => ins.set_state_bytes(&bytes),
++        Some(bytes) if !ins.set_state_bytes(&bytes) => return Err(bad(CMD, "plugin state exceeds 64 MiB")),
++        Some(_) => (),
+         None => ins.state = None,
+     }
 diff --git a/crates/engine/src/cmd/audiosuite.rs b/crates/engine/src/cmd/audiosuite.rs
 index e99438d9ee39d0841f8645c69be84668fb5d0e64..2209c367d8d46b603ea4577028ece0afcf1b5494 100644
 --- a/crates/engine/src/cmd/audiosuite.rs
@@ -311,6 +321,23 @@ index b0a2faa0e6911e6fdd6a966fdf053cf8046263f9..295d85ce79de2c119cc59b5b7a080195
      #[test]
      fn notes_move_left_past_zero_keeps_spacing() {
          let mut e = Engine::default();
+diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
+--- a/crates/engine/src/lib.rs
++++ b/crates/engine/src/lib.rs
+@@ -486,6 +486,13 @@ impl Engine {
+                 return Err(EngineError::Internal(id.to_string(), panic_message(&*p)));
+             }
+         };
++        if !Arc::ptr_eq(&before, &self.doc) && let Err(err) = self.doc.ensure_ids(0) {
++            self.doc = before;
++            self.revision = rev.wrapping_add(1);
++            self.dirty = dirty;
++            (self.clipboard, self.messages, self.transport_requests, self.last_selection) = side_effects;
++            return Err(EngineError::Disabled(id.to_owned(), err.to_string()));
++        }
+         if !Arc::ptr_eq(&before, &self.doc) {
+             // Only a change to the document ends a gesture, so Stop doesn't split the pass it ends.
+             self.merge_key = None;
 diff --git a/crates/engine/tests/it/bounce.rs b/crates/engine/tests/it/bounce.rs
 index eed4ad0e76243138914f4e9d09a867363116ab40..cf96128712439db9be4820bce0b4cee84e5a983d 100644
 --- a/crates/engine/tests/it/bounce.rs
@@ -555,9 +582,9 @@ index a726adeced62584b8dc52a6ae6cf73d70db851bc..e52942808a7dade0ac823759cea76851
 +        h.run_steps(4);
 +        h.get_by_label("Wingman").click();
 +        h.run_steps(4);
-+        h.get_by_label("Close Wingman").click();
++        h.get_by_role_and_label(egui::accesskit::Role::Button, "Close").click();
 +        h.run_steps(4);
-+        assert!(h.query_by_label("Close Wingman").is_none());
++        assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Close").is_none());
 +        assert!(h.get_by_label("Wingman").is_focused());
 +    }
 +}

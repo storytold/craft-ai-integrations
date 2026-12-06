@@ -146,6 +146,10 @@ impl Host for FilmcraftApp {
     fn app_name(&self) -> &'static str {
         "FilmCraft"
     }
+    fn initial_scope(&self) -> (String, String) {
+        (self.target(), format!("{}:{:?}", self.session.document_epoch, self.session.state.active_sequence))
+    }
+
     fn target(&self) -> String {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
@@ -165,7 +169,13 @@ impl Host for FilmcraftApp {
         self.session.state.linked_selection.hash(&mut hash);
         self.session.state.ripple_sequence_markers.hash(&mut hash);
         let still_frame = self.wingman_program_paused().then(|| self.session.sequence_rate().frame_at(self.session.playhead()));
-        format!("{}:{}:{:?}:{}:{still_frame:?}", self.session.document_epoch, self.session.revision, self.session.state.active_sequence, hash.finish())
+        format!(
+            "{}:{}:{:?}:{}:{still_frame:?}",
+            self.session.document_epoch,
+            self.session.revision,
+            self.session.state.active_sequence,
+            hash.finish()
+        )
     }
     fn references(&self) -> &'static [&'static str] {
         &["sequence", "selection"]
@@ -311,7 +321,9 @@ impl Host for FilmcraftApp {
                 }
                 ("clip.rename", json!({"clip":clip,"name":name_arg(p)?}))
             }
-            "move_clip" => ("timeline.move", json!({"moves":[{"clip":id(p,"clip")?,"track":id(p,"track")?,"time":{"frame":frame()?}}],"insert":false})),
+            "move_clip" => {
+                ("timeline.move", json!({"moves":[{"clip":id(p,"clip")?,"track":id(p,"track")?,"time":{"frame":frame()?}}],"insert":false}))
+            }
             "trim_clip" => {
                 let edge = p["edge"].as_str().filter(|s| matches!(*s, "in" | "out")).ok_or("Expected in or out edge")?;
                 let mode = p["mode"].as_str().filter(|s| matches!(*s, "regular" | "ripple")).ok_or("Expected regular or ripple trim mode")?;

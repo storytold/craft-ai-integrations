@@ -942,7 +942,7 @@ index 1b7006f688ea60a09cf1198124656c75eac0955f..dcb7a42384f9451b410b58b56d5ea5c4
 +    h.get_by_label("Wingman").click();
 +    h.run_steps(4);
 +    assert!(h.state().wingman_open);
-+    h.get_by_label("Close Wingman").click();
++    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close").click();
 +    h.run_steps(4);
 +    assert!(!h.state().wingman_open);
 +    assert!(h.get_by_label("Wingman").is_focused());

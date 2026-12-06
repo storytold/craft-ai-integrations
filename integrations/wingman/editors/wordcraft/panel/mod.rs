@@ -124,7 +124,7 @@ const COMMANDS: &[Action] = &[
     Action::new("document.comments", "Review", false, "start?:index"),
     Action::new("edit.find", "Navigation", true, "text:text"),
     Action::new("select.range", "Navigation", true, "anchor:object focus:object"),
-    Action::new("text.insert", "Edit", true, "text:text paragraphs?:boolean"),
+    Action::new("text.insert", "Edit", true, "text:text paragraphs?:boolean raw?:boolean"),
     Action::new("edit.replaceAll", "Edit", true, "text:text with:text"),
     Action::new("format.state", "Font", false, ""),
     Action::new("styles.list", "Paragraph", false, ""),
@@ -279,6 +279,10 @@ impl Host for WordApp {
         }
         let img = wordcraft_render::render_page(&self.session.doc, page, (1024.0 / size).min(2.0), &Default::default());
         Ok(img.to_png())
+    }
+
+    fn initial_scope(&self) -> (String, String) {
+        (self.target(), self.session.document_id().to_string())
     }
 
     fn target(&self) -> String {

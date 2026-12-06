@@ -30,7 +30,7 @@ pub fn route<'a>(id: &str, adapter: Option<&'a str>) -> (&'static str, Option<&'
         }
         "home.increaseDecimal" | "home.decreaseDecimal" => ("equivalent", Some("number_format")),
         "edit.copy" | "edit.cut" => ("equivalent", Some("transfer_range")),
-        "edit.fillUp" | "edit.fillLeft" | "edit.fillSeries" | "dialog:series" => ("equivalent", Some("drag_fill")),
+        "edit.fillUp" | "edit.fillLeft" => ("equivalent", Some("drag_fill")),
         "formulas.autoSum" => ("equivalent", Some("set_cell")),
         "data.textToColumns" | "dialog:textToColumns" => ("equivalent", Some("reshape_delimited")),
         "dialog:dataValidation" => ("equivalent", Some("set_validation")),

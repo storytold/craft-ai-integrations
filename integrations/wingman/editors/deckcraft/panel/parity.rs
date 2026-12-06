@@ -6,17 +6,21 @@ fn ribbon_opens_a_writable_composer_and_sends_without_editing_the_document() {
     use egui_kittest::kittest::{NodeT, Queryable};
     let mut h = crate::test_harness::harness(deckcraft_engine::Session::with_new(), crate::Services::default());
     h.state_mut().ui.show_wingman = true;
+    h.state_mut().wingman = craft_ai_agents::wingman::Wingman::offline_test_fixture();
     let before = h.state().target();
     h.run_steps(4);
     h.get_by_label("Wingman").click();
     h.run_steps(3);
     let canvas = h.state().canvas_rect().expect("the editor canvas stays visible");
-    assert!(canvas.right() <= h.get_by_label("Wingman message").rect().left(), "the canvas cannot cover the dock");
-    h.get_by_label("Wingman message").click();
+    assert!(
+        canvas.right() <= h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Message").rect().left(),
+        "the canvas cannot cover the dock"
+    );
+    h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Message").click();
     h.run_steps(2);
-    h.get_by_label("Wingman message").type_text("/help");
+    h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Message").type_text("/help");
     h.run_steps(2);
-    assert_eq!(h.get_by_label("Wingman message").value().as_deref(), Some("/help"));
+    assert_eq!(h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Message").value().as_deref(), Some("/help"));
     let send = h.get_by_label("Send").rect();
     h.get_by_label("Send").hover();
     h.run_steps(1);
@@ -28,7 +32,7 @@ fn ribbon_opens_a_writable_composer_and_sends_without_editing_the_document() {
     h.event(pointer(false));
     h.run_steps(3);
     let at_release = h.get_by_label("Send").rect();
-    let draft = h.get_by_label("Wingman message").value();
+    let draft = h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Message").value();
     assert_eq!(draft.unwrap_or_default(), "", "Send moved: before={send:?}, pressed={at_press:?}, released={at_release:?}");
     assert!(
         h.root()
@@ -37,9 +41,9 @@ fn ribbon_opens_a_writable_composer_and_sends_without_editing_the_document() {
         "the transcript contains the local command's reply"
     );
     assert_eq!(h.state().target(), before, "typing into the dock never edits the document");
-    h.get_by_label("Close Wingman").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close").click();
     h.run_steps(2);
-    assert!(h.query_by_label("Wingman message").is_none());
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Message").is_none());
     assert!(h.get_by_label("Wingman").is_focused(), "closing returns the keyboard to the ribbon");
 }
 

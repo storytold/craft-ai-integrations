@@ -466,8 +466,13 @@ impl Insert {
     }
 
     /// Stores a plugin state blob (base64-encoded); an empty blob clears it.
-    pub fn set_state_bytes(&mut self, data: &[u8]) {
+    /// Returns false without replacing the previous state when the blob is too large to reopen.
+    pub fn set_state_bytes(&mut self, data: &[u8]) -> bool {
+        if data.len() > crate::b64::MAX_DECODED_BYTES {
+            return false;
+        }
         self.state = (!data.is_empty()).then(|| crate::b64::encode(data));
+        true
     }
 }
 
@@ -625,15 +630,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn oversized_plugin_state_does_not_replace_existing_bytes() {
+        let mut insert = Insert::new("example");
+        assert!(insert.set_state_bytes(b"saved"));
+        assert!(!insert.set_state_bytes(&vec![0; crate::b64::MAX_DECODED_BYTES + 1]));
+        assert_eq!(insert.state_bytes().as_deref(), Some(&b"saved"[..]));
+    }
+
+    #[test]
     fn insert_state_round_trips_through_json() {
         let mut i = Insert::new("vst3:00");
         assert_eq!(i.state_bytes(), None);
         let blob: Vec<u8> = (0..=255u8).cycle().take(1000).collect();
-        i.set_state_bytes(&blob);
+        assert!(i.set_state_bytes(&blob));
         let json = serde_json::to_string(&i).unwrap();
         let back: Insert = serde_json::from_str(&json).unwrap();
         assert_eq!(back.state_bytes().unwrap(), blob);
-        i.set_state_bytes(&[]);
+        assert!(i.set_state_bytes(&[]));
         assert_eq!(i.state, None);
         // Old sessions have no `state`; stateless inserts don't write one.
         let old: Insert = serde_json::from_str(r#"{"plugin":"eq_7band"}"#).unwrap();

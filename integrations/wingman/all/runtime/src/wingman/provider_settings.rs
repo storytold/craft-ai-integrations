@@ -511,7 +511,6 @@ pub(super) fn catalog() -> Result<Catalog, String> {
     build_catalog(config()?)
 }
 
-#[cfg(test)]
 pub(super) fn fixture_catalog(config: serde_json::Value) -> Catalog {
     build_catalog(serde_json::from_value(config).unwrap()).unwrap()
 }

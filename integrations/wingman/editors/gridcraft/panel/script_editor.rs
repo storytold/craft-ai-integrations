@@ -168,12 +168,12 @@ fn preview(step: &Step, within: Option<RepeatOf>) -> Value {
                 let mut p = serde_json::Map::new();
                 for &k in keys {
                     if let Some(v) = params.get(k) {
-                        let v = if tool == "comments_to_column" && matches!(k, "headerText" | "sheet") && v.as_object().is_some_and(|o| o.len() == 1)
-                        {
-                            v.get("$text").unwrap_or(v)
-                        } else {
-                            v
-                        };
+                        let v =
+                            if (k == "sheet" || (tool == "comments_to_column" && k == "headerText")) && v.as_object().is_some_and(|o| o.len() == 1) {
+                                v.get("$text").unwrap_or(v)
+                            } else {
+                                v
+                            };
                         let repeat_cell = tool == "set_cell"
                             && k == "cell"
                             && params.get("sheet").is_none()
@@ -184,7 +184,12 @@ fn preview(step: &Step, within: Option<RepeatOf>) -> Value {
                         p.insert(k.into(), v.clone());
                     }
                 }
-                json!({"tool":tool,"args":p})
+                let omitted = params.as_object().is_none_or(|raw| raw.len() != p.len());
+                let mut receipt = json!({"tool":tool,"args":p});
+                if omitted {
+                    receipt["parametersOmitted"] = true.into();
+                }
+                receipt
             } else {
                 json!({"command":id,"parametersOmitted":true})
             }
@@ -241,13 +246,11 @@ fn new_steps(app: &SheetApp, steps: &[NewStep], within: Option<RepeatOf>) -> Res
             let one = workbook::script_steps(app, &json!({"name":"draft","steps":[{"tool":s.tool,"args":s.args}]}))?;
             let c = &one["commands"][0];
             let mut params = c["params"].clone();
-            if s.tool == "comments_to_column" {
-                // Unlike a flat Automate script, native macro steps interpolate brace tokens.
-                // A literal header or sheet name supplied by the operator must survive replay.
-                for key in ["headerText", "sheet"] {
-                    if let Some(value) = params[key].as_str().filter(|v| v.contains("{{")) {
-                        params[key] = json!({"$text":value});
-                    }
+            for key in ["sheet", "headerText"] {
+                if (key == "sheet" || s.tool == "comments_to_column")
+                    && let Some(value) = params[key].as_str().filter(|v| v.contains("{{"))
+                {
+                    params[key] = json!({"$text":value});
                 }
             }
             Step::command(c["command"].as_str().ok_or("Invalid step command.")?, params)
@@ -463,6 +466,24 @@ mod tests {
             bad["args"][key] = json!(true);
             assert!(edit(&mut app, insert("1", json!([bad]))).is_err(), "{key}");
         }
+    }
+
+    #[test]
+    fn macro_sheet_names_with_braces_stay_literal_for_ordinary_cell_edits() {
+        let mut session = gridcraft_engine::Session::new();
+        session.new_workbook();
+        let mut app = SheetApp::new(session, Default::default());
+        app.run("sheet.rename", json!({"name":"{{Budget}}"})).unwrap();
+        app.open_dialog("macroEditor", json!({"new":"Budget"}));
+        let args = json!({"sheet":"{{Budget}}","cell":"A1","input":"100"});
+        edit(&mut app, json!({"index":1,"steps":[{"tool":"set_cell","args":args}]})).unwrap();
+        let stored = &app.macros.editor.as_ref().unwrap().draft.steps[0].kind;
+        assert!(matches!(stored, StepKind::Command { params, .. } if params["sheet"] == json!({"$text":"{{Budget}}"})));
+        assert_eq!(inspect(&app, &json!({})).unwrap()["steps"][0]["data"]["step"]["args"], args);
+        let unknown = Step::command("cell.set", json!({"sheet":"{{Budget}}","cell":"A1","input":"100","array":true}));
+        let partial = preview(&unknown, None);
+        assert_eq!(partial["step"]["parametersOmitted"], true);
+        assert!(partial["step"]["args"].get("array").is_none());
     }
 
     #[test]

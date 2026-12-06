@@ -232,7 +232,7 @@ pub(super) fn prepare(d: &DocState, sh: &Sheet, name: &str, p: &mut Json) -> Res
             if row.trim().is_empty() || value.trim().is_empty() || col.is_some_and(|s| s.trim().is_empty() || s.eq_ignore_ascii_case(row)) {
                 return Err("Specify nonblank header names; rowField and columnField must differ.".into());
             }
-            let mut native = json!({"source":pivot::range_text(&sh.name,r),"destination":"new","rows":[row],
+            let mut native = json!({"source":pivot::range_text(&sh.name,r),"destination":"new","rows":[row],"maxReportCells":65_536,
                 "values":[{"field":value,"func":p["aggregate"].as_str().unwrap_or("sum")}]});
             if let Some(col) = col {
                 native["columns"] = json!([col]);
@@ -254,6 +254,7 @@ pub(super) fn prepare(d: &DocState, sh: &Sheet, name: &str, p: &mut Json) -> Res
             }
             let layout = p.as_object_mut().and_then(|o| o.remove("reportLayout")).ok_or("Missing reportLayout")?;
             p["layout"] = layout;
+            p["maxReportCells"] = json!(65_536);
         }
         "remove_duplicates" | "group_outline" | "ungroup_outline" => return data_tools::prepare(sh, name, p),
         _ => return drawing::prepare(d, sh, name, p),
@@ -277,8 +278,24 @@ mod tests {
         assert_eq!(p["source"], pivot::range_text(&sh.name, RangeRef::parse("B3:D9").unwrap()));
         assert_eq!(p["values"], json!([{"field":"Items","func":"count"}]));
         assert_eq!(p["destination"], "new");
+        assert_eq!(p["maxReportCells"], 65_536);
         assert!(p.get("replace").is_none());
         assert!(prepare(d, sh, "set_page_layout", &mut json!({"sheet":sh.name,"printArea":"Other!A1:B9"})).is_err());
+    }
+
+    #[test]
+    fn pivot_budget_applies_to_the_actual_report_without_installing_a_partial_sheet() {
+        let mut s = Session::new();
+        s.new_workbook();
+        s.execute("range.setValues", json!({"range":"A1:C4","values":[["Area","Day","Items"],["A","Mon",2],["B","Tue",3],["C","Wed",4]]})).unwrap();
+        let mut args = json!({"source":"A1:C4","rows":["Area"],"columns":["Day"],"values":[{"field":"Items","func":"sum"}],"destination":"new","maxReportCells":12});
+        let before = s.active().unwrap().wb.clone();
+        let err = s.execute("insert.pivotTable", args.clone()).unwrap_err();
+        assert!(err.to_string().contains("report is too large"), "{err}");
+        assert!(std::sync::Arc::ptr_eq(&before, &s.active().unwrap().wb));
+        args["maxReportCells"] = json!(65_536);
+        s.execute("insert.pivotTable", args).unwrap();
+        assert_eq!(s.active().unwrap().wb.sheets.len(), before.sheets.len() + 1);
     }
 
     #[test]

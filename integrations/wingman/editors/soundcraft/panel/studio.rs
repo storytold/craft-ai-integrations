@@ -425,7 +425,13 @@ fn read_studio(app: &SoundApp, p: &Value) -> Result<Value, String> {
                     page!(t.playlists, |(i, l)| json!({"index":i,"active":i==t.active_playlist,"name":short(&l.name),"clips":l.clips.len()}))
                 }
                 "automation" => page!(t.automation, |(i, l)| json!({"lane":i,"param":l.param.label(),"enabled":l.enabled,"points":l.points.len()})),
-                "points" => page!(t.automation.get(id(p, "lane")? as usize).ok_or("Unknown automation lane")?.points, |(_, p)| json!(p)),
+                "points" => page!(
+                    t.automation
+                        .get(usize::try_from(id(p, "lane")?).map_err(|_| "Unknown automation lane")?)
+                        .ok_or("Unknown automation lane")?
+                        .points,
+                    |(_, p)| json!(p)
+                ),
                 _ => return Err("Unknown studio view".into()),
             }
         }

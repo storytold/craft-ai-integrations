@@ -56,10 +56,10 @@ enum Val {
     Str(Rc<str>),
     Pat(Rc<Pattern>),
     List(Rc<[Val]>),
-    Record(Rc<[(String, Val)]>),
+    Record(Rc<[(Rc<str>, Val)]>),
     Synth(Rc<str>),
     Track(Rc<str>, Rc<Pattern>, Rc<str>),
-    Song(Rc<[(String, Val)]>),
+    Song(Rc<[(Rc<str>, Val)]>),
 }
 impl Val {
     fn num(&self) -> Res<Rat> {
@@ -373,7 +373,7 @@ pub(super) fn compile(source: &str) -> Res<Score> {
         _ => return Err("finish the score with song({tracks: [...]})".into()),
     };
     for (key, value) in fields.iter() {
-        match key.as_str() {
+        match key.as_ref() {
             "title" => {
                 value.text()?;
             }
@@ -418,7 +418,7 @@ pub(super) fn compile(source: &str) -> Res<Score> {
                         return Err(format!("duplicate track: {name}"));
                     }
                     let mut notes = Vec::with_capacity(p.notes.len());
-                    for n in &p.notes {
+                    for n in p.notes.iter().filter(|n| n.velocity > 0.0) {
                         let tick = n.at.ticks()?;
                         let duration = n.at.add(n.len)?.ticks()? - tick;
                         if duration <= 0 {

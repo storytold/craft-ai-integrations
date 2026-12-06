@@ -73,7 +73,7 @@ pub(super) fn prepare_chart(d: &DocState, sh: &Sheet, name: &str, p: &mut Json) 
 // local references into visible worksheets, never the external/cache strings.
 pub(super) fn visible_ref<'a>(wb: &Workbook, source: Option<&'a str>) -> Option<&'a str> {
     let s = source.filter(|s| s.len() <= 256)?;
-    let Expr::Ref(r) = formula::parse(s).ok()? else { return None };
+    let Expr::Ref(r) = formula::parse(s.strip_prefix('=').unwrap_or(s)).ok()? else { return None };
     match r.sheet {
         SheetSel::Current => Some(s),
         SheetSel::Named(n) if wb.sheet_index(&n).and_then(|i| wb.sheet(i)).is_some_and(|s| s.visibility == Visibility::Visible) => Some(s),

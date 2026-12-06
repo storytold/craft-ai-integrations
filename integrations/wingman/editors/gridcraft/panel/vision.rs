@@ -2,13 +2,21 @@
 //! encoding enter the tool receipt, replay history or displayed transcript.
 use super::pixels::TextRaster;
 use crate::SheetApp;
-use egui::{Align, Align2, Context, FontId, Pos2};
-use gridcraft_chart::{HAlign, Prim, VAlign};
+#[cfg(not(target_arch = "wasm32"))]
+use egui::{Align, Align2, Pos2};
+use egui::{Context, FontId};
+use gridcraft_chart::Prim;
+#[cfg(not(target_arch = "wasm32"))]
+use gridcraft_chart::{HAlign, VAlign};
 use gridcraft_engine::{
     DocState,
     model::{Chart, ObjKind, ObjRef, Sheet, ShowObjects, Workbook, b64},
 };
-use image::{DynamicImage, ImageFormat, ImageReader, Pixel, RgbaImage};
+#[cfg(not(target_arch = "wasm32"))]
+use image::Pixel;
+#[cfg(any(not(target_arch = "wasm32"), test))]
+use image::{DynamicImage, RgbaImage};
+use image::{ImageFormat, ImageReader};
 use serde_json::{Value, json};
 use std::{
     io::Cursor,
@@ -23,6 +31,9 @@ const SIDE: u32 = 1280;
 const INPUT_BYTES: usize = 16 * 1024 * 1024;
 const OUTPUT_BYTES: usize = 1024 * 1024;
 static BUSY: AtomicBool = AtomicBool::new(false);
+#[cfg(target_arch = "wasm32")]
+#[path = "vision_web.rs"]
+mod browser;
 
 pub(super) struct Attachment {
     label: String,
@@ -56,10 +67,14 @@ impl Attachment {
     }
 }
 
-pub(super) struct Pending(mpsc::Receiver<Result<Attachment, String>>);
+pub(super) struct Pending {
+    receiver: mpsc::Receiver<Result<Attachment, String>>,
+    #[cfg(target_arch = "wasm32")]
+    _job: browser::Job,
+}
 impl Pending {
     pub(super) fn poll(&self) -> Option<Result<Attachment, String>> {
-        match self.0.try_recv() {
+        match self.receiver.try_recv() {
             Ok(result) => Some(result),
             Err(mpsc::TryRecvError::Empty) => None,
             Err(mpsc::TryRecvError::Disconnected) => Some(Err("Visual rendering stopped before returning an image.".into())),
@@ -160,29 +175,38 @@ pub(super) fn start(resolved: Resolved, ctx: &Context) -> Result<Pending, String
         }
     }
     let slot = Slot;
-    let render = move || {
+    let finish = move |result| {
         let _slot = slot;
-        let result = match source {
-            Source::Picture(bytes) => picture(&bytes).map(|im| (im, vec![])),
-            Source::Cell(pic) => picture(&pic.data).map(|im| (im, vec![])),
-            Source::Chart(wb, index, id) => wb
-                .sheet(index)
-                .and_then(|s| s.charts.iter().find(|ch| ch.id == id))
-                .ok_or_else(|| "Chart disappeared.".to_string())
-                .and_then(|ch| chart(&wb, index, ch)),
-        }
-        .and_then(|(im, labels)| encode(im, description, labels));
         let _ = tx.send(result);
         ctx.request_repaint_of(viewport);
     };
     #[cfg(not(target_arch = "wasm32"))]
-    std::thread::Builder::new().name("wingman-visual".into()).spawn(render).map_err(|_| "Could not start the visual renderer.")?;
+    std::thread::Builder::new()
+        .name("wingman-visual".into())
+        .spawn(move || {
+            let result = match source {
+                Source::Picture(bytes) => picture(&bytes).map(|im| (im, vec![])),
+                Source::Cell(pic) => picture(&pic.data).map(|im| (im, vec![])),
+                Source::Chart(wb, index, id) => wb
+                    .sheet(index)
+                    .and_then(|s| s.charts.iter().find(|ch| ch.id == id))
+                    .ok_or_else(|| "Chart disappeared.".to_string())
+                    .and_then(|ch| chart(&wb, index, ch)),
+            }
+            .and_then(|(im, labels)| encode(im, description, labels));
+            finish(result);
+        })
+        .map_err(|_| "Could not start the visual renderer.")?;
     #[cfg(target_arch = "wasm32")]
-    render();
-    Ok(Pending(rx))
+    let job = browser::start(source, description, finish)?;
+    Ok(Pending {
+        receiver: rx,
+        #[cfg(target_arch = "wasm32")]
+        _job: job,
+    })
 }
 
-fn picture(bytes: &[u8]) -> Result<DynamicImage, String> {
+fn reader(bytes: &[u8]) -> Result<(ImageReader<Cursor<&[u8]>>, u32, u32), String> {
     if bytes.len() > INPUT_BYTES {
         return Err("Embedded image exceeds 16 MiB.".into());
     }
@@ -203,7 +227,13 @@ fn picture(bytes: &[u8]) -> Result<DynamicImage, String> {
     if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 16_777_216 || w.max(h) > 16384 {
         return Err("Embedded image exceeds the preview dimensions.".into());
     }
-    let im = reader().decode().map_err(|_| "Cannot decode the embedded image within the preview limits.")?;
+    Ok((reader(), w, h))
+}
+
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn picture(bytes: &[u8]) -> Result<DynamicImage, String> {
+    let (reader, w, h) = reader(bytes)?;
+    let im = reader.decode().map_err(|_| "Cannot decode the embedded image within the preview limits.")?;
     // A transparent PNG can store arbitrary RGB underneath fully invisible pixels.
     // Only export the visible picture on a neutral background; flatten before resizing
     // so hidden channels cannot bleed into neighbouring, partially visible pixels.
@@ -223,6 +253,7 @@ fn picture(bytes: &[u8]) -> Result<DynamicImage, String> {
     Ok(if w.max(h) > SIDE { im.thumbnail(SIDE, SIDE) } else { im })
 }
 
+#[cfg(any(not(target_arch = "wasm32"), test))]
 fn encode(mut image: DynamicImage, label: String, fallback_labels: Vec<String>) -> Result<Attachment, String> {
     loop {
         let mut stream = Cursor::new(Vec::new());
@@ -345,7 +376,7 @@ fn check_chart_inputs(wb: &Workbook, sheet: usize, chart: &Chart) -> Result<(), 
     Ok(())
 }
 
-fn chart(wb: &Workbook, sheet: usize, chart: &Chart) -> Result<(DynamicImage, Vec<String>), String> {
+fn chart_scene(wb: &Workbook, sheet: usize, chart: &Chart) -> Result<(u32, u32, Vec<Prim>), String> {
     let (w, h) = (chart.anchor.width, chart.anchor.height);
     if !(w.is_finite() && h.is_finite() && w >= 1.0 && h >= 1.0) {
         return Err("Chart has no drawable dimensions.".into());
@@ -362,6 +393,12 @@ fn chart(wb: &Workbook, sheet: usize, chart: &Chart) -> Result<(DynamicImage, Ve
     if labels.clone().take(513).count() > 512 || labels.any(|t| t.len() > 2048) {
         return Err(CHART_LIMIT.into());
     }
+    Ok((w, h, prims))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn chart(wb: &Workbook, sheet: usize, chart: &Chart) -> Result<(DynamicImage, Vec<String>), String> {
+    let (w, h, prims) = chart_scene(wb, sheet, chart)?;
     let mut out = RgbaImage::from_raw(w, h, gridcraft_chart::rasterize(&prims, w, h, [255; 4])).ok_or("Could not rasterize chart.")?;
     let mut font = TextRaster::new();
     let mut fallback = Vec::new();
@@ -406,6 +443,17 @@ fn chart(wb: &Workbook, sheet: usize, chart: &Chart) -> Result<(DynamicImage, Ve
     Ok((DynamicImage::ImageRgba8(out), fallback))
 }
 
+#[test]
+fn transparent_rgb_is_not_sent_to_the_model() {
+    let original = DynamicImage::ImageRgba8(RgbaImage::from_pixel(1, 1, image::Rgba([107, 25, 90, 0])));
+    let mut input = Cursor::new(Vec::new());
+    original.write_to(&mut input, ImageFormat::Png).unwrap();
+    let attachment = encode(picture(input.get_ref()).unwrap(), String::new(), vec![]).unwrap();
+    let decoded = image::load_from_memory(&attachment.png).unwrap().into_rgba8();
+    assert_eq!(decoded.get_pixel(0, 0).0, [255; 4]);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn rotate_label(out: &mut RgbaImage, label: &RgbaImage, offset: egui::Vec2, anchor: Pos2, angle: f32) {
     let (s, c) = angle.sin_cos();
     let rotate = |v: egui::Vec2| anchor + egui::vec2(c * v.x - s * v.y, s * v.x + c * v.y);

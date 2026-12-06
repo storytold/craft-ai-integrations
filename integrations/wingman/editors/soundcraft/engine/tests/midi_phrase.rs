@@ -7,6 +7,7 @@ fn phrase_is_atomic_and_undoable() {
     assert!(e.execute("midi.add_phrase", &json!({"clip":clip,"notes":[n,{"pitch":128}]})).is_err());
     assert_eq!(e.execute("midi.notes", &json!({"clip":clip})).unwrap()["notes"], json!([]));
     e.execute("midi.add_phrase", &json!({"clip":clip,"notes":[n]})).unwrap();
+    assert_eq!(e.execute("midi.notes", &json!({"clip":clip})).unwrap()["notes"].as_array().unwrap().len(), 1);
     e.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(e.execute("midi.notes", &json!({"clip":clip})).unwrap()["notes"], json!([]));
 }

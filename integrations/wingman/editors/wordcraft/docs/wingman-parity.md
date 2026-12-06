@@ -17,4 +17,4 @@
 
 ## Maintaining the contract
 
-From this checkout, run `cargo test --locked -p wordcraft-ui-egui --lib wingman`. The parity fixture compares this editor’s advertised tools with the command index and checks the documented access classifications. Update both when deliberately changing the contract. No provider, credentials, or sibling checkout is needed for the fixture.
+From the `wordcraft` checkout beside `craft-ai-integrations`, run `cargo test --locked -p wordcraft-ui-egui --lib wingman`. The parity fixture compares this editor’s advertised tools with the command index and checks the documented access classifications. Update both when deliberately changing the contract. No provider or credentials are needed for the fixture.

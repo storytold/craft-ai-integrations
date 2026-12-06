@@ -5,6 +5,7 @@ use gridcraft_core::{MAX_ROWS, MAX_TEXT_CHARS, Value, col_to_letters, letters_to
 use gridcraft_model::{Cell, Comment, HAlign, Sheet, ValidationKind};
 
 const ID: &str = "review.commentsToColumn";
+const MAX_STAGED_BYTES: usize = 4 * 1024 * 1024;
 
 fn column(p: &Json, key: &str) -> Result<u32> {
     str_param(p, key).and_then(letters_to_col).ok_or_else(|| bad(ID, format!("{key} must be an Excel column from A through XFD")))
@@ -125,6 +126,7 @@ pub(super) fn transfer(s: &mut Session, p: &Json) -> Result<Json> {
     let sh = doc.wb.sheet(sheet).ok_or_else(|| bad(ID, "no such sheet"))?;
     let can_format = sh.protection.as_ref().is_none_or(|pr| pr.format_cells);
     let mut writes = Vec::new();
+    let mut bytes = header.map_or(0, str::len);
     for (&at, note) in sh.comments.range(CellRef::new(start, src)..=CellRef::new(end, src)).filter(|(at, _)| at.col == src) {
         let row = destination_start + (at.row - start);
         if row >= MAX_ROWS {
@@ -144,7 +146,12 @@ pub(super) fn transfer(s: &mut Session, p: &Json) -> Result<Json> {
         if mode == "move" {
             check_lock(doc, sh, at)?;
         }
-        writes.push((dest, Some(at), transcript(note, at)?));
+        let text = transcript(note, at)?;
+        bytes += text.len() + std::mem::size_of::<(CellRef, Option<CellRef>, String)>();
+        if bytes > MAX_STAGED_BYTES {
+            return Err(bad(ID, "Transfer exceeds 4 MiB. Narrow the source row range; nothing was transferred."));
+        }
+        writes.push((dest, Some(at), text));
     }
     let count = writes.len();
     // A typo in the source column mustn't leave an orphan header (or an undo entry).
@@ -284,6 +291,24 @@ mod tests {
         assert_eq!(r["count"], 1);
         assert!(sheet(&s).comments.contains_key(&at("AB1")));
         assert_eq!(sheet(&s).value(at("AC1")), Value::text("=1+2\n  literal text  "));
+    }
+
+    #[test]
+    fn oversized_batch_leaves_workbook_and_history_unchanged() {
+        let mut s = sample();
+        let sh = Arc::make_mut(&mut s.doc_mut().unwrap().wb).sheet_mut(0).unwrap();
+        let mut note = sh.comments[&at("AB1")].clone();
+        note.text = "x".repeat(MAX_TEXT_CHARS);
+        for row in 0..=MAX_STAGED_BYTES / MAX_TEXT_CHARS {
+            sh.comments.insert(CellRef::new(row as u32, at("AB1").col), note.clone());
+        }
+        let before = s.doc().unwrap().wb.clone();
+        let undo = s.doc().unwrap().undo.len();
+        let err = s.execute(ID, json!({"sourceColumn":"AB","destinationColumn":"AC","mode":"move"})).unwrap_err();
+        assert!(err.to_string().contains("Narrow the source row range"));
+        assert!(Arc::ptr_eq(&before, &s.doc().unwrap().wb));
+        assert_eq!(s.doc().unwrap().undo.len(), undo);
+        assert_eq!(s.execute(ID, json!({"sourceColumn":"AB","destinationColumn":"AC","endRow":2})).unwrap()["count"], 2);
     }
 
     #[test]

@@ -8,98 +8,8 @@ pub(super) fn boundary(before: &str) -> bool {
     before.chars().next_back().is_none_or(|ch| ch.is_whitespace() || matches!(ch, '(' | '[' | '{' | '"' | '\'' | '“' | '‘'))
 }
 
-#[derive(Default)]
-struct Code {
-    delimiter: u8,
-    len: usize,
-    fence: bool,
-    quote_depth: usize,
-    line_quotes: usize,
-    fence_at: Option<usize>,
-}
-
-impl Code {
-    fn new(text: &str) -> Self {
-        let mut code = Self::default();
-        code.line_prefix(text.as_bytes(), 0);
-        code
-    }
-
-    // Read a line's blockquote prefix once. A tab advances to a four-column stop;
-    // the optional separator after '>' consumes just one of those columns.
-    fn line_prefix(&mut self, bytes: &[u8], mut at: usize) {
-        let mut column = 0;
-        let mut base = 0;
-        self.line_quotes = 0;
-        self.fence_at = None;
-        loop {
-            match bytes.get(at) {
-                Some(b' ') => column += 1,
-                Some(b'\t') => column += 4 - column % 4,
-                Some(b'>') => {
-                    self.line_quotes += 1;
-                    column += 1;
-                    base = column + usize::from(matches!(bytes.get(at + 1), Some(b' ' | b'\t')));
-                }
-                _ => {
-                    self.fence_at = Some(at);
-                    break;
-                }
-            }
-            at += 1;
-            if column > base + 3 {
-                break;
-            }
-        }
-        if self.fence && self.line_quotes < self.quote_depth {
-            self.len = 0;
-        }
-    }
-
-    /// Advance over a Markdown code delimiter. Tildes only open fenced blocks at line start.
-    fn advance(&mut self, text: &str, at: usize) -> usize {
-        let bytes = text.as_bytes();
-        let byte = bytes[at];
-        if byte == b'\n' || (byte == b'\r' && bytes.get(at + 1) != Some(&b'\n')) {
-            self.line_prefix(bytes, at + 1);
-        }
-        if !matches!(byte, b'`' | b'~') {
-            return 1;
-        }
-        let len = bytes[at..].iter().take_while(|&&c| c == byte).count();
-        let at_prefix = self.fence_at == Some(at);
-        if self.len == 0 {
-            let fence = len >= 3 && at_prefix;
-            if (byte == b'`' || fence) && !text[..at].ends_with('\\') {
-                self.delimiter = byte;
-                self.len = len;
-                self.fence = fence;
-                self.quote_depth = if fence { self.line_quotes } else { 0 };
-            }
-        } else if byte == self.delimiter {
-            let close = if self.fence {
-                len >= self.len
-                    && at_prefix
-                    && self.line_quotes == self.quote_depth
-                    && bytes[at + len..].iter().take_while(|&&b| !matches!(b, b'\r' | b'\n')).all(|&b| matches!(b, b' ' | b'\t'))
-            } else {
-                len == self.len
-            };
-            if close {
-                self.len = 0;
-            }
-        }
-        len
-    }
-}
-
-pub(super) fn in_code(text: &str) -> bool {
-    let mut code = Code::new(text);
-    let mut at = 0;
-    while at < text.len() {
-        at += code.advance(text, at);
-    }
-    code.len != 0
+pub(super) fn in_code(text: &str, at: usize) -> bool {
+    craft_ai_agents::wingman::markdown_code_ranges(text).iter().any(|span| span.contains(&at))
 }
 
 pub(super) fn looks_like_a1(token: &str) -> bool {
@@ -200,6 +110,9 @@ fn target_prefix(s: &str, form: ReadForm) -> Result<Option<Target<'_>>, String> 
     // never silently attach the active selection instead. Direct @handles keep their old grammar.
     let candidate = if form == ReadForm::Optional { a1_shape(address, usize::MAX) } else { looks_like_a1(address) };
     if candidate && !has_sheet_operand(&rest[n..]) {
+        if form != ReadForm::Direct && rest[n..].strip_prefix('-').is_some_and(|tail| a1_shape(&tail[..token_len(tail)], usize::MAX)) {
+            return Err(BAD_TARGET.into());
+        }
         if gridcraft_engine::core::RangeRef::parse(address).is_none() {
             return Err(BAD_TARGET.into());
         }
@@ -280,20 +193,19 @@ fn parse_mention(source: &str) -> Result<Option<(usize, Reference<'_>)>, String>
 /// Both the editor and submission consume this scan. Source spans are UTF-8 byte offsets;
 /// every occurrence has its own span even when several spellings refer to the same attachment.
 fn scan(text: &str) -> impl Iterator<Item = Result<(Range<usize>, Reference<'_>), String>> {
-    let mut at = 0;
-    let mut code = Code::new(text);
+    let mut candidates = text.match_indices('@');
+    let mut code = craft_ai_agents::wingman::markdown_code_ranges(text).into_iter().peekable();
+    let mut consumed = 0;
     std::iter::from_fn(move || {
-        while at < text.len() {
-            let start = at;
-            if text.as_bytes()[at] != b'@' || code.len != 0 || !boundary(&text[..at]) {
-                at += code.advance(text, at);
+        for (start, _) in candidates.by_ref() {
+            while code.next_if(|r| r.end <= start).is_some() {}
+            if start < consumed || code.peek().is_some_and(|r| r.contains(&start)) || !boundary(&text[..start]) {
                 continue;
             }
-            at += 1;
             match parse_mention(&text[start..]) {
                 Ok(Some((len, reference))) => {
-                    at = start + len;
-                    return Some(Ok((start..at, reference)));
+                    consumed = start + len;
+                    return Some(Ok((start..consumed, reference)));
                 }
                 Ok(None) => {}
                 Err(err) => return Some(Err(err)),
@@ -345,6 +257,14 @@ mod tests {
     }
 
     #[test]
+    fn indented_and_list_nested_code_are_not_attachments() {
+        let text = "    @sheet\n\n- sample\n\n  ~~~\n  @selection\n  ~~~\n\n@cell";
+        assert_eq!(mentions(text).unwrap(), ["@cell"]);
+        assert!(in_code(text, text.find("@selection").unwrap()));
+        assert!(!in_code(text, text.find("@cell").unwrap()));
+    }
+
+    #[test]
     fn invalid_targets_do_not_paint_or_fall_back_to_the_selection() {
         for bad in [
             "@read:",
@@ -355,6 +275,7 @@ mod tests {
             "@[External]Data!A1",
             "@read XFE1",
             "@read AAAA1",
+            "@read B2-D8",
             "@read A1:$AAAA$4",
         ] {
             let text = format!("{bad}, then @C3");
