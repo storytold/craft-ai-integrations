@@ -247,18 +247,36 @@ fn script_or_function_page(app: &mut SheetApp, name: &str, args: &Json) -> Resul
     };
     let result = app.run(command, args.clone())?;
     if name == "read_script" {
-        let steps = result["commands"].as_array().ok_or("Invalid native script")?;
-        let chars = args["argumentOffset"].as_u64().unwrap_or(0) as usize;
-        return Ok(context::page(
-            steps.iter().enumerate().skip(offset).map(|(index, step)| script_step_page(step, index, if index == offset { chars } else { 0 })),
-            offset,
-            if chars > 0 { 1 } else { 16 },
-        ));
+        return script_page(&result, args);
     }
     Ok(context::page(result.as_array().ok_or("Expected list")?.iter().skip(offset).cloned(), offset, 32))
 }
 
-fn script_step_page(step: &Json, index: usize, chars: usize) -> Json {
+fn script_page(result: &Json, args: &Json) -> Result<Json, String> {
+    let steps = result["commands"].as_array().ok_or("Invalid native script")?;
+    let offset = args["offset"].as_u64().unwrap_or(0) as usize;
+    let chars = args["argumentOffset"].as_u64().unwrap_or(0) as usize;
+    let visible_steps = Json::Array(steps.iter().map(script_step).collect());
+    let revision = craft_ai_agents::wingman::arguments::snapshot_revision(&visible_steps);
+    if args.get("revision").is_some_and(|r| r.as_str() != Some(&revision)) || ((offset > 0 || chars > 0) && args.get("revision").is_none()) {
+        return Err("The script changed or its continuation has no revision. Read it again from offset 0.".into());
+    }
+    let mut page = context::page(
+        steps.iter().enumerate().skip(offset).map(|(index, step)| {
+            let mut step = script_step_page(step, index, if index == offset { chars } else { 0 });
+            if let Some(next) = step.get_mut("continue") {
+                next["revision"] = json!(revision);
+            }
+            step
+        }),
+        offset,
+        if chars > 0 { 1 } else { 16 },
+    );
+    page["revision"] = revision.into();
+    Ok(page)
+}
+
+fn script_step(step: &Json) -> Json {
     let id = step["command"].as_str().unwrap_or("");
     // Project only writable fields: arbitrary native steps can contain passwords or private paths.
     let Some(tool) = TOOLS.iter().find(|t| t.command == Some(id) && t.name != "save_script" && !data::translates(t.name)) else {
@@ -277,7 +295,13 @@ fn script_step_page(step: &Json, index: usize, chars: usize) -> Json {
     if step["params"].as_object().is_none_or(|raw| p.len() != raw.len()) {
         out["parametersOmitted"] = true.into();
     }
-    let args = Json::Object(p);
+    out["args"] = Json::Object(p);
+    out
+}
+
+fn script_step_page(step: &Json, index: usize, chars: usize) -> Json {
+    let mut out = script_step(step);
+    let Some(args) = out.as_object_mut().and_then(|o| o.remove("args")) else { return out };
     let text = args.to_string();
     if chars == 0 && text.len() <= 16 * 1024 {
         out["args"] = args;

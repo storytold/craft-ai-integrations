@@ -135,7 +135,7 @@ fn compact_title_ribbon_stays_reachable_on_home_and_focus_returns_on_close() {
     message.click();
     h.run_steps(2);
     assert!(h.state().wingman.composer_focused(&h.ctx));
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close Wingman").click();
     h.run_steps(2);
     assert!(!h.state().wingman_open);
     assert!(h.state().wingman_launcher.is_some_and(|id| h.ctx.memory(|m| m.has_focus(id))));

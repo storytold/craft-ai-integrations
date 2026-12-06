@@ -80,6 +80,25 @@ fn unconfirmed_image_does_not_claim_attachment_in_retained_history() {
     assert_eq!(history[0]["content"], "only prepared");
     image.mark_attached(&mut history);
     assert_eq!(history, outbound);
+    let mut thread = Thread::default();
+    thread.tool("Tool", "inspect_visual", "only prepared".into(), Some("last"));
+    image.confirm(&mut history, &mut thread);
+    assert_eq!(thread.log.back().unwrap().detail.as_ref().unwrap().text, "attached");
+    let compacted = PendingVisual { id: "gone".into(), message: Value::Null, tokens: 0, attached_receipt: "confirmed after compaction".into() };
+    compacted.confirm(&mut history, &mut thread);
+    assert_eq!(history[0], outbound[0]);
+    assert!(history[1]["content"].as_str().unwrap().contains("confirmed after compaction"));
+    assert!(history.iter().all(|m| !m.to_string().contains("image_url")));
+}
+
+#[test]
+fn offline_fixture_keeps_its_own_catalog_after_reload() {
+    let mut pane = Wingman::<()>::offline_test_fixture();
+    let initial = AgentKey::from(&pane.agents[0]);
+    pane.loaded = false;
+    pane.ensure_catalog();
+    pane.reload();
+    assert!(AgentKey::from(&pane.agents[0]) == initial);
 }
 
 #[test]

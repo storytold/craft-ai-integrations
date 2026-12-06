@@ -18,6 +18,33 @@ async function thumbnail([w,h,input], side, maxBytes, live) {
     const g = c.getContext('2d', {alpha:false});
     if (!g) throw Error('Browser canvas unavailable for this preview.');
     const svg = typeof input === 'string';
+    if (!svg && input[0] === 255 && input[1] === 216) {
+        // Image elements apply EXIF rotation even when ImageBitmap is asked not to.
+        // Strip only the preview's EXIF segment so both paths use stored pixel coordinates.
+        const parts = [input.subarray(0,2)];
+        let at = 2, changed = false;
+        while (at + 3 < input.length && input[at] === 255) {
+            const start = at;
+            while (input[at] === 255) at++;
+            const marker = input[at++];
+            if (marker === 218 || marker === 217) { at = start; break; }
+            if (marker === 1 || marker >= 208 && marker <= 215) {
+                parts.push(input.subarray(start,at)); continue;
+            }
+            if (at + 2 > input.length) throw Error('Invalid JPEG preview segment.');
+            const size = input[at] * 256 + input[at+1], end = at + size;
+            if (size < 2 || end > input.length) throw Error('Invalid JPEG preview segment.');
+            const exif = marker === 225 && size >= 8 && [69,120,105,102,0,0].every((v,i) => input[at+2+i] === v);
+            if (exif) changed = true; else parts.push(input.subarray(start,end));
+            at = end;
+        }
+        if (changed) {
+            parts.push(input.subarray(at));
+            const clean = new Uint8Array(parts.reduce((n,p) => n+p.length,0));
+            let end = 0; for (const p of parts) { clean.set(p,end); end += p.length; }
+            input = clean;
+        }
+    }
     const blob = new Blob([input], {type:svg ? 'image/svg+xml' : input[0] === 137 ? 'image/png' : 'image/jpeg'});
     let bitmap, url;
     try {

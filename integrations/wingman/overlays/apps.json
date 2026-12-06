@@ -35,13 +35,13 @@
       "base": "eb20381039d5db9dd15b0c31481570b66be6eb69",
       "feature": "8fa86d055b9bd2fcd5e4bea8c9a7e5f9c2713239",
       "sha256": "4507617c629d349fbf560be37f1188e48b4ee91ca585c8c31401902ac4a1c40e",
-      "integration_sha256": "ac1528a09726d162ad64be3a4dddc8c25438fa7dcfa7522cd42ed48c3e8b9150"
+      "integration_sha256": "9bfce2080067e080ef2c822f38f2471095fba1396ec35b22bef23f41cb933014"
     },
     "soundcraft": {
       "base": "bebeea7bf9a167f884734209b27eb93403320be3",
       "feature": "7cf30c244ab0a6582142e8db47786ed66fa2024f",
       "sha256": "7f47f1ae1a85d879a61aa63c57d1e00123a34056e49e1a0e3c31a9dfc7ebc043",
-      "integration_sha256": "6137424f87609456cc8ada4f7f930f159e7aa25c5ccc89726e7114caf9264f49"
+      "integration_sha256": "4ca11867addd5b46ec65d360e8ca30cd05b6eb2a02256f24c6549def619b83ad"
     },
     "wordcraft": {
       "base": "c658b7a3bab2cc7eca452772ea9c31be9322897b",

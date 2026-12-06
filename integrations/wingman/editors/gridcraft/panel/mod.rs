@@ -1,5 +1,5 @@
 //! GridCraft-only document capabilities and native dock placement. Wingman owns its
-//! provider, turn, permissions, transcript, composer and panel in craft-libs.
+//! provider, turn, permissions, transcript, composer and panel in craft-ai-integrations.
 mod code_preview;
 mod composer;
 mod history;

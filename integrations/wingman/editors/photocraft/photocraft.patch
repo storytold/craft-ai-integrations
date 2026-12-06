@@ -927,13 +927,14 @@ diff --git a/crates/ui-egui/src/panels/title_bar/tests.rs b/crates/ui-egui/src/p
 index 1b7006f688ea60a09cf1198124656c75eac0955f..dcb7a42384f9451b410b58b56d5ea5c46af60967 100644
 --- a/crates/ui-egui/src/panels/title_bar/tests.rs
 +++ b/crates/ui-egui/src/panels/title_bar/tests.rs
-@@ -72,6 +72,23 @@ fn whole_app(menu_bar: bool) -> Harness<'static, Box<PhotocraftApp>> {
+@@ -72,6 +72,24 @@ fn whole_app(menu_bar: bool) -> Harness<'static, Box<PhotocraftApp>> {
      integrated_app(WINDOW, 1.0, move |app| app.ui.panels.menu_bar = menu_bar)
  }
  
 +#[test]
 +fn wingman_opens_from_home_and_returns_focus_to_the_title_tile() {
 +    let mut h = integrated_app(WINDOW, 1.0, |app| {
++        app.wingman = craft_ai_agents::wingman::Wingman::offline_test_fixture();
 +        app.session.edit_prefs(|p| {
 +            p.general.auto_show_home_screen = true;
 +            p.interface.show_wingman_pane = true;
@@ -942,7 +943,7 @@ index 1b7006f688ea60a09cf1198124656c75eac0955f..dcb7a42384f9451b410b58b56d5ea5c4
 +    h.get_by_label("Wingman").click();
 +    h.run_steps(4);
 +    assert!(h.state().wingman_open);
-+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close").click();
++    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close Wingman").click();
 +    h.run_steps(4);
 +    assert!(!h.state().wingman_open);
 +    assert!(h.get_by_label("Wingman").is_focused());

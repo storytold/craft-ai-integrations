@@ -343,7 +343,7 @@ impl<S: Default> Wingman<S> {
         Ok(())
     }
     fn append_result(&mut self, t: &mut Turn<S>, id: &str, name: &str, data: String) {
-        self.thread.tool("Tool", name, data.clone());
+        self.thread.tool("Tool", name, data.clone(), Some(id));
         t.wire.push(json!({"role":"tool","tool_call_id":id,"content":data}));
     }
     fn needs_approval(t: &Turn<S>, call: &ToolCall) -> bool {
@@ -455,7 +455,7 @@ impl<S: Default> Wingman<S> {
             _ => "Tool",
         };
         let data = receipt(result.map(|data| h.wrap_result(data)));
-        self.thread.tool(speaker, caption.as_deref().unwrap_or(&call.name), data.clone());
+        self.thread.tool(speaker, caption.as_deref().unwrap_or(&call.name), data.clone(), Some(&call.id));
         t.wire.push(json!({"role":"tool","tool_call_id":call.id,"content":data}));
         if h.rebind(&mut t.state, &mut t.target, &mut t.destination)? {
             for pending in std::mem::take(&mut t.queue) {
@@ -575,7 +575,7 @@ impl<S: Default> Wingman<S> {
                         t.thinking.clear();
                         t.job = None;
                         if let Some(image) = t.visual.take() {
-                            image.mark_attached(&mut t.wire);
+                            image.confirm(&mut t.wire, &mut self.thread);
                         }
                         if reply.tool_calls.is_empty() {
                             t.wire.push(reply.message);

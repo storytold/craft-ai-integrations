@@ -81,7 +81,7 @@ impl History for Thread {
     }
     fn commit_prefix(&mut self, batches: usize, summary: String) {
         self.history.drain(..batches);
-        self.tool("Context", "Conversation summary", summary.clone());
+        self.tool("Context", "Conversation summary", summary.clone(), None);
         self.summary = summary;
         self.retained_tokens.take();
     }

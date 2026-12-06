@@ -345,6 +345,7 @@ struct Line {
 struct ToolDetail {
     text: String,
     expanded: Option<bool>,
+    call_id: Option<String>,
 }
 
 impl Thread {
@@ -357,13 +358,13 @@ impl Thread {
         self.record(Line { view, speaker, text, references, detail: None });
     }
 
-    fn tool(&mut self, speaker: &'static str, caption: impl Into<String>, details: String) {
+    fn tool(&mut self, speaker: &'static str, caption: impl Into<String>, details: String, call_id: Option<&str>) {
         self.record(Line {
             view: Default::default(),
             speaker,
             text: caption.into(),
             references: None,
-            detail: Some(ToolDetail { text: details, expanded: None }),
+            detail: Some(ToolDetail { text: details, expanded: None, call_id: call_id.map(str::to_owned) }),
         });
     }
 
@@ -375,7 +376,9 @@ impl Thread {
                     .log
                     .iter()
                     .map(|l| {
-                        l.text.len() + l.references.as_ref().map_or(0, |s| size_of_val(s.as_slice())) + l.detail.as_ref().map_or(0, |d| d.text.len())
+                        l.text.len()
+                            + l.references.as_ref().map_or(0, |s| size_of_val(s.as_slice()))
+                            + l.detail.as_ref().map_or(0, |d| d.text.len() + d.call_id.as_ref().map_or(0, String::len))
                     })
                     .sum::<usize>()
                     > 512 * 1024)
@@ -425,9 +428,20 @@ struct PendingVisual {
 }
 
 impl PendingVisual {
-    fn mark_attached(&self, wire: &mut [Value]) {
+    fn mark_attached(&self, wire: &mut [Value]) -> bool {
         if let Some(tool) = wire.iter_mut().rev().find(|m| m["role"] == "tool" && m["tool_call_id"] == self.id.as_str()) {
             tool["content"] = Value::String(self.attached_receipt.clone());
+            return true;
+        }
+        false
+    }
+
+    fn confirm(self, wire: &mut Vec<Value>, thread: &mut Thread) {
+        if !self.mark_attached(wire) {
+            wire.push(json!({"role":"user","content":format!("Approved preview delivery confirmed: {}", self.attached_receipt)}));
+        }
+        if let Some(detail) = thread.log.iter_mut().rev().filter_map(|l| l.detail.as_mut()).find(|d| d.call_id.as_deref() == Some(&self.id)) {
+            detail.text = self.attached_receipt;
         }
     }
 }
@@ -459,6 +473,7 @@ impl<S> Turn<S> {
 #[derive(Default)]
 pub struct Wingman<S: Default = ()> {
     loaded: bool,
+    offline_fixture: bool,
     #[cfg(target_arch = "wasm32")]
     settings_revision: u64,
     mode: Mode,
@@ -563,6 +578,9 @@ impl<S: Default> Wingman<S> {
         self.selected = i;
     }
     fn ensure_catalog(&mut self) {
+        if self.offline_fixture {
+            return;
+        }
         #[cfg(target_arch = "wasm32")]
         if self.settings_revision != provider::settings_revision() {
             self.loaded = false;
@@ -572,6 +590,9 @@ impl<S: Default> Wingman<S> {
         }
     }
     fn reload(&mut self) {
+        if self.offline_fixture {
+            return;
+        }
         self.close();
         #[cfg(not(target_arch = "wasm32"))]
         self.mcp.reload();

@@ -38,7 +38,7 @@ impl<S: Default> super::Wingman<S> {
     pub fn offline_test_fixture() -> Self {
         let mut agent = fixture_agent();
         agent.completions = false;
-        let mut panel = Self { loaded: true, ..Self::default() };
+        let mut panel = Self { loaded: true, offline_fixture: true, ..Self::default() };
         panel.catalog(vec![agent]);
         panel
     }

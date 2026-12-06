@@ -110,6 +110,9 @@ fn prepare(src: &str, bg: Color32) -> Result<MathList, &'static str> {
                     }
                     let [r, g, b] = rule.color.unwrap_or([0; 3]);
                     let rgb = Color32::from_rgb(r, g, b);
+                    for (_, parent, _, used) in &mut fills {
+                        *used |= parent.contains_rect(rect);
+                    }
                     fills.push((index, rect, rgb, false));
                     if contrast(rgb, bg) < 4.5 {
                         rule.color = None;
@@ -231,6 +234,9 @@ mod tests {
         let list = prepare(r"\colorbox{yellow}{x}", Color32::WHITE).unwrap();
         assert!(list.items.iter().any(|i| matches!(i, Item::Rule(r) if r.fill && r.color == Some([255,255,0]))));
         assert!(list.items.iter().any(|i| matches!(i, Item::Glyph(g) if g.ch == 'x' && g.color == Some([0;3]))));
+        let nested = prepare(r"\colorbox{yellow}{\colorbox{blue}{x}}", Color32::WHITE).unwrap();
+        assert!(nested.items.iter().any(|i| matches!(i, Item::Rule(r) if r.fill && r.color == Some([255,255,0]))));
+        assert!(nested.items.iter().any(|i| matches!(i, Item::Rule(r) if r.fill && r.color == Some([0,0,255]))));
     }
 
     #[test]

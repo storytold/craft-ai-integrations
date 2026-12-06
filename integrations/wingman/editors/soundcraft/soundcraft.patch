@@ -582,9 +582,9 @@ index a726adeced62584b8dc52a6ae6cf73d70db851bc..e52942808a7dade0ac823759cea76851
 +        h.run_steps(4);
 +        h.get_by_label("Wingman").click();
 +        h.run_steps(4);
-+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Close").click();
++        h.get_by_role_and_label(egui::accesskit::Role::Button, "Close Wingman").click();
 +        h.run_steps(4);
-+        assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Close").is_none());
++        assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Close Wingman").is_none());
 +        assert!(h.get_by_label("Wingman").is_focused());
 +    }
 +}

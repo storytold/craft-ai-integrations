@@ -2,7 +2,7 @@
 
 Place this checkout beside an editor checkout, named `craft-ai-integrations`. From the editor directory run `cargo build --release`. The same command builds the stock editor if the integration is absent. There is no Wingman download, server probe, prebuilt binary, or setup script.
 
-The editor’s optional Cargo include selects the local [permissions bridge](bridge/agents) and enables its source hooks. The bridge uses this checkout’s actual agent-permissions code and re-exports the panel. Without the include, native Rust selects the original editor sources; the suite’s existing official permissions dependency is unchanged. SoundCraft alone also selects its [compatible session format](editors/soundcraft/session-format). As with other local Cargo patches, enabling the integration can update the editor’s working lockfile; keep the standalone lockfile in the editor PR.
+The editor’s optional Cargo include selects the local [permissions bridge](bridge/agents) and enables its source hooks. The bridge uses this checkout’s actual agent-permissions code and re-exports the panel. Without the include, native Rust selects the original editor sources. Stock builds still resolve the small official `craft-ai-agents` permissions dependency; they do not compile the Wingman runtime. SoundCraft alone also selects its [compatible session format](editors/soundcraft/session-format). As with other local Cargo patches, enabling the integration can update the editor’s working lockfile; keep the standalone lockfile in the editor PR.
 
 | Change | Location |
 | --- | --- |
@@ -11,6 +11,8 @@ The editor’s optional Cargo include selects the local [permissions bridge](bri
 | One editor’s tools, UI, native changes, and guide | [editors](editors)/<editor>/ |
 
 This directory is a standalone Cargo workspace. Developing Wingman here does not alter the parent AI workspace’s dependencies or lockfile. Run `cargo test --workspace --manifest-path integrations/wingman/Cargo.toml --locked` from the repository root.
+
+For an offline source distribution, retain the complete sibling checkout, including `crates/app/ai-agents`. Cargo's vendoring of registry and Git packages does not copy these local path sources.
 
 Each editor has one patch under `editors/<app>/<app>.patch`. The builder applies only the current package’s changes to a mirror in Cargo’s build directory. The editor’s commands and undo stack still own the document. Independent edits stay in place; an ambiguous or missing edit target reports its file and hunk. See [verification](overlays) for historical and current-checkout checks.
 

@@ -65,3 +65,9 @@ To tell whether a particular menu entry is executable, use its **Access** and **
 | Is the proposed reference broken or self-referential? | Explicit broken-reference literals and direct references covering the target; inspect the dependency index for an existing cell | Direct references do not detect every cycle. Dynamic or missing index entries are reported separately. |
 | What actually errored in the sheet? | Cached typed errors with `formula_diagnostics`, as distinct from ordinary strings containing an error label | A stale cache is not a new calculation. |
 | Is this a data-entry or display problem? | `profile_range` counts types and gives example addresses; `inspect_format` reads number formats and mixed styles | Counts apply to the current page; a cell displayed as money or a date may store a number. |
+
+## Saved scripts and maintenance
+
+`read_script` returns a revision with its first page. Repeat it with either `nextOffset` or an item's `continue` arguments. If the visible script changes, restart from offset zero rather than combining chunks from different versions. Parameters omitted from the safe projection are not included in that revision token.
+
+With the adjacent integration present, first run `cargo test -p gridcraft-ui-egui --lib wingman` to refresh the working lockfile. Subsequent checks may use the same command with `--locked`.

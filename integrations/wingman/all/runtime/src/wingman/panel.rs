@@ -29,7 +29,9 @@ impl<S: Default> Wingman<S> {
     fn header(&mut self, ui: &mut Ui, l: impl Labels) -> bool {
         let mut close = false;
         let actions = |ui: &mut Ui| {
-            if ui.button(l.tr("Close")).clicked() {
+            let dismiss = ui.button(l.tr("Close"));
+            ui.ctx().accesskit_node_builder(dismiss.id, |node| node.set_label(l.tr("Close Wingman")));
+            if dismiss.clicked() {
                 close = true;
             }
             if ui.button(l.tr("New")).on_hover_text(l.tr("Keep this thread and start another")).clicked() {

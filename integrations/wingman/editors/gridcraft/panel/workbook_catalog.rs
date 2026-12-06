@@ -163,10 +163,10 @@ pub(super) const TOOLS: &[Tool] = &[
     tool!("list_scripts", "List workbook-native Automate scripts and imported VBA project metadata, without execution.", None, [], ["offset"]),
     tool!(
         "read_script",
-        "Read native Automate steps. Only safe arguments are exposed. For large args, concatenate argsJsonChunk pages using the returned continue offsets; offsets count Unicode characters.",
+        "Read native Automate steps. Only safe arguments are exposed. Pass the returned revision with every continuation (nextOffset or continue). For large args, concatenate argsJsonChunk pages; offsets count Unicode characters. Restart if the script changed.",
         None,
         ["name"],
-        ["offset", "argumentOffset"]
+        ["offset", "argumentOffset", "revision"]
     ),
     tool!(
         "set_cell",
@@ -372,6 +372,7 @@ pub(super) fn field(k: &str) -> Json {
         "kind" => json!({"type":"string","enum":["charts","comments","tables","names"]}),
         "legend" => json!({"type":"string","enum":["none","top","right","left","bottom"]}),
         "chart" | "offset" | "argumentOffset" => json!({"type":"integer","minimum":0,"maximum":u32::MAX}),
+        "revision" => json!({"type":"string","minLength":64,"maxLength":64}),
         "header" | "gridlines" | "dataLabels" | "resolved" | "parse" | "replace" | "matchCase" | "clear" | "gradient" => boolean(),
         "column" => json!({"type":"string","maxLength":3,"description":"Absolute worksheet column letters, e.g. B or AA"}),
         "points" => json!({"type":"number","minimum":0.1,"maximum":409.5}),

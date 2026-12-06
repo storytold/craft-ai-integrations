@@ -103,8 +103,12 @@ pub(super) fn referenced(
         .cloned()
         .collect();
     let mut refs = Refs::default();
+    let mut scanned = BTreeSet::new();
     while !scan.is_empty() {
         for file in std::mem::take(&mut scan) {
+            if !scanned.insert(file.clone()) {
+                continue;
+            }
             let disk;
             let bytes = if let Some(edited) = changed.get(&file) {
                 edited
@@ -122,7 +126,8 @@ pub(super) fn referenced(
         for name in INCLUDES.into_iter().chain(refs.forwarding_macros.iter().map(String::as_str)) {
             for path in refs.calls.get(name).into_iter().flatten() {
                 let path = rel.join(path);
-                if included.insert(path.clone()) && (name == "include" || path.extension().is_some_and(|e| e == "rs")) {
+                included.insert(path.clone());
+                if !scanned.contains(&path) && (name == "include" || path.extension().is_some_and(|e| e == "rs")) {
                     scan.insert(path);
                 }
             }

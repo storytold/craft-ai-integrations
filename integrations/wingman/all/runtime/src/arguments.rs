@@ -3,6 +3,17 @@
 use crate::Tool;
 use serde_json::{Value, json};
 
+/// Version token for a paged tool's approved snapshot.
+pub fn snapshot_revision(value: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    let mut token = String::with_capacity(64);
+    for byte in Sha256::digest(value.to_string().as_bytes()) {
+        let _ = write!(token, "{byte:02x}");
+    }
+    token
+}
+
 fn object(properties: Value, required: &[&str]) -> Value {
     json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
 }

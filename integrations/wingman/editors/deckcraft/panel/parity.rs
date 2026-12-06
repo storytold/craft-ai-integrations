@@ -41,7 +41,7 @@ fn ribbon_opens_a_writable_composer_and_sends_without_editing_the_document() {
         "the transcript contains the local command's reply"
     );
     assert_eq!(h.state().target(), before, "typing into the dock never edits the document");
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close Wingman").click();
     h.run_steps(2);
     assert!(h.query_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Message").is_none());
     assert!(h.get_by_label("Wingman").is_focused(), "closing returns the keyboard to the ribbon");

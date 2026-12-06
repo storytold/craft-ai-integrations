@@ -15,4 +15,4 @@
 
 ## Maintaining the contract
 
-From the `pdfcraft` checkout beside `craft-ai-integrations`, run `cargo test --locked -p pdfcraft-ui-egui --lib wingman`. The parity fixture compares this editor’s advertised tools with the command index and checks the documented access classifications. Update both when deliberately changing the contract. No provider or credentials are needed for the fixture.
+From the `pdfcraft` checkout beside `craft-ai-integrations`, first run `cargo test -p pdfcraft-ui-egui --lib wingman` to let Cargo refresh the working lockfile for the local integration. Subsequent checks can use `cargo test --locked -p pdfcraft-ui-egui --lib wingman`. The parity fixture compares this editor’s advertised tools with the command index and checks the documented access classifications. Update both when deliberately changing the contract. No provider or credentials are needed for the fixture.

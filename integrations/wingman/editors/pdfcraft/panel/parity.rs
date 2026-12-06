@@ -52,7 +52,7 @@ fn home_ribbon_opens_the_pane_and_close_returns_focus() {
     message.click();
     h.run_steps(2);
     assert!(h.state().wingman.composer_focused(&ctx));
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close Wingman").click();
     h.run_steps(2);
     assert!(!h.state().wingman_open);
     assert!(h.state().wingman_launcher.is_some_and(|id| h.ctx.memory(|m| m.has_focus(id))));

@@ -29,10 +29,12 @@ fn native_sources_can_include_hidden_inputs_without_copying_checkout_state() -> 
     for dir in [".git", ".private-dir", "target", "node_modules"] {
         fs::create_dir(src.join(dir))?;
     }
-    for name in [".build-label", ".other", ".inner", ".secret", ".env", ".env.local", ".not-read"] {
+    for name in [".build-label", ".other", ".inner", ".deep", ".secret", ".env", ".env.local", ".not-read"] {
         fs::write(src.join(name), b"fixture")?;
     }
     fs::write(src.join(".module.rs"), r#"const BYTES: &[u8] = include_bytes!(".inner");"#)?;
+    fs::write(src.join(".forwarded"), r#"const LABEL: &str = include_str!(".deep");"#)?;
+    fs::write(src.join(".loader"), r#"include!(".forwarded");"#)?;
     fs::write(src.join("other.rs"), r#"macro_rules! lookup { ($p:literal) => { include_str!($p) } } const OTHER: &str = lookup!("./.other");"#)?;
     let root = rel.join("lib.rs");
     let contents = br##"
@@ -41,11 +43,16 @@ fn native_sources_can_include_hidden_inputs_without_copying_checkout_state() -> 
         // include_str!(".secret");
         const EXAMPLE: &str = r#"include_str!(".not-read")"#;
         const PRIVATE: &str = include_str!(".env.local");
+        const FORWARDED_TEXT: &str = include_str!(".forwarded");
+        include!(".loader");
     "##;
     let changed = BTreeMap::from([(root, contents.to_vec())]);
     let mut entries = BTreeMap::new();
     layout(&tmp.0, rel, &changed, &BTreeSet::new(), &mut entries)?;
-    let expected: BTreeSet<_> = ["lib.rs", "other.rs", ".build-label", ".other", ".module.rs", ".inner"].into_iter().map(|s| rel.join(s)).collect();
+    let expected: BTreeSet<_> = ["lib.rs", "other.rs", ".build-label", ".other", ".module.rs", ".inner", ".deep", ".loader", ".forwarded"]
+        .into_iter()
+        .map(|s| rel.join(s))
+        .collect();
     assert_eq!(entries.into_keys().collect::<BTreeSet<_>>(), expected);
     Ok(())
 }

@@ -15,7 +15,7 @@ fn ribbon_opens_chat_and_regains_focus_after_close() {
     h.get_by_label("Wingman").click();
     h.run_steps(4);
     assert!(h.state().wingman.open);
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close Wingman").click();
     h.run_steps(4);
     assert!(!h.state().wingman.open);
     assert!(h.get_by_label("Wingman").is_focused());
