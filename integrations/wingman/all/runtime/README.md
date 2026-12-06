@@ -1,12 +1,14 @@
 # Wingman
 
-The editors use one panel and turn runtime. [Editor integrations](../../integrations/wingman/) bind native tools, selection and undo in the application's own module scope. The application pins both layers together. Browser builds do not need the desktop panel.
+The editors use one panel and turn runtime. [Editor integrations](../../README.md) bind native tools, selection and undo in the application's own module scope. Editor bindings and runtime come from the same adjacent integration checkout.
 
 Native assistant panel for ArtCraft document editors. The host owns the document, the selection and undo. The panel owns the provider connection, thread, approvals and external tools. Transcripts draw Markdown tables, lists and inline styles with native widgets; copying a message preserves its original text. Custom editor panels can reuse `markdown::show` for the same presentation.
 
 Enable **Show Wingman pane** in the host's settings, then open Wingman in the editor. **Open JSON** opens the current desktop profile's `wingman.json`. A new file points to `http://127.0.0.1:8000/v1`. Reload declared models or choose **Find models** for a configured discovery endpoint. No connection is made simply by enabling the launcher. A remote endpoint receives the text and approved context you send to it.
 
 The context selector is the full model window. The meter separately reports estimated input usage after reserving reply tokens. An exact served limit is selectable even when it falls between presets. Discovery reads the server’s declared context length, including Basalt’s `meta.n_ctx` for the running slot.
+
+Setting `enable_thinking: true` with a default effort requests an enabled mode supported by the model. Omit both preferences to leave the decision to the server.
 
 Each agent can have its own model, instructions, credentials, context window, reasoning levels and capabilities. The configuration vocabulary matches [GridCraft Wingman](https://github.com/CommanderTurtle/gridcraft/blob/42556202b3bd204026cf4aab34e146a66fc9d376/docs/wingman.md); available tool sections and references belong to the current editor. Type `@` to attach a supported live reference. `/help` lists that host's references. Enter sends; Shift+Enter adds a line.
 

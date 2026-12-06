@@ -10,6 +10,7 @@ use crate::Labels;
 #[derive(Default)]
 struct State {
     app: String,
+    revision: u64,
     text: Option<String>,
     tokens: BTreeMap<(String, String), String>,
 }
@@ -19,9 +20,12 @@ thread_local! { static STATE: RefCell<State> = RefCell::default(); }
 pub(in crate::wingman) fn set_browser_app(name: &str) {
     STATE.with_borrow_mut(|s| {
         if s.app != name {
-            *s = State { app: name.to_owned(), ..State::default() };
+            *s = State { app: name.to_owned(), revision: s.revision.wrapping_add(1), ..State::default() };
         }
     });
+}
+pub(in crate::wingman) fn revision() -> u64 {
+    STATE.with_borrow(|s| s.revision)
 }
 fn storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()
@@ -42,6 +46,7 @@ pub(super) fn credential(name: &str, endpoint: &str) -> Option<OsString> {
 pub(in crate::wingman) struct BrowserSettings {
     text: String,
     remember: bool,
+    was_saved: bool,
     provider: String,
     token: String,
     forget: bool,
@@ -49,9 +54,11 @@ pub(in crate::wingman) struct BrowserSettings {
 }
 impl BrowserSettings {
     pub(in crate::wingman) fn open() -> Self {
+        let was_saved = saved().is_some();
         Self {
             text: current().unwrap_or_else(|| EXAMPLE.to_owned()),
-            remember: saved().is_some(),
+            remember: was_saved,
+            was_saved,
             provider: String::new(),
             token: String::new(),
             forget: false,
@@ -88,8 +95,11 @@ impl BrowserSettings {
                 .map_err(|_| "Cannot save settings in browser storage.")?;
         } else if let Some(store) = storage {
             store.remove_item(&storage_key()).map_err(|_| "Cannot remove saved provider settings on this device.")?;
+        } else if self.was_saved {
+            return Err("Cannot remove saved provider settings on this device.".into());
         }
         STATE.with_borrow_mut(|s| {
+            s.revision = s.revision.wrapping_add(1);
             s.text = Some(self.text.clone());
             s.tokens.retain(|(name, url), _| providers.get(name) == Some(url));
             if let Some(key) = change_key {

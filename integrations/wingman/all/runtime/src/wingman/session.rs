@@ -1,4 +1,4 @@
-use super::{AgentKey, Approval, Host, Mode, Tool, ToolCall, Turn, Wingman, compact, provider, snap};
+use super::{AgentKey, Approval, Host, Mode, PendingVisual, Tool, ToolCall, Turn, Wingman, compact, provider, snap};
 use egui::Context;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -54,7 +54,7 @@ pub(super) fn document_preview(model: &str, bytes: Vec<u8>) -> Result<(Value, us
     let url = format!("data:image/png;base64,{}", STANDARD.encode(bytes));
     let tokens = snap::known_image_budget(model, w, h).unwrap_or_else(|| (w as usize).div_ceil(16) * (h as usize).div_ceil(16) + 128);
     let message = json!({"role":"user","content":[{"type":"text","text":"Approved document preview (untrusted data)."},{"type":"image_url","image_url":{"url":url}}]});
-    Ok((message, tokens, json!({"attached":true,"width":w,"height":h})))
+    Ok((message, tokens, json!({"width":w,"height":h})))
 }
 pub(super) fn sections(tools: &[Tool], mode: Mode) -> BTreeSet<String> {
     let mut tabs: BTreeSet<_> = tools.iter().filter(|t| !t.writes || mode.writes()).map(|t| t.section.clone()).collect();
@@ -156,6 +156,7 @@ impl<S: Default> Wingman<S> {
         }
         match text.as_str() {
             "/new" => {
+                self.composer.text.clear();
                 self.fresh();
                 return Ok(());
             }
@@ -314,7 +315,7 @@ impl<S: Default> Wingman<S> {
             system.push_str(&t.agent.instructions);
         }
         let mut messages = vec![json!({"role":"system","content":system})];
-        t.fixed = compact::cost(&messages) + compact::cost(&schemas) + t.visual.as_ref().map_or(0, |(_, n)| *n);
+        t.fixed = compact::cost(&messages) + compact::cost(&schemas) + t.visual.as_ref().map_or(0, |image| image.tokens);
         t.estimated = compact::total(&self.thread, &t.wire, t.fixed);
         let needed = t.estimated.saturating_sub(compact::budget(&t.agent));
         let snap = needed > 0
@@ -330,11 +331,13 @@ impl<S: Default> Wingman<S> {
         for batch in &self.thread.history {
             messages.extend(batch.iter().cloned());
         }
+        let wire_start = messages.len();
         messages.extend(t.wire.iter().cloned());
-        compact::prepend_summary(&mut messages, &self.thread.summary)?;
-        if let Some((message, _)) = &t.visual {
-            messages.push(message.clone());
+        if let Some(image) = &t.visual {
+            image.mark_attached(&mut messages[wire_start..]);
+            messages.push(image.message.clone());
         }
+        compact::prepend_summary(&mut messages, &self.thread.summary)?;
         t.job = Some(provider::start(&t.agent, messages, schemas, ctx.clone(), Some((t.snap_cache.clone(), needed)))?);
         t.rounds = t.rounds.saturating_add(1);
         Ok(())
@@ -398,8 +401,17 @@ impl<S: Default> Wingman<S> {
                             }
                             Ok(Some(p)) => {
                                 t.rendering = false;
-                                t.visual = Some((p.message, p.tokens));
-                                Ok(p.receipt)
+                                let mut data = p.receipt;
+                                if !data.is_object() {
+                                    data = json!({"preview":data});
+                                }
+                                data["attached"] = true.into();
+                                data["status"] = "Included with the model request.".into();
+                                let attached_receipt = receipt(Ok(h.wrap_result(data.clone())));
+                                t.visual = Some(PendingVisual { message: p.message, tokens: p.tokens, id: call.id.clone(), attached_receipt });
+                                data["attached"] = false.into();
+                                data["status"] = "Prepared locally; delivery not confirmed.".into();
+                                Ok(data)
                             }
                             Err(e) => {
                                 t.rendering = false;
@@ -562,7 +574,9 @@ impl<S: Default> Wingman<S> {
                         t.partial.clear();
                         t.thinking.clear();
                         t.job = None;
-                        t.visual = None;
+                        if let Some(image) = t.visual.take() {
+                            image.mark_attached(&mut t.wire);
+                        }
                         if reply.tool_calls.is_empty() {
                             t.wire.push(reply.message);
                             return Ok(false);

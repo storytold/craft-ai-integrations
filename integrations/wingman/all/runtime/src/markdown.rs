@@ -20,6 +20,7 @@ struct Style {
     code: bool,
     heading: bool,
 }
+#[derive(Clone)]
 struct Run {
     value: String,
     source: Option<usize>,
@@ -196,6 +197,106 @@ fn parsed(ui: &Ui, text: &str) -> Option<Arc<Vec<Block>>> {
     }
 }
 
+enum InlinePiece {
+    Text(Line),
+    Math(usize),
+    Rule,
+}
+
+// Mask only the equation bytes, so TeX punctuation cannot change surrounding Markdown
+// structure and all parsed runs retain their original byte offsets.
+fn masked_inline(text: &str, equations: &[Range<usize>]) -> Option<String> {
+    if text.len() > PREVIEW_BYTES {
+        return None;
+    }
+    let mut masked = String::with_capacity(text.len());
+    let mut at = 0;
+    for span in equations {
+        masked.push_str(text.get(at..span.start)?);
+        masked.extend(std::iter::repeat_n('x', span.len()));
+        at = span.end;
+    }
+    masked.push_str(text.get(at..)?);
+    Some(masked)
+}
+
+fn inline_pieces(blocks: &[Block], equations: &[Range<usize>]) -> Option<Vec<Vec<InlinePiece>>> {
+    let mut next = 0;
+    let mut rows = Vec::new();
+    for block in blocks {
+        let runs = match block {
+            Block::Text(runs) => runs,
+            Block::Rule => {
+                rows.push(vec![InlinePiece::Rule]);
+                continue;
+            }
+            Block::Table(..) => return None,
+        };
+        let mut row = Vec::new();
+        let mut words = Vec::new();
+        for run in runs {
+            let Some(origin) = run.source else {
+                words.push(run.clone());
+                continue;
+            };
+            let end = origin + run.value.len();
+            let mut cursor = origin;
+            let slice = |lo, hi| Run { value: run.value[lo - origin..hi - origin].into(), source: Some(lo), style: run.style };
+            while let Some(span) = equations.get(next).filter(|span| span.start < end) {
+                if span.start < cursor || span.end > end {
+                    return None;
+                }
+                if span.start > cursor {
+                    words.push(slice(cursor, span.start));
+                }
+                if !words.is_empty() {
+                    row.push(InlinePiece::Text(std::mem::take(&mut words)));
+                }
+                row.push(InlinePiece::Math(next));
+                next += 1;
+                cursor = span.end;
+            }
+            if cursor < end {
+                words.push(slice(cursor, end));
+            }
+        }
+        if !words.is_empty() {
+            row.push(InlinePiece::Text(words));
+        }
+        rows.push(row);
+    }
+    (next == equations.len()).then_some(rows)
+}
+
+pub(crate) fn show_inline_math(
+    ui: &mut Ui,
+    text: &str,
+    start: usize,
+    refs: &[Range<usize>],
+    equations: &[Range<usize>],
+    mut draw: impl FnMut(&mut Ui, usize),
+) -> bool {
+    let Some(rows) = masked_inline(text, equations).and_then(|masked| parsed(ui, &masked)).and_then(|blocks| inline_pieces(&blocks, equations))
+    else {
+        return false;
+    };
+    for row in rows {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for piece in row {
+                match piece {
+                    InlinePiece::Text(words) => line(ui, &words, start, refs),
+                    InlinePiece::Math(index) => draw(ui, index),
+                    InlinePiece::Rule => {
+                        ui.separator();
+                    }
+                }
+            }
+        });
+    }
+    true
+}
+
 /// Allow host-specific math rendering between tables. Table cells remain literal text or Markdown.
 pub fn visit_tables(ui: &mut Ui, text: &str, mut visit: impl FnMut(&mut Ui, Range<usize>, bool)) {
     let mut at = 0;
@@ -272,6 +373,21 @@ mod tests {
         assert!(!matches!(parse("a | b\nnot a divider").unwrap().first(), Some(Block::Table(..))));
         let huge = format!("a|b\n---|---\n{}", "x|y\n".repeat(MAX_CELLS));
         assert!(parse(&huge).is_none());
+    }
+
+    #[test]
+    fn inline_math_keeps_the_prose_style_and_message_offsets() {
+        let text = "**Total $α^2$ @selection**";
+        let start = text.find('$').unwrap();
+        let end = text.rfind('$').unwrap() + 1;
+        let ranges = std::slice::from_ref(&(start..end)).to_vec();
+        let blocks = parse(&masked_inline(text, &ranges).unwrap()).unwrap();
+        let rows = inline_pieces(&blocks, &ranges).unwrap();
+        let [InlinePiece::Text(left), InlinePiece::Math(0), InlinePiece::Text(right)] = rows[0].as_slice() else { panic!("missing inline runs") };
+        assert_eq!(left[0].value, "Total ");
+        assert_eq!(right[0].value, " @selection");
+        assert_eq!(right[0].source, Some(end));
+        assert!(left[0].style.strong > 0 && right[0].style.strong > 0);
     }
 
     #[test]

@@ -215,7 +215,9 @@ async fn serve(
                         // A click can enqueue an approval while refresh is already queued.
                         // Check the actual catalog again in worker order, not just UI order.
                         if !confirmed.as_ref().is_some_and(|items| items.iter().any(|e| Arc::ptr_eq(e, &c.entry))) {
-                            let _ = c.reply.send(Err("MCP catalog changed; request this tool again.".into()));
+                            let _ = c
+                                .reply
+                                .send(Ok(serde_json::json!({"outcome":"not_dispatched","error":"MCP catalog changed; request this tool again."})));
                             ctx.request_repaint_of(view);
                             continue;
                         }
@@ -233,7 +235,7 @@ async fn serve(
         }
     };
     // Observing transport exit here also revokes a disconnected server's catalog while idle.
-    tokio::select! { biased; _ = &mut ended => return, _ = stop => {}, () = handle_requests => {} }
+    tokio::select! { biased; _ = stop => {}, () = handle_requests => {}, _ = &mut ended => return }
     // The UI never waits for shutdown. Let the transport close the session/reap the child
     // even when the operator disconnects in the middle of discovery or a tool invocation.
     cancel.cancel();

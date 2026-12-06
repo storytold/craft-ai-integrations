@@ -108,7 +108,10 @@ fn accepts(prop: &Value, value: &Value) -> bool {
         Some("object") => value.is_object() && value.to_string().len() <= 65536,
         Some("integer") => value.is_i64() || value.is_u64(),
         Some("number") => value.is_number(),
-        Some("string") => value.as_str().is_some_and(|s| s.len() <= 65536),
+        Some("string") => value.as_str().is_some_and(|s| {
+            s.len() <= 65536
+                && (prop["minLength"].as_u64().unwrap_or(0)..=prop["maxLength"].as_u64().unwrap_or(u64::MAX)).contains(&(s.chars().count() as u64))
+        }),
         Some("boolean") => value.is_boolean(),
         Some("array") => value.as_array().is_some_and(|a| {
             a.len() as u64 >= prop["minItems"].as_u64().unwrap_or(0)
@@ -167,5 +170,12 @@ mod tests {
         for value in [Value::Null, json!(-2), json!("0"), json!(0.5)] {
             assert!(offset(&json!({"offset":value})).is_err());
         }
+    }
+
+    #[test]
+    fn string_bounds_count_characters_not_utf8_bytes() {
+        assert!(!accepts(&title(), &json!("")));
+        assert!(accepts(&title(), &json!("界".repeat(255))));
+        assert!(!accepts(&title(), &json!("a".repeat(256))));
     }
 }

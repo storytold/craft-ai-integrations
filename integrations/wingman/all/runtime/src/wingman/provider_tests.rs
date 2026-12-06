@@ -65,7 +65,8 @@ fn empty_answers_recover_but_truncated_calls_and_refusals_do_not() {
         event(json!({"content":null}), json!("length")) + &event(json!({}), json!("content_filter")),
         event(json!(42), json!("stop")),
         event(json!({"refusal":" "}), json!("stop")),
-        event(json!({"tool_calls":[{"id":"one","function":{"arguments":"{"}}]}), json!("length")),
+        event(json!({"content":"The edit is"}), Value::Null) + &event(json!({"refusal":" "}), json!("stop")),
+        event(json!({"tool_calls":[{"id":"one","function":{"name":"edit","arguments":"{}"}}]}), json!("length")),
         event(json!({"reasoning_content":"draft"}), Value::Null),
     ] {
         assert!(completed(data.as_bytes(), Frames::Sse, false).is_err());

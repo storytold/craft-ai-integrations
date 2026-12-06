@@ -63,14 +63,22 @@ pub(super) fn preview_parts<'a>(text: &'a str, end: usize, mut emit: impl FnMut(
             return;
         }
     }
-    if start < text.len() {
-        emit(fence.map(|(_, _, lang)| lang), start, &text[start..], fence.is_none());
+    let stop = if fence.is_some() { text.len() } else { end.min(text.len()) };
+    if start < stop {
+        emit(fence.map(|(_, _, lang)| lang), start, &text[start..stop], fence.is_none());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::preview_parts;
+
+    #[test]
+    fn final_prose_line_stops_at_the_preview_boundary() {
+        let mut seen = Vec::new();
+        preview_parts("single paragraph", 6, |lang, _, body, _| seen.push((lang, body)));
+        assert_eq!(seen, [(None, "single")]);
+    }
 
     #[test]
     fn visible_fence_keeps_copy_bytes_beyond_the_preview() {

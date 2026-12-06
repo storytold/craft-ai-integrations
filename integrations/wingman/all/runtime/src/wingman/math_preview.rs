@@ -92,26 +92,57 @@ fn prepare(src: &str, bg: Color32) -> Result<MathList, &'static str> {
         return Err(TOO_LARGE);
     }
     let mut commands = 0;
-    for item in &mut list.items {
-        let ink = match item {
+    let mut fills = Vec::<(usize, egui::Rect, Color32, bool)>::new();
+    for (index, item) in list.items.iter_mut().enumerate() {
+        let (at, ink) = match item {
             Item::Glyph(g) => {
                 let size = if matches!(g.face, Face::Large(_)) { g.height + g.depth } else { g.size };
                 if size > 12.0 {
                     return Err(TOO_LARGE);
                 }
-                &mut g.color
+                (egui::pos2(g.x + g.width / 2.0, g.y + (g.depth - g.height) / 2.0), &mut g.color)
             }
-            Item::Rule(rule) => &mut rule.color,
+            Item::Rule(rule) => {
+                let rect = egui::Rect::from_min_size(egui::pos2(rule.x, rule.y), vec2(rule.width, rule.height));
+                if rule.fill {
+                    if fills.len() == 32 {
+                        return Err(TOO_LARGE);
+                    }
+                    let [r, g, b] = rule.color.unwrap_or([0; 3]);
+                    let rgb = Color32::from_rgb(r, g, b);
+                    fills.push((index, rect, rgb, false));
+                    if contrast(rgb, bg) < 4.5 {
+                        rule.color = None;
+                    }
+                    continue;
+                }
+                (rect.center(), &mut rule.color)
+            }
             Item::Path(path) => {
                 commands += path.commands.len();
                 if path.commands.len() > 192 || commands > 2048 {
                     return Err(TOO_LARGE);
                 }
-                &mut path.color
+                (egui::pos2(path.x, path.y), &mut path.color)
             }
         };
-        if ink.is_some_and(|[r, g, b]| contrast(Color32::from_rgb(r, g, b), bg) < 4.5) {
+        if let Some((_, _, fill, used)) = fills.iter_mut().rev().find(|(_, rect, _, _)| rect.contains(at)) {
+            *used = true;
+            let [r, g, b] = ink.unwrap_or([0; 3]);
+            if contrast(Color32::from_rgb(r, g, b), *fill) >= 4.5 {
+                *ink = Some([r, g, b]);
+            } else if ink.is_none() {
+                *ink = Some([255; 3]);
+            } else {
+                return Err("Equation colours have insufficient contrast.");
+            }
+        } else if ink.is_some_and(|[r, g, b]| contrast(Color32::from_rgb(r, g, b), bg) < 4.5) {
             *ink = None; // Fall back to the theme's text colour, including in high contrast.
+        }
+    }
+    for (index, _, fill, used) in fills {
+        if used && let Item::Rule(rule) = &mut list.items[index] {
+            rule.color = Some([fill.r(), fill.g(), fill.b()]);
         }
     }
     Ok(list)
@@ -194,6 +225,13 @@ fn contrast(a: Color32, b: Color32) -> f32 {
 mod tests {
     use super::*;
     use egui::cache::CacheTrait as _;
+
+    #[test]
+    fn explicit_background_is_not_recoloured_as_theme_text() {
+        let list = prepare(r"\colorbox{yellow}{x}", Color32::WHITE).unwrap();
+        assert!(list.items.iter().any(|i| matches!(i, Item::Rule(r) if r.fill && r.color == Some([255,255,0]))));
+        assert!(list.items.iter().any(|i| matches!(i, Item::Glyph(g) if g.ch == 'x' && g.color == Some([0;3]))));
+    }
 
     #[test]
     fn scrolling_past_a_full_view_keeps_its_geometry_but_admits_the_new_reply() {

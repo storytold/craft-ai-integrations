@@ -17,8 +17,8 @@ mod wingman;
 pub use wingman::mcp;
 #[cfg(feature = "panel")]
 pub use wingman::{
-    Completion, Composer, Host, Mode, Preview, Suggestions, Tool, Wingman, assistant_parts, compact, dock_owns_focus, math_preview, mermaid,
-    message_math, message_parts, pixels, provider, set_config_dir, snap,
+    Completion, Composer, Host, Mode, Preview, Suggestions, Tool, Wingman, assistant_parts, compact, dock_owns_focus, markdown_code_ranges,
+    math_preview, mermaid, message_math, message_parts, pixels, provider, reference_tokens, set_config_dir, snap,
 };
 
 /// Translation supplied by a host rendering Wingman controls in its own interface.

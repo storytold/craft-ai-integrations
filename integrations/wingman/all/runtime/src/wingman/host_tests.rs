@@ -59,6 +59,30 @@ fn stopping_a_mixed_batch_preserves_receipts_without_retrying() {
 }
 
 #[test]
+fn draft_only_thread_survives_a_round_trip() {
+    let mut pane = Wingman::<()>::default();
+    pane.composer.text = "unsent\n".into();
+    pane.restore_thread(Thread { title: "Other".into(), ..Default::default() });
+    assert!(pane.composer.text.is_empty());
+    let draft = pane.archives.pop_front().unwrap();
+    assert_eq!(draft.title, "unsent");
+    pane.restore_thread(draft);
+    assert_eq!(pane.composer.text, "unsent\n");
+}
+
+#[test]
+fn unconfirmed_image_does_not_claim_attachment_in_retained_history() {
+    let image = PendingVisual { id: "last".into(), message: Value::Null, tokens: 0, attached_receipt: "attached".into() };
+    let mut history = vec![json!({"role":"tool","tool_call_id":"last","content":"only prepared"})];
+    let mut outbound = history.clone();
+    image.mark_attached(&mut outbound);
+    assert_eq!(outbound[0]["content"], "attached");
+    assert_eq!(history[0]["content"], "only prepared");
+    image.mark_attached(&mut history);
+    assert_eq!(history, outbound);
+}
+
+#[test]
 fn changing_access_or_leaving_a_thread_revokes_standing_consent() {
     let mut pane = Wingman::<()> { mode: Mode::Edit, approval: Approval::AlwaysAllow, tool_rounds: ToolRounds(None), ..Default::default() };
     pane.change_mode(Mode::Mcp);

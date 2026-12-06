@@ -369,8 +369,8 @@ fn completions<'a>(text: &str, cursor: usize, refs: &'a [&str]) -> Option<(usize
         return (!choices.is_empty()).then_some((0, choices));
     }
     let mut start = None;
-    super::references::tokens(before, |token| {
-        if token.end == cursor {
+    super::references::tokens(text, |token| {
+        if token.start < cursor && cursor <= token.end {
             start = Some(token.start);
         }
     });
@@ -413,9 +413,11 @@ mod tests {
     #[test]
     fn completion_respects_prose_boundaries_and_existing_command_arguments() {
         let choices = ["documentary", "document"];
-        for text in ["help+@doc", "user@doc", "\\@doc", "`@doc", "```rs\n@doc", "~~~\n@doc"] {
+        for text in ["help+@doc", "user@doc", "\\@doc", "```rs\n@doc", "~~~\n@doc"] {
             assert!(completions(text, text.len(), &choices).is_none(), "{text}");
         }
+        assert!(completions("`@doc", 5, &choices).is_some());
+        assert!(completions("Say ` @doc `", 10, &choices).is_none());
         assert_eq!(completions("(@document", 10, &choices).unwrap().1, ["document", "documentary"]);
         let escaped = r"\` see @doc";
         assert!(completions(escaped, escaped.len(), &choices).is_some());

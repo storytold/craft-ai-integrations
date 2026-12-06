@@ -98,6 +98,7 @@ pub(super) struct Assembly {
     calls: Vec<PendingCall>,
     finish: Option<String>,
     refusal: bool,
+    refusal_text: bool,
 }
 impl Assembly {
     pub(super) fn completion(&mut self, v: &Value, notify: &impl Fn(Delta<'_>)) -> Result<(), String> {
@@ -181,6 +182,7 @@ impl Assembly {
                     if part["type"] == "refusal" {
                         self.refusal = true;
                         if let Some(s) = part["refusal"].as_str() {
+                            self.refusal_text |= !s.trim().is_empty();
                             append(s)?;
                         }
                     } else if let Some(s) = part["text"].as_str() {
@@ -192,7 +194,9 @@ impl Assembly {
         }
         if !message["refusal"].is_null() {
             self.refusal = true;
-            append(message["refusal"].as_str().ok_or("Invalid refusal response.")?)?;
+            let s = message["refusal"].as_str().ok_or("Invalid refusal response.")?;
+            self.refusal_text |= !s.trim().is_empty();
+            append(s)?;
         }
         if let Some(s) = message["reasoning_content"].as_str().or_else(|| message["thinking"].as_str()) {
             if self.reasoning.len() + s.len() > TEXT_LIMIT {
@@ -286,7 +290,7 @@ impl Assembly {
         if !terminated && self.finish.is_none() {
             return Err("Connection ended before a complete reply arrived.".into());
         }
-        if self.refusal && (!self.calls.is_empty() || self.content.trim().is_empty()) {
+        if self.refusal && (!self.calls.is_empty() || !self.refusal_text) {
             return Err("The provider declined to answer. No tool calls were applied.".into());
         }
         // A clean end (or a thinking model's output limit) can contain reasoning but

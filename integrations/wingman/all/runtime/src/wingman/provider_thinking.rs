@@ -190,7 +190,9 @@ impl Thinking {
             if enabled == Some(true) && choice == Choice::Off {
                 return Err("enable_thinking=true conflicts with an off effort.".into());
             }
-            return self.choose(choice);
+            if enabled != Some(true) || choice != Choice::Default {
+                return self.choose(choice);
+            }
         }
         if enabled == Some(true) && matches!(self.selected, Choice::Default | Choice::Off) {
             if !self.listed {
@@ -269,6 +271,11 @@ mod tests {
 
     #[test]
     fn manual_menus_follow_each_protocol_but_explicit_capabilities_take_precedence() {
+        for protocol in [Protocol::Completions, Protocol::Ollama] {
+            let mut manual = Thinking::manual(protocol);
+            manual.preference(protocol, Some(true), Some("default")).unwrap();
+            assert!(!manual.wire(protocol).is_null());
+        }
         let labels = |t: &Thinking| t.choices.iter().map(|c| c.label().to_owned()).collect::<Vec<_>>();
         let chat = Thinking::manual(Protocol::Completions);
         assert!(labels(&chat).iter().any(|v| v == "xhigh") && labels(&chat).iter().any(|v| v == "max"));

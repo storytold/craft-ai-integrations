@@ -129,6 +129,7 @@ pub struct Glyph {
 /// A filled rectangle (fraction bars, radical vinculums, table rules, box borders).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rule {
+    pub fill: bool,
     pub x: f32,
     /// Top edge.
     pub y: f32,
@@ -440,10 +441,10 @@ fn convert(dl: &DisplayList) -> Result<MathList, MathError> {
             }
             DisplayItem::Line { x, y, width, thickness, color: c, .. } => {
                 let t = em(*thickness)?;
-                Item::Rule(Rule { x: em(*x)?, y: em(*y)? - t / 2.0, width: em(*width)?, height: t, color: color(c) })
+                Item::Rule(Rule { fill: false, x: em(*x)?, y: em(*y)? - t / 2.0, width: em(*width)?, height: t, color: color(c) })
             }
             DisplayItem::Rect { x, y, width, height, color: c } => {
-                Item::Rule(Rule { x: em(*x)?, y: em(*y)?, width: em(*width)?, height: em(*height)?, color: color(c) })
+                Item::Rule(Rule { fill: true, x: em(*x)?, y: em(*y)?, width: em(*width)?, height: em(*height)?, color: color(c) })
             }
             DisplayItem::Path { x, y, commands, fill, color: c } => {
                 let mut cmds = Vec::with_capacity(commands.len());

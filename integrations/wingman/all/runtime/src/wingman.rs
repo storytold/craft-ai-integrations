@@ -18,6 +18,7 @@ pub use display::dock_owns_focus;
 pub mod pixels;
 pub mod provider;
 mod references;
+pub use references::{markdown_code_ranges, reference_tokens};
 mod session;
 pub mod snap;
 mod transcript;
@@ -330,6 +331,7 @@ struct Thread {
     history: VecDeque<Vec<Value>>,
     log: VecDeque<Line>,
     title: String,
+    draft: String,
     owner: Option<AgentKey>,
 }
 struct Line {
@@ -412,7 +414,22 @@ struct Turn<S> {
     estimated: usize,
     fixed: usize,
     snap_cache: std::sync::Arc<std::sync::Mutex<snap::Cache>>,
-    visual: Option<(Value, usize)>,
+    visual: Option<PendingVisual>,
+}
+
+struct PendingVisual {
+    message: Value,
+    tokens: usize,
+    id: String,
+    attached_receipt: String,
+}
+
+impl PendingVisual {
+    fn mark_attached(&self, wire: &mut [Value]) {
+        if let Some(tool) = wire.iter_mut().rev().find(|m| m["role"] == "tool" && m["tool_call_id"] == self.id.as_str()) {
+            tool["content"] = Value::String(self.attached_receipt.clone());
+        }
+    }
 }
 
 impl<S> Turn<S> {
@@ -442,6 +459,8 @@ impl<S> Turn<S> {
 #[derive(Default)]
 pub struct Wingman<S: Default = ()> {
     loaded: bool,
+    #[cfg(target_arch = "wasm32")]
+    settings_revision: u64,
     mode: Mode,
     approval: Approval,
     tool_rounds: ToolRounds,
@@ -514,7 +533,12 @@ impl<S: Default> Wingman<S> {
     }
     fn fresh(&mut self) {
         self.close();
-        if !self.thread.log.is_empty() {
+        self.thread.draft = std::mem::take(&mut self.composer.text);
+        if !self.thread.log.is_empty() || !self.thread.draft.is_empty() {
+            if self.thread.title.is_empty() {
+                self.thread.title = self.thread.draft.trim().lines().next().unwrap_or("Draft").chars().take(56).collect();
+            }
+            self.thread.owner = self.thread.owner.take().or_else(|| self.agents.get(self.selected).map(AgentKey::from));
             self.archives.push_front(std::mem::take(&mut self.thread));
             self.archives.truncate(8);
         }
@@ -522,6 +546,11 @@ impl<S: Default> Wingman<S> {
         self.composer = Composer::default();
         self.composer.request_focus();
         self.note.clear();
+    }
+    fn restore_thread(&mut self, mut thread: Thread) {
+        self.fresh();
+        self.composer.text = std::mem::take(&mut thread.draft);
+        self.thread = thread;
     }
     fn catalog(&mut self, agents: Vec<Agent>) {
         let old = self.agents.get(self.selected).map(AgentKey::from);
@@ -533,11 +562,24 @@ impl<S: Default> Wingman<S> {
         self.agents = agents;
         self.selected = i;
     }
+    fn ensure_catalog(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        if self.settings_revision != provider::settings_revision() {
+            self.loaded = false;
+        }
+        if !self.loaded {
+            self.reload();
+        }
+    }
     fn reload(&mut self) {
         self.close();
         #[cfg(not(target_arch = "wasm32"))]
         self.mcp.reload();
         self.loaded = true;
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.settings_revision = provider::settings_revision();
+        }
         match provider::load() {
             Ok(list) => {
                 self.catalog(list);

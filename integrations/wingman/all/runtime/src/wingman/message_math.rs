@@ -56,7 +56,11 @@ pub fn spans(text: &str, limit: usize, offset: usize, refs: &[Range<usize>]) -> 
         let rest = &bytes[i..];
         if let Some((kind, start, body)) = pending {
             let close = kind.close();
-            if matches!(kind, Delimiter::Dollar) && (rest.starts_with(br"\(") || rest.starts_with(br"\[")) {
+            let price_then_opener = bytes[body].is_ascii_digit()
+                && rest[0] == b'$'
+                && rest.get(1).is_some_and(|b| !b.is_ascii_whitespace())
+                && (rest.starts_with(b"$$") || matches!(bytes[i - 1], b'(' | b'[' | b'{'));
+            if matches!(kind, Delimiter::Dollar) && (price_then_opener || rest.starts_with(br"\(") || rest.starts_with(br"\[")) {
                 // A tentative single dollar (often a price) must not swallow a later, explicit
                 // math opener. Reconsider this very byte below; leave the earlier text literal.
                 pending = None;
@@ -173,6 +177,9 @@ mod tests {
 
     #[test]
     fn prices_leave_explicit_math_visible_and_paired_numeric_dollars_still_render() {
+        let mixed = "Cost $5 ($x^2$). Cost $5; use **$$x$$**.";
+        let matches: Vec<_> = spans(mixed, 8, 0, &[]).into_iter().map(|s| (&mixed[s.body], s.display)).collect();
+        assert_eq!(matches, [("x^2", false), ("x", true)]);
         let text = r"Cost $5.00, compute \(x+1\); cost $10, compare \[y^2\]; then $2$ and $2 + 3$.";
         let math: Vec<_> = spans(text, 32, 0, &[]).into_iter().map(|s| (&text[s.body], s.display)).collect();
         assert_eq!(math, [("x+1", false), ("y^2", true), ("2", false), ("2 + 3", false)]);

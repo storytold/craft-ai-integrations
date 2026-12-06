@@ -56,9 +56,7 @@ impl<S: Default> Wingman<S> {
     pub fn show_localized(&mut self, ui: &mut Ui, app: &mut impl Host<S>, l: impl Labels) -> bool {
         #[cfg(target_arch = "wasm32")]
         provider::set_browser_app(app.app_name());
-        if !self.loaded {
-            self.reload();
-        }
+        self.ensure_catalog();
         self.tick(app, ui.ctx());
         self.transcript_shortcuts(app.shortcuts_available(), ui);
         if self.header(ui, l) {
@@ -190,8 +188,7 @@ impl<S: Default> Wingman<S> {
             }
         });
         if let Some(thread) = restore.and_then(|i| self.archives.remove(i)) {
-            self.fresh();
-            self.thread = thread;
+            self.restore_thread(thread);
         }
     }
 

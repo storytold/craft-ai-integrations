@@ -6,7 +6,13 @@ use egui::{Button, Event, Id, Key, Ui};
 /// Keep wire text intact for replay; duplicated leading model tags are presentation only.
 pub(super) fn assistant_parts<'a>(thinking: &'a str, content: &'a str, finished: bool) -> (&'a str, &'a str) {
     let (tagged, answer) = super::transcript::assistant_parts("", content, finished);
-    if thinking.is_empty() { (tagged, answer) } else { (thinking, answer) }
+    if thinking.is_empty() {
+        (tagged, answer)
+    } else if tagged == thinking.trim() && content.trim_start().starts_with("<think>") {
+        (thinking, answer)
+    } else {
+        (thinking, content)
+    }
 }
 
 impl Thread {
@@ -128,7 +134,8 @@ mod tests {
     fn only_leading_model_tags_separate_a_thought_from_the_answer() {
         assert_eq!(assistant_parts("", "  <think>work</think>\nResult", true), ("work", "Result"));
         assert_eq!(assistant_parts("", "<think>unfinished", true), ("unfinished", ""));
-        assert_eq!(assistant_parts("separate", "<think>same thing</think>result", true), ("separate", "result"));
+        assert_eq!(assistant_parts("same thing", "<think>same thing</think>result", true), ("same thing", "result"));
+        assert_eq!(assistant_parts("separate", "<think>literal</think>", true), ("separate", "<think>literal</think>"));
         let code = "```\n<think>not a model directive</think>\n```";
         assert_eq!(assistant_parts("", code, true), ("", code));
         assert_eq!(assistant_parts("", "<thi", false), ("", ""));

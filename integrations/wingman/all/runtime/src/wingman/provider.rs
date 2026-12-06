@@ -14,7 +14,7 @@ mod thinking;
 mod transport;
 
 #[cfg(target_arch = "wasm32")]
-pub(super) use settings::browser::{BrowserSettings, set_browser_app};
+pub(super) use settings::browser::{BrowserSettings, revision as settings_revision, set_browser_app};
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) use settings::mcp_servers;
 #[cfg(not(target_arch = "wasm32"))]

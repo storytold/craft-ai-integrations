@@ -326,6 +326,7 @@ async fn chat(
     messages: Vec<Value>,
     tools: Vec<Value>,
     projection: Projection,
+    recover_final: bool,
     notify: impl Fn(Delta<'_>),
     finding_final: impl Fn(),
 ) -> Result<Reply, String> {
@@ -360,6 +361,7 @@ async fn chat(
                 }
                 return Ok(reply);
             }
+            Completion::MissingFinal if !recover_final => return Err("No handoff arrived; the original conversation was kept.".into()),
             Completion::MissingFinal if recovering => return Err("No final answer arrived after the automatic follow-up.".into()),
             Completion::MissingFinal => {
                 final_only(&mut body)?;
@@ -418,7 +420,18 @@ async fn receive(mut r: Response, native: bool, reasoning: bool, notify: impl Fn
 }
 
 pub fn start(a: &Agent, messages: Vec<Value>, tools: Vec<Value>, ctx: egui::Context, projection: Projection) -> Result<Job, String> {
-    if !a.completions {
+    launch(a, messages, tools, ctx, projection, true)
+}
+
+fn launch(
+    a: &Agent,
+    messages: Vec<Value>,
+    tools: Vec<Value>,
+    ctx: egui::Context,
+    projection: Projection,
+    recover_final: bool,
+) -> Result<Job, String> {
+    if a.protocol == Protocol::Completions && !a.completions {
         return Err(format!("{} requires the Responses API. Select a Chat Completions model.", a.name));
     }
     let progress = Arc::new(Mutex::new(Progress::default()));
@@ -433,6 +446,7 @@ pub fn start(a: &Agent, messages: Vec<Value>, tools: Vec<Value>, ctx: egui::Cont
         messages,
         tools,
         projection,
+        recover_final,
         move |delta| {
             if let Ok(mut p) = pending.lock() {
                 match delta {
@@ -457,7 +471,7 @@ type Listings = (Vec<Agent>, Vec<String>);
 pub fn summarize(a: &Agent, messages: Vec<Value>, limit: u32, ctx: egui::Context) -> Result<Job, String> {
     let mut a = a.clone();
     a.max_output_tokens = Some(a.max_output_for_summary(limit));
-    start(&a, messages, Vec::new(), ctx, None)
+    launch(&a, messages, Vec::new(), ctx, None, false)
 }
 type ModelList = Vec<(String, Option<u32>)>;
 

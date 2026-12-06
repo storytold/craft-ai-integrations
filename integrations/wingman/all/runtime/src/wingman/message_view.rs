@@ -130,17 +130,23 @@ fn prose_part(ui: &mut Ui, l: impl Labels, raw: &str, start: usize, refs: &[Rang
                 crate::markdown::show(ui, &text[at..tail_end], start + at, refs);
             }
         } else {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                for s in inline {
-                    label(ui, &text[at..s.outer.start], start + at, refs);
-                    if math_preview::draw(ui, &text[s.body.clone()], false, l).is_err() {
-                        label(ui, &text[s.outer.clone()], start + s.outer.start, refs);
-                    }
-                    at = s.outer.end;
+            let ranges: Vec<_> = inline.iter().map(|s| s.outer.start - at..s.outer.end - at).collect();
+            let draw = |ui: &mut Ui, s: &message_math::Span| {
+                if math_preview::draw(ui, &text[s.body.clone()], false, l).is_err() {
+                    label(ui, &text[s.outer.clone()], start + s.outer.start, refs);
                 }
-                label(ui, &text[at..tail_end], start + at, refs);
-            });
+            };
+            if !crate::markdown::show_inline_math(ui, &text[at..tail_end], start + at, refs, &ranges, |ui, i| draw(ui, &inline[i])) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    for s in inline {
+                        label(ui, &text[at..s.outer.start], start + at, refs);
+                        draw(ui, s);
+                        at = s.outer.end;
+                    }
+                    label(ui, &text[at..tail_end], start + at, refs);
+                });
+            }
         }
         let Some((s, next)) = rest.split_first() else { break };
         if let Err(reason) = math_preview::draw(ui, text[s.body.clone()].trim(), true, l) {

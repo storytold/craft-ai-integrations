@@ -41,6 +41,9 @@ pub fn paint_at(p: &Painter, o: Pos2, list: &MathList, ink: Color32, s: f32) {
                 } else {
                     (x, baseline - ascent)
                 };
+                if matches!(g.face, Face::Bold | Face::BoldItalic | Face::SansBold) {
+                    p.galley(pos2(gx + px * 0.045, gy), galley.clone(), color);
+                }
                 p.galley(pos2(gx, gy), galley, color);
             }
             Item::Rule(rule) => {
