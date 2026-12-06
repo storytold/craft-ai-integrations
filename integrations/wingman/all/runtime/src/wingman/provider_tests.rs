@@ -99,6 +99,22 @@ fn stream_framing_and_completion_reasons_gate_tool_dispatch() {
 }
 
 #[test]
+fn a_finished_choice_is_sealed_before_usage_or_eof() {
+    let call = |index, id| json!({"index":index,"id":id,"function":{"name":"read","arguments":"{}"}});
+    let finished = event(json!({"tool_calls":[call(0, "first")]}), json!("tool_calls"));
+    let usage = "data: {\"choices\":[],\"usage\":{\"completion_tokens\":3}}\n\n";
+    for end in ["", "data: [DONE]\n\n"] {
+        let empty = event(json!({}), Value::Null);
+        let ok = receive(format!("{finished}{empty}{usage}{end}").as_bytes(), false).unwrap();
+        assert_eq!(ok.tool_calls.len(), 1);
+        for late in [json!({"tool_calls":[call(1, "late")]}), json!({"content":"late"})] {
+            let bad = format!("{finished}{}{usage}{end}", event(late, Value::Null));
+            assert!(receive(bad.as_bytes(), false).is_err());
+        }
+    }
+}
+
+#[test]
 fn a_fragmented_function_batch_keeps_its_arguments_and_waits_for_completion() {
     let head = json!({"index":0,"id":"on","type":"function","function":{"name":"read","arguments":"{\"cell\":\""}});
     let tail = json!({"index":0,"id":"e","function":{"arguments":"É1\"}"}});

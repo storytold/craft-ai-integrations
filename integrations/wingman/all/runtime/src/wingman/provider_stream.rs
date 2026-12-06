@@ -112,6 +112,9 @@ impl Assembly {
         }
         let partial = choice.get("delta").filter(|v| !v.is_null());
         if let Some(message) = partial.or_else(|| choice.get("message").filter(|v| !v.is_null())) {
+            if self.finished() && !message.as_object().is_some_and(|m| m.is_empty()) {
+                return Err("The provider sent more message data after finishing the reply; no calls were applied.".into());
+            }
             self.text(message, notify)?;
             if !message["function_call"].is_null() {
                 return Err("Legacy function calls are unsupported; no actions were taken.".into());
