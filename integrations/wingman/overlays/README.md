@@ -18,7 +18,7 @@ WINGMAN_EDITORS_DIR=/path/to/editor/repos cargo test -p craft-wingman-source cur
 
 This applies the production matcher to every tracked host bridge and checks that its crate preamble survives. It does not launch or modify the editors.
 
-Three roots (SoundCraft engine/UI and PhotoCraft engine-core) allow Rust’s `macro_expanded_macro_exports_accessed_by_absolute_paths` lint. Their upstream code refers to its own exported macros by absolute paths, and even the stock arm of `cfg_select!` counts as a macro expansion. The allowance is needed with or without Wingman; it changes no runtime permissions.
+SoundCraft’s engine/UI roots retain Rust’s `macro_expanded_macro_exports_accessed_by_absolute_paths` allowance for their native exported macros. PhotoCraft instead resolves its internal command macro and façade module lexically. Both stock and enabled builds use these native compatibility fixes; no runtime permissions change.
 
 To type-check an enabled web editor as well, run e.g. `cargo check -p gridcraft-web --target wasm32-unknown-unknown` from the adjacent GridCraft checkout. This verifies that the UI, tools and browser transport compile together; matching a source patch alone does not check its Rust types or target-specific imports.
 

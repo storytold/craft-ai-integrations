@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 
 mod binding;
 mod merge;
+mod recovery;
 mod ui;
 mod wire;
 pub(super) use binding::{Binding, Recovery};
@@ -28,8 +29,8 @@ impl From<&Agent> for Profile {
     fn from(a: &Agent) -> Self {
         use sha2::{Digest, Sha256};
         let mut digest = Sha256::new();
-        digest.update(b"Wingman destination identity v1\0");
-        digest.update(a.endpoint.as_bytes());
+        digest.update(b"Wingman destination identity v2\0");
+        digest.update(a.chat_url().as_bytes());
         digest.update(a.credential_identity);
         Self { name: a.name.clone(), provider: a.provider.clone(), model: a.model.clone(), identity: Some(digest.finalize().into()) }
     }
@@ -113,9 +114,15 @@ impl SavedThread {
     }
 
     fn capture(thread: &Thread, draft: &str, agents: &[Agent]) -> Result<Self, String> {
+        Self::check_labels(&thread.title, draft, thread.profile.as_ref())?;
+        let saved = Self::capture_recovery(thread, draft, agents)?;
+        Self::check_labels(&saved.title, &saved.draft, saved.profile.as_ref())?;
+        Ok(saved)
+    }
+
+    fn capture_recovery(thread: &Thread, draft: &str, agents: &[Agent]) -> Result<Self, String> {
         let profile =
             thread.profile.clone().or_else(|| agents.iter().find(|a| thread.owner.as_ref() == Some(&AgentKey::from(*a))).map(Profile::from));
-        Self::check_labels(&thread.title, draft, profile.as_ref())?;
         Ok(Self {
             id: thread.id.get_or_init(merge::new_id).clone(),
             title: thread.title.clone(),
@@ -174,7 +181,17 @@ impl<S: Default> Wingman<S> {
         if self.archives.len() > 1024 {
             return Err("This project has more than 1,024 archived chats. Delete earlier threads to save more.".into());
         }
-        let mut current = SavedThread::capture(&self.thread, &self.composer.text, &self.agents)?;
+        SavedThread::check_labels(&self.thread.title, &self.composer.text, self.thread.profile.as_ref())?;
+        let current = self.capture_current()?;
+        SavedThread::check_labels(&current.title, &current.draft, current.profile.as_ref())?;
+        let archives = self.archives.iter().map(|t| SavedThread::capture(t, &t.draft, &self.agents)).collect::<Result<_, _>>()?;
+        let value = serde_json::to_value(Project { version: VERSION, current, archives }).map_err(|e| e.to_string())?;
+        wire::check_size(&value)?;
+        Ok(value)
+    }
+
+    fn capture_current(&self) -> Result<SavedThread, String> {
+        let mut current = SavedThread::capture_recovery(&self.thread, &self.composer.text, &self.agents)?;
         if let Some(turn) = &self.turn {
             let messages = wire::messages(&turn.wire)?;
             if !messages.is_empty() {
@@ -192,10 +209,7 @@ impl<S: Default> Wingman<S> {
                 detail: None,
             });
         }
-        let archives = self.archives.iter().map(|t| SavedThread::capture(t, &t.draft, &self.agents)).collect::<Result<_, _>>()?;
-        let value = serde_json::to_value(Project { version: VERSION, current, archives }).map_err(|e| e.to_string())?;
-        wire::check_size(&value)?;
-        Ok(value)
+        Ok(current)
     }
 
     /// Validate everything before replacing the current chat. Document data never grants consent.

@@ -242,7 +242,7 @@ impl Composer {
             });
         }
         let accepted = matches!(key, ComposerKey::Accept | ComposerKey::Enter)
-            .then(|| self.picker.as_ref().and_then(|p| p.matches.get(p.selected)).map(|name| (self.text.clone(), name.clone())))
+            .then(|| self.picker.as_ref().and_then(|p| p.matches.get(p.selected).map(|name| (self.text.clone(), p.query.span.clone(), name.clone()))))
             .flatten();
         let label = ui.label(lang.tr("Message"));
         let width = ui.available_width();
@@ -286,10 +286,15 @@ impl Composer {
         } else {
             self.picker = None;
         }
-        if let Some((before, accepted)) = accepted
+        if let Some((before, span, accepted)) = accepted
             && before == self.text
         {
-            if let Some((p, index)) = self.picker.as_mut().and_then(|p| p.matches.iter().position(|name| *name == accepted).map(|index| (p, index))) {
+            if let Some((p, index)) = self
+                .picker
+                .as_mut()
+                .filter(|p| p.query.span == span)
+                .and_then(|p| p.matches.iter().position(|name| *name == accepted).map(|index| (p, index)))
+            {
                 p.selected = index;
             } else {
                 // A renamed or removed candidate must not turn Enter into a different attachment or Send.

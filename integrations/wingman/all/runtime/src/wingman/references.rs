@@ -14,21 +14,24 @@ pub fn reference_tokens(text: &str, mut visit: impl FnMut(Range<usize>)) {
     if !text.contains('@') {
         return;
     }
-    let ranges = markdown_code_ranges(text);
-    let mut links = Vec::new();
+    let mut ranges = Vec::new();
     let mut labels = Vec::new();
     for (event, range) in Parser::new(text).into_offset_iter() {
         match event {
-            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => links.push(range),
+            Event::Start(Tag::CodeBlock(_)) | Event::Code(_) => ranges.push(range),
             Event::Text(_) => labels.push(range),
             _ => {}
         }
     }
+    ranges.sort_unstable_by_key(|r| r.start);
+    labels.sort_unstable_by_key(|r| r.start);
     let mut code = ranges.iter().peekable();
+    let mut visible = labels.iter().peekable();
     for (at, _) in text.match_indices('@') {
         while code.next_if(|range| range.end <= at).is_some() {}
+        while visible.next_if(|range| range.end <= at).is_some() {}
         if code.peek().is_some_and(|r| r.contains(&at))
-            || links.iter().any(|r| r.contains(&at)) && !labels.iter().any(|r| r.contains(&at))
+            || !visible.peek().is_some_and(|r| r.contains(&at))
             || !text[..at].chars().next_back().is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{' | '`' | '"' | '\'' | '“' | '‘'))
         {
             continue;
@@ -61,9 +64,10 @@ mod tests {
 
     #[test]
     fn link_destinations_do_not_attach_context_but_visible_labels_can() {
-        let text = "[open](@selection) [@document](https://example.org) ![photo](@image)";
+        let text =
+            "[open](@selection) [@document](https://example.org) ![photo](@image)\n\n[open @document][ref]\n\n[ref]: @selection\n[unused]: @image\n";
         let mut found = Vec::new();
         super::reference_tokens(text, |r| found.push(&text[r]));
-        assert_eq!(found, ["@document"]);
+        assert_eq!(found, ["@document", "@document"]);
     }
 }

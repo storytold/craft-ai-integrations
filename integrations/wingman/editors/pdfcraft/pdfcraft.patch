@@ -1,63 +1,175 @@
-diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
---- a/crates/engine/src/lib.rs
-+++ b/crates/engine/src/lib.rs
-@@ -14,5 +14,6 @@
-+craft_ai_agents::wingman::bind!(pdfcraft_project);
- pub mod actions;
- pub mod autotag;
- mod bates_files;
- pub use bates_files::{BATES_AFFIX_CHARS, BATES_MAX_BYTES, BATES_MAX_DIGITS, BATES_MAX_FILES, BatesError, BatesFormat, BatesSpan};
- mod bookmarks;
+diff --git a/crates/automation/src/dispatch.rs b/crates/automation/src/dispatch.rs
+--- a/crates/automation/src/dispatch.rs
++++ b/crates/automation/src/dispatch.rs
+@@ -972,6 +972,9 @@
+         let text = a.str("text")?.to_owned();
+         let wanted: String = text.split_whitespace().collect();
+         let mut out = self.apply(a, Edit::EditTextLine { page, line: line as usize - 1, text })?;
++        if wanted.is_empty() {
++            return Ok(out);
++        }
+         let doc = self.doc(a)?;
+         let after = doc.text_lines(page);
+         // The edited line is looked for in this order, and only a line that shows the requested
+diff --git a/crates/automation/src/tools.rs b/crates/automation/src/tools.rs
+--- a/crates/automation/src/tools.rs
++++ b/crates/automation/src/tools.rs
+@@ -1830,7 +1830,7 @@
+             .with(schema(json!({ "doc": doc() }), &["doc"])),
+         t("doc_open_revision", "Open a revision", "Open saved revision `revision` (1 = the oldest) of a document as a new, unsaved document, to see the file as it was then.")
+             .with(schema(json!({ "doc": doc(), "revision": { "type": "integer", "minimum": 1 } }), &["doc", "revision"])),
+-        t("doc_optimize", "Optimize PDF", "Write an optimized copy to `path` (Acrobat's PDF Optimizer). preset: standard (default; Reduce File Size's choices) or mobile (images to 96 ppi above 144, JPEG high quality); the options below change it. compatibility: retain (default; keeps the document's version, or 1.5 when object streams are written), 1.4, 1.5, 1.6, 1.7 or 2.0. merge_fragments (default true) first puts a page picture drawn as many stacked image strips (as some PDF printers write it) back together into one image, so it can be resampled (merged_images, fragments_merged). color / gray: { downsample, ppi, above_ppi, compression: jpeg|zip|retain, quality 1–100 } (defaults: downsample to 150 ppi above 225, JPEG 60). mono: { downsample, ppi, above_ppi, compression: ccitt_g4|jbig2|retain } for black-and-white images and image masks (default: averaged down to 300 ppi above 450 ppi, counted in images_resampled; stored losslessly as CCITT Group 4 or JBIG2 (or 1-bit Flate, once resampled or packed from more bits) when that is smaller, up to 16 JBIG2 images sharing one symbol dictionary (/JBIG2Globals) where that is smaller still (image masks and DeviceGray images named directly, of at most 64 Mi pixels, which redaction can store again without it), Group 3 fax images, JBIG2 images, black-and-white RGB and indexed images using only palette entries 0 and 1 among them, counted in images_recompressed; a picture's stencil /Mask and one-bit /SMask are stored again the same way, at their size, not resampled and sharing no dictionary, counted as images; retain resamples only, a CCITT image staying CCITT, a JBIG2 image JBIG2 and any other becoming Flate). Images past what one run may decode stay as they are, counted in images_refused; streams it only stores with Flate past that stay LZW, uncounted. Images are measured where pages draw them and replaced only when smaller. discard_*: thumbnails (default true), alternate_images (true), tags, search_index (removes the catalog's /PieceInfo entries whose application name contains \"index\" in any letter case; search_indexes), print_settings (entries removed: print_settings), form_actions (submit, import and reset actions removed: form_actions; the fields and links stay, and the actions chained after one still run); flate_unencoded (true); object_streams (default true; always off for 1.4); lzw_to_flate (true) decodes LZW streams and stores them with Flate instead, leaving any it cannot decode unchanged (lzw_streams counts the streams converted); remove_invalid_links and remove_unreferenced_dests (true); discard_external_refs takes GoToR, GoToE, Launch and ImportData actions, and Thread actions with /F, out of links and bookmarks, removes a link left with nothing to do, and keeps links within the document and web links (external_links, external_bookmarks); images and forms the pages list but never draw are always dropped (unused_xobjects). discard: Remove Hidden Information categories (metadata, attachments, comments, form-fields, hidden-text, hidden-layers, bookmarks, links-actions-scripts, private-data). Signed documents are refused, and so are documents whose security doesn't allow changes. target_bytes (optional): if the copy is larger, retry with up to 5 progressively stronger image settings (downsample to at most 110, 96, 72, 54, 36 ppi, applied to colour and grey images; images set to JPEG also get JPEG quality at most 45, 35, 28, 20, 12, while zip and retain images keep their encoding and only get the lower ppi) and stop at the first copy that fits; reports target_reached, attempts and target_settings, and writes the smallest copy with target_reached false when none fits. Without it nothing changes. The open document is unchanged.")
++        t("doc_optimize", "Optimize PDF", "Write an optimized copy to `path` (Acrobat's PDF Optimizer). preset: standard (default; Reduce File Size's choices) or mobile (images to 96 ppi above 144, JPEG high quality); the options below change it. compatibility: retain (default; keeps the document's version, or 1.5 when object streams are written), 1.4, 1.5, 1.6, 1.7 or 2.0. merge_fragments (default true) first puts a page picture drawn as many stacked image strips (as some PDF printers write it) back together into one image, so it can be resampled (merged_images, fragments_merged). color / gray: { downsample, ppi, above_ppi, compression: jpeg|zip|retain, quality 1–100 } (defaults: downsample to 150 ppi above 225, JPEG 60). mono: { downsample, ppi, above_ppi, compression: ccitt_g4|jbig2|retain } for black-and-white images and image masks (default: averaged down to 300 ppi above 450 ppi, counted in images_resampled; stored losslessly as CCITT Group 4 or JBIG2 (or 1-bit Flate, once resampled or packed from more bits) when that is smaller, up to 16 JBIG2 images sharing one symbol dictionary (/JBIG2Globals) where that is smaller still (image masks and DeviceGray images named directly, of at most 64 Mi pixels, which redaction can store again without it), Group 3 fax images, JBIG2 images, black-and-white RGB and indexed images using only palette entries 0 and 1 among them, counted in images_recompressed; a picture's stencil /Mask and one-bit /SMask are stored again the same way, at their size, not resampled and sharing no dictionary, counted as images; retain resamples only, a CCITT image staying CCITT, a JBIG2 image JBIG2 and any other becoming Flate). Images past what one run may decode stay as they are, counted in images_refused; streams it only stores with Flate past that stay LZW, uncounted. Images are measured where pages draw them and replaced only when smaller. discard_*: thumbnails (default true), alternate_images (true), tags, search_index (removes the catalog's /PieceInfo entries whose application name contains \"index\" in any letter case; search_indexes), print_settings (entries removed: print_settings), form_actions (submit, import and reset actions removed: form_actions; the fields and links stay, and the actions chained after one still run); flate_unencoded (true); object_streams (default true; always off for 1.4); lzw_to_flate (true) decodes LZW streams and stores them with Flate instead, leaving any it cannot decode unchanged (lzw_streams counts the streams converted); remove_invalid_links and remove_unreferenced_dests (true); discard_external_refs takes GoToR, GoToE, Launch and ImportData actions, and Thread actions with /F, out of links and bookmarks, removes a link left with nothing to do, and keeps links within the document and web links (external_links, external_bookmarks); images and forms the pages list but never draw are always dropped (unused_xobjects). discard: Remove Hidden Information categories (metadata, attachments, comments, form-fields, hidden-text, hidden-layers, bookmarks, links-actions-scripts, private-data). Signed documents are refused. Documents whose security doesn't allow changes are refused when discard requests at least one category. target_bytes (optional): if the copy is larger, retry with up to 5 progressively stronger image settings (downsample to at most 110, 96, 72, 54, 36 ppi, applied to colour and grey images; images set to JPEG also get JPEG quality at most 45, 35, 28, 20, 12, while zip and retain images keep their encoding and only get the lower ppi) and stop at the first copy that fits; reports target_reached, attempts and target_settings, and writes the smallest copy with target_reached false when none fits. Without it nothing changes. The open document is unchanged.")
+             .cmd("optimize.advanced")
+             .with(schema(
+                 json!({
+diff --git a/crates/automation/tests/it/automation.rs b/crates/automation/tests/it/automation.rs
+--- a/crates/automation/tests/it/automation.rs
++++ b/crates/automation/tests/it/automation.rs
+@@ -5337,6 +5337,9 @@
+     assert_eq!(r["line"]["text"], "Later");
+     assert_eq!(r["line"]["index"], 2);
+     assert_eq!(page_text(&mut a, doc)[0].split_whitespace().collect::<Vec<_>>(), ["Target", "Later"]);
++    let deleted = ok(&mut a, "text_edit", json!({ "doc": doc, "page": 1, "line": 1, "text": " " }));
++    assert!(deleted.get("line").is_none(), "a deleted line must not report its neighbour: {deleted}");
++    assert_eq!(page_text(&mut a, doc)[0].trim(), "Later");
+ }
+ 
+ #[test]
 diff --git a/crates/engine/src/document.rs b/crates/engine/src/document.rs
 --- a/crates/engine/src/document.rs
 +++ b/crates/engine/src/document.rs
-@@ -17,6 +17,8 @@
+@@ -15,6 +15,8 @@
+ use crate::{record_link_scan, record_marker_scan};
+ 
  pub struct Document {
 +    pub(crate) project_chats: Option<crate::project_chats::Data>,
 +    pub(crate) project_chat_epoch: u64,
      pub id: DocId,
      pub name: String,
      pub path: Option<String>,
-     /// The working file: what Save writes.
-     pub bytes: Arc<Vec<u8>>,
-@@ -757,1 +757,1 @@
+@@ -754,13 +756,13 @@
+ 
+     /// Remove Hidden Information: what each category would remove.
+     pub fn hidden_info(&self) -> Vec<(Hidden, usize)> {
 -        self.editor.as_ref().map(|e| pdfcraft_redact::sanitize::scan(&e.cos)).unwrap_or_default()
 +        self.project_hidden_info(&pdfcraft_redact::sanitize::HIDDEN, self.editor.as_ref().map(|e| pdfcraft_redact::sanitize::scan(&e.cos)).unwrap_or_default())
-@@ -763,1 +763,1 @@
+     }
+ 
+     /// [`Self::hidden_info`] for the categories in `which` alone, without the reading the others
+     /// need (see [`pdfcraft_redact::sanitize::scan_only`]).
+     pub fn hidden_info_of(&self, which: &[Hidden]) -> Vec<(Hidden, usize)> {
 -        self.editor.as_ref().map(|e| pdfcraft_redact::sanitize::scan_only(&e.cos, which)).unwrap_or_default()
 +        self.project_hidden_info(which, self.editor.as_ref().map(|e| pdfcraft_redact::sanitize::scan_only(&e.cos, which)).unwrap_or_default())
+     }
+ 
+     /// Verification: faux redactions (opaque covers over extractable text) and redaction
+diff --git a/crates/engine/src/edit/run.rs b/crates/engine/src/edit/run.rs
+--- a/crates/engine/src/edit/run.rs
++++ b/crates/engine/src/edit/run.rs
+@@ -1138,7 +1138,7 @@
+             }
+         }
+         Edit::RemoveHidden { which } => {
+-            pdfcraft_redact::sanitize::remove_hidden(doc, which)?;
++            crate::project_chats::remove_hidden(doc, which)?;
+         }
+         Edit::Sanitize => {
+             pdfcraft_redact::sanitize::sanitize(doc)?;
+diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
+--- a/crates/engine/src/lib.rs
++++ b/crates/engine/src/lib.rs
+@@ -12,6 +12,7 @@
+ 
+ #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+ 
++craft_ai_agents::wingman::bind!(pdfcraft_project);
+ pub mod actions;
+ pub mod autotag;
+ mod bates_files;
 diff --git a/crates/engine/src/open.rs b/crates/engine/src/open.rs
 --- a/crates/engine/src/open.rs
 +++ b/crates/engine/src/open.rs
-@@ -379,6 +379,8 @@
+@@ -377,6 +377,8 @@
+             e.cos.note_repair(line);
+         }
          Document {
 +            project_chats: None,
 +            project_chat_epoch: 0,
              id: DocId(0),
              name,
              path,
-             bytes,
-             display,
+diff --git a/crates/engine/src/optimizer.rs b/crates/engine/src/optimizer.rs
+--- a/crates/engine/src/optimizer.rs
++++ b/crates/engine/src/optimizer.rs
+@@ -73,7 +73,7 @@
+         }
+         let editor = doc.editor.as_ref().ok_or_else(|| EditError::ReadOnly(doc.read_only_reason.clone().unwrap_or_default()))?;
+         Ok(OptimizeJob {
+-            cos: editor.cos.clone(),
++            cos: doc.project_chat_cos(&editor.cos)?.into_owned(),
+             settings: settings.clone(),
+             discard: discard.to_vec(),
+             opts: SaveOptions {
+@@ -99,7 +99,7 @@
+         pdfcraft_forms::clear_password_values(&mut cos).map_err(|e| EditError::Write(e.to_string()))?;
+         pdfcraft_xfa::clear_password_values(&mut cos).map_err(|e| EditError::Write(e.to_string()))?;
+         let mut step = |stage| if progress(stage) { Ok(()) } else { Err(EditError::Cancelled) };
+-        let discarded = if discard.is_empty() {
++        let mut discarded = if discard.is_empty() {
+             Vec::new()
+         } else {
+             step(OptimizeStage::Discarding)?;
+@@ -118,6 +118,7 @@
+                 r => r?,
+             }
+         };
++        crate::project_chats::discard_conversations(&mut cos, &discard, &mut discarded);
+         let report = optimize::optimize_with_progress(&mut cos, &settings, &mut |s| {
+             step(match s {
+                 optimize::Stage::Reading { done, total } => OptimizeStage::Reading { done, total },
 diff --git a/crates/engine/src/session/editing.rs b/crates/engine/src/session/editing.rs
 --- a/crates/engine/src/session/editing.rs
 +++ b/crates/engine/src/session/editing.rs
-@@ -50,3 +50,6 @@
+@@ -49,6 +49,9 @@
+ pub(crate) fn run_checked_edit(next: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut EditCtx) -> Result<(), EditError> {
      let result = guard(|| run_edit(next, edit, cx))
          .unwrap_or_else(|m| Err(EditError::Invalid(format!("{} failed unexpectedly ({m}); the document was not changed", edit.label()))));
 +    if result.is_ok() {
 +        crate::project_chats::scrub_cos(next, edit);
 +    }
      let refusal = cx.js.as_mut().and_then(|runner| runner.refused.take());
-@@ -208,1 +208,2 @@
+     if refusal.is_some() || result.is_err() {
+         discard_edit_callbacks(cx);
+@@ -206,6 +209,7 @@
+             return Ok(None);
+         }
          let next = editor.cos.clone();
 +        let next = if crate::project_chats::scrubs_conversations(&edit) { doc.project_chat_cos(&next)?.into_owned() } else { next };
-@@ -220,1 +220,1 @@
+         if !js_off && uses_scripts(&edit) {
+             let mut runner = js::JsRunner::new(&next, &name, highlight);
+             runner.runtime = doc.js_runtime.clone();
+@@ -217,7 +221,7 @@
+         cx.renamed_fields.clear();
+         cx.redaction_overlays.clear();
+         cx.redaction_marks.clear();
 -        Ok(Some(BegunEdit { edit, next, cx, scope, is_xfa, signed, generation: doc.generation }))
 +        Ok(Some(BegunEdit { edit, next, cx, scope, is_xfa, signed, generation: doc.project_content_generation() }))
-@@ -234,1 +234,1 @@
+     }
+ 
+     /// The last part of [`Session::apply`]: keep the edit [`Session::begin_edit`] prepared once
+@@ -231,7 +235,7 @@
+     ) -> Result<Option<pdfcraft_edit::text::forms::Preparation>, EditError> {
+         let BegunEdit { edit, mut next, mut cx, mut scope, is_xfa, signed, generation } = begun;
+         let doc = self.doc_mut(id)?;
 -        if doc.generation != generation {
 +        if doc.project_content_generation() != generation {
-@@ -432,3 +433,8 @@
+             discard_edit_callbacks(&cx);
+             return Err(EditError::Invalid("the document changed while the form's script ran; what it did was not kept".into()));
+         }
+@@ -430,6 +434,11 @@
+             runtime.sync_field_ids(doc.form.iter().map(|f| crate::js::field_object_id(f.obj)));
+         }
          doc.generation += 1;
 +        if crate::project_chats::scrubs_conversations(&edit) {
 +            doc.project_chats = Some(crate::project_chats::Data::cleared());
@@ -66,118 +178,303 @@ diff --git a/crates/engine/src/session/editing.rs b/crates/engine/src/session/ed
 +        }
          doc.edit_notices = notices;
          // Only this edit's exits are skipped on the next focus loss: one an earlier change ran is
-@@ -532,3 +532,3 @@
+         // no reason to skip a later one.
+@@ -529,7 +538,7 @@
+     /// file is clean; undo past a later save is not, because the restored snapshot's own base
+     /// is an earlier revision.
+     pub(super) fn sync_dirty(doc: &mut Document) {
 -        doc.dirty = doc.editor.as_ref().is_some_and(|e| e.unsaved_file || e.cos.is_modified() || !Arc::ptr_eq(e.cos.bytes(), &e.saved));
 +        doc.dirty = doc.project_chats_dirty() || doc.editor.as_ref().is_some_and(|e| e.unsaved_file || e.cos.is_modified() || !Arc::ptr_eq(e.cos.bytes(), &e.saved));
      }
  
-diff --git a/crates/engine/src/edit/run.rs b/crates/engine/src/edit/run.rs
---- a/crates/engine/src/edit/run.rs
-+++ b/crates/engine/src/edit/run.rs
-@@ -1140,3 +1140,3 @@
-         Edit::RemoveHidden { which } => {
--            pdfcraft_redact::sanitize::remove_hidden(doc, which)?;
-+            crate::project_chats::remove_hidden(doc, which)?;
-         }
-diff --git a/crates/engine/src/optimizer.rs b/crates/engine/src/optimizer.rs
---- a/crates/engine/src/optimizer.rs
-+++ b/crates/engine/src/optimizer.rs
-@@ -76,3 +76,3 @@
-         Ok(OptimizeJob {
--            cos: editor.cos.clone(),
-+            cos: doc.project_chat_cos(&editor.cos)?.into_owned(),
-             settings: settings.clone(),
-@@ -101,3 +101,3 @@
--        let discarded = if discard.is_empty() {
-+        let mut discarded = if discard.is_empty() {
-             Vec::new()
-         } else {
-@@ -123,1 +123,2 @@
-+        crate::project_chats::discard_conversations(&mut cos, &discard, &mut discarded);
-         let report = optimize::optimize_with_progress(&mut cos, &settings, &mut |s| {
+     /// Use the current state's password for viewing (protection edits change it).
 diff --git a/crates/engine/src/session/save.rs b/crates/engine/src/session/save.rs
 --- a/crates/engine/src/session/save.rs
 +++ b/crates/engine/src/session/save.rs
-@@ -18,3 +18,3 @@
+@@ -15,7 +15,7 @@
+         let doc = self.get(id).ok_or(EditError::NoDocument)?;
+         let Some(editor) = doc.editor.as_ref() else { return Ok(doc.bytes.clone()) };
+         let on_saved = Arc::ptr_eq(editor.cos.bytes(), &editor.saved);
 -        if !editor.cos.is_modified() && on_saved && (!editor.cos.reconstructed() || doc.is_signed()) {
 +        if !doc.project_chats_dirty() && !editor.cos.is_modified() && on_saved && (!editor.cos.reconstructed() || doc.is_signed()) {
              return Ok(editor.saved.clone());
          }
-@@ -29,3 +29,5 @@
+         // What the user removed again before saving (a cleared redaction mark) stays out of the file.
+@@ -25,6 +25,8 @@
+         // a reconstructed file) still writes the current graph on its own.
+         let rewrite = editor.cos.full_save_required() || editor.cos.encryption_changed() || editor.cos.revisions().is_empty();
          let cos = writable(&editor.cos)?;
 +        let cos = doc.project_chat_cos(&cos)?;
 +        let rewrite = rewrite || cos.full_save_required();
          guard(|| {
              if on_saved || rewrite {
-@@ -49,3 +50,4 @@
+                 write_incremental(&cos, &opts)
+@@ -48,6 +50,7 @@
+         let editor = doc.editor.as_ref().ok_or_else(|| EditError::ReadOnly(doc.read_only_reason.clone().unwrap_or_default()))?;
+         let opts = SaveOptions { mod_date: self.now().map(pdfcraft_cos::pdf_date), ..SaveOptions::default() };
          let cos = writable(&editor.cos)?;
 +        let cos = doc.project_chat_cos(&cos)?;
          guard(|| write_full(&cos, &opts)).map_err(EditError::Write)?.map(Arc::new).map_err(|e| EditError::Write(e.to_string()))
      }
-@@ -104,3 +106,4 @@
+ 
+@@ -97,7 +100,8 @@
+             doc.name = std::path::Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.clone());
+             doc.path = Some(p);
+         }
 -        doc.dirty = false;
 +        doc.project_chats_saved()?;
 +        doc.dirty = doc.project_chats_dirty();
          doc.generation += 1;
          let refreshed = if renumbered { Self::refresh_renumbered(doc) } else { Self::refresh(doc) };
-@@ -156,4 +159,6 @@
+         refreshed.inspect_err(|_| Self::show_released(doc))
+@@ -156,6 +160,8 @@
+         editor.keys = keys;
          editor.undo.clear();
          editor.redo.clear();
 +        doc.project_chats = None;
 +        doc.project_chat_epoch = doc.project_chat_epoch.wrapping_add(1);
          Self::adopt_keys(doc);
          Self::sync_dirty(doc);
-@@ -184,3 +189,4 @@
+         // The changes whose exits ran are gone with the rest: skip no exit.
+@@ -183,11 +189,13 @@
+             return Err(OpenError::Invalid("a script is still running in this document; retry the reload once it finishes".into()));
+         }
          let (name, path, generation) = (doc.name.clone(), doc.path.clone(), doc.generation);
 +        let chat_epoch = doc.project_chat_epoch.wrapping_add(1);
          let password = doc.editor.as_ref().and_then(|e| e.keys.reopen.clone()).or_else(|| doc.password.clone());
          let new_id = self.open(name, path, bytes, password.as_deref())?;
-@@ -190,3 +196,4 @@
+         let at = self.docs.iter().position(|d| d.id == new_id).ok_or_else(|| OpenError::Invalid("the new version was not kept".into()))?;
+         let mut doc = self.docs.remove(at);
          doc.id = id;
 +        doc.project_chat_epoch = chat_epoch;
          // How the document is shown is the reader's, not the file's: reading colours and hidden
          // comments stay as they were (#3443). `open` built the renderer with the defaults.
-@@ -215,3 +222,5 @@
+         if let Some(old) = self.docs.get(old)
+@@ -216,7 +224,9 @@
+         let d = self.get(id).filter(|d| d.dirty)?;
+         // The working bytes hold typed Password-field values (#3926, #3944): a recovery file
+         // is written from a copy without them, and none is written if that copy fails.
 -        let bytes = match d.editor.as_ref().filter(|e| pdfcraft_forms::has_password_values(&e.cos) || pdfcraft_xfa::has_password_values(&e.cos)) {
 +        let bytes = if d.project_chats.is_some() {
 +            self.save_bytes(id).ok()?
 +        } else { match d.editor.as_ref().filter(|e| pdfcraft_forms::has_password_values(&e.cos) || pdfcraft_xfa::has_password_values(&e.cos)) {
              Some(e) => {
                  match writable(&e.cos).and_then(|c| write_incremental(&c, &SaveOptions::default()).map_err(|e| EditError::Write(e.to_string()))) {
-@@ -226,3 +231,3 @@
+                     Ok(b) => Arc::new(b),
+@@ -224,7 +234,7 @@
+                 }
+             }
              None => d.bytes.clone(),
 -        };
 +        }};
          Some(RecoverySnapshot {
-@@ -367,3 +367,5 @@
+             doc: d.id,
+             name: d.name.clone(),
+@@ -363,7 +373,9 @@
+             opts.date = self.signing_date();
+         }
          // A typed Password-field value is not signed into the file (#3926), as it isn't saved.
 -        let cos = drawn_for_first_signature(writable(&editor.cos)?);
 +        let cos = writable(&editor.cos)?;
 +        let cos = d.project_chat_cos(&cos)?;
 +        let cos = drawn_for_first_signature(cos);
          Ok(Arc::new(pdfcraft_sign::sign(&cos, id, &opts)?))
-@@ -386,3 +386,5 @@
+     }
+ 
+@@ -381,7 +393,9 @@
+         if opts.date.is_empty() {
+             opts.date = self.signing_date();
+         }
 -        let cos = drawn_for_first_signature(writable(&editor.cos)?);
 +        let cos = writable(&editor.cos)?;
 +        let cos = d.project_chat_cos(&cos)?;
 +        let cos = drawn_for_first_signature(cos);
          let signed = Arc::new(pdfcraft_sign::sign_with_timestamp(&cos, id, &opts, tsa)?);
          // Checked like a save before anyone writes it (#2166).
-@@ -400,3 +400,4 @@
+         self.check_save(doc, &signed)?;
+@@ -395,6 +409,7 @@
+         let editor = d.editor.as_ref().ok_or_else(|| EditError::ReadOnly(d.read_only_reason.clone().unwrap_or_default()))?;
+         let date = if date.is_empty() { self.signing_date() } else { date };
          let cos = writable(&editor.cos)?;
 +        let cos = d.project_chat_cos(&cos)?;
          let stamped = Arc::new(pdfcraft_sign::timestamp_document(&cos, tsa, &date)?);
          self.check_save(doc, &stamped)?;
-@@ -412,3 +412,4 @@
+         Ok(stamped)
+@@ -406,6 +421,7 @@
+         let d = self.get(doc).ok_or(EditError::NoDocument)?;
+         let editor = d.editor.as_ref().ok_or_else(|| EditError::ReadOnly(d.read_only_reason.clone().unwrap_or_default()))?;
          let cos = writable(&editor.cos)?;
 +        let cos = d.project_chat_cos(&cos)?;
          let embedded = Arc::new(pdfcraft_sign::dss::embed(&cos, evidence)?);
          self.check_save(doc, &embedded)?;
+         Ok(embedded)
+diff --git a/crates/redact/src/sanitize.rs b/crates/redact/src/sanitize.rs
+--- a/crates/redact/src/sanitize.rs
++++ b/crates/redact/src/sanitize.rs
+@@ -520,32 +520,62 @@
+ fn field_dicts(doc: &Document) -> Vec<(Option<ObjRef>, Dict)> {
+     let Some((_, cat)) = catalog(doc) else { return Vec::new() };
+     let mut seen = std::collections::HashSet::new();
++    let mut listed = std::collections::HashSet::new();
+     let mut entries = |o: Option<&Object>, depth: usize| -> Vec<(Option<ObjRef>, Dict, usize)> {
+         let Some(o) = o else { return Vec::new() };
+         if o.as_ref().is_some_and(|r| !seen.insert(r)) {
+             return Vec::new();
+         }
+-        doc.resolve(o)
++        let resolved = doc.resolve(o);
++        resolved
+             .as_array()
+-            .cloned()
+-            .unwrap_or_default()
+             .into_iter()
+-            .filter_map(|e| Some((e.as_ref(), doc.resolve(&e).as_dict().cloned()?, depth)))
++            .flatten()
++            .filter_map(|e| {
++                let r = e.as_ref();
++                if r.is_some_and(|r| !listed.insert(r)) {
++                    return None;
++                }
++                Some((r, doc.resolve(e).as_dict().cloned()?, depth))
++            })
+             .collect()
+     };
+-    let mut todo = entries(sub(doc, &cat, b"AcroForm").as_ref().and_then(|af| af.get(b"Fields")), 0);
+-    let mut listed = std::collections::HashSet::new();
++    let mut todo = std::collections::VecDeque::from(entries(sub(doc, &cat, b"AcroForm").as_ref().and_then(|af| af.get(b"Fields")), 0));
+     let mut fields = Vec::new();
+-    while let Some((r, d, depth)) = todo.pop() {
+-        if r.is_some_and(|r| !listed.insert(r)) {
+-            continue;
+-        }
++    while let Some((r, d, depth)) = todo.pop_front() {
+         if depth < MAX_DIRECT_DEPTH {
+             todo.extend(entries(d.get(b"Kids"), depth + 1));
+         }
+         fields.push((r, d));
+     }
+     fields
++}
++
++#[cfg(test)]
++mod field_tests {
++    use super::*;
++
++    #[test]
++    fn a_deep_shared_path_cannot_hide_shallow_field_descendants() {
++        let mut objects = vec![
++            b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R] >> >>".to_vec(),
++            b"<< /Type /Pages /Kids [] /Count 0 >>".to_vec(),
++            b"null".to_vec(),
++            b"null".to_vec(),
++            b"<< /T (shallow) /Kids [7 0 R] >>".to_vec(),
++            b"<< /T (deep) /Kids [10 0 R] >>".to_vec(),
++            b"<< /T (shared) /Kids [8 0 R] >>".to_vec(),
++            b"<< /T (child) /A 9 0 R >>".to_vec(),
++            b"<< /S /JavaScript /JS (fixture) >>".to_vec(),
++        ];
++        for index in 10..=72 {
++            objects.push(format!("<< /Kids [{} 0 R] >>", if index == 72 { 7 } else { index + 1 }).into_bytes());
++        }
++        let doc = Document::open(std::sync::Arc::new(pdfcraft_testkit::Pdf::new().objs(objects).build())).unwrap();
++        let fields = field_dicts(&doc);
++        assert_eq!(fields.iter().filter(|(id, _)| *id == Some(ObjRef::new(8, 0))).count(), 1);
++        assert!(fields.iter().any(|(_, field)| field.contains(b"A")));
++    }
+ }
+ 
+ /// Removes `/A` from every field dictionary, direct ones included: the spec lets a field be
+diff --git a/crates/redact/src/tests.rs b/crates/redact/src/tests.rs
+--- a/crates/redact/src/tests.rs
++++ b/crates/redact/src/tests.rs
+@@ -7341,8 +7341,7 @@
+     for r in [6, 7] {
+         assert!(!doc.get(ObjRef::new(r, 0)).as_dict().unwrap().contains(b"A"), "object {r} keeps its action");
+     }
+-    let saved = write_full(&doc, &SaveOptions::default()).unwrap();
+-    assert!(!saved.windows(14).any(|w| w == b"SCRIPT_PAYLOAD"), "the script is still in the file");
++    assert_no_secret(&doc, b"SCRIPT_PAYLOAD");
+ }
+ 
+ /// A field written in place in `/Fields` has no object to update: its `/A` is cleared where it
+@@ -7364,8 +7363,7 @@
+     let fields = doc.resolve(cat.get(b"AcroForm").unwrap()).as_dict().unwrap().get(b"Fields").unwrap().clone();
+     let field = doc.resolve(doc.resolve(&fields).as_array().unwrap().first().unwrap()).as_dict().unwrap().clone();
+     assert!(!field.contains(b"A"), "the direct field keeps its action: {field:?}");
+-    let saved = write_full(&doc, &SaveOptions::default()).unwrap();
+-    assert!(!saved.windows(14).any(|w| w == b"SCRIPT_PAYLOAD"), "the script is still in the file");
++    assert_no_secret(&doc, b"SCRIPT_PAYLOAD");
+ }
+ 
+ /// Field graphs a file can draw in few objects: a field written in place under a `/Kids` array that
+@@ -7388,8 +7386,7 @@
+     let counts: HashMap<Hidden, usize> = scan(&doc).into_iter().collect();
+     assert_eq!(counts[&Hidden::LinksActionsScripts], 1, "the cycle's one action");
+     remove_hidden(&mut doc, &[Hidden::LinksActionsScripts]).unwrap();
+-    let saved = write_full(&doc, &SaveOptions::default()).unwrap();
+-    assert!(!saved.windows(14).any(|w| w == b"SCRIPT_PAYLOAD"), "the script is still in the file");
++    assert_no_secret(&doc, b"SCRIPT_PAYLOAD");
+ 
+     let mut objs = page("[5 0 R 6 0 R]");
+     objs.push(b"<< /T (p) /Kids 7 0 R >>".to_vec());
+diff --git a/crates/render/src/text/layout.rs b/crates/render/src/text/layout.rs
+--- a/crates/render/src/text/layout.rs
++++ b/crates/render/src/text/layout.rs
+@@ -288,7 +288,7 @@
+         };
+         // The last kept glyph is checked too: copies of it drawn more than four times in a row
+         // are all past the window, and the far check is skipped for a glyph that follows it.
+-        let near = (i.saturating_sub(4)..i).rev().any(&same) || prev_kept.is_some_and(&same);
++        let near = (i.saturating_sub(4)..i).rev().any(&same) || prev_kept.is_some_and(same);
+         let (fp, cx, cy_) = (text_hash(&g.text), (g.rect[0] / cell).floor() as i32, (g.rect[1] / cell).floor() as i32);
+         // The glyph after a kept one is the next kept glyph (or this one, while it has none).
+         let next_of = |j: usize| next_kept.get(j).copied().filter(|&k| k != NONE).unwrap_or(i);
+diff --git a/crates/sign/src/pdf/listing.rs b/crates/sign/src/pdf/listing.rs
+--- a/crates/sign/src/pdf/listing.rs
++++ b/crates/sign/src/pdf/listing.rs
+@@ -436,8 +436,6 @@
+                 break;
+             };
+             names_left = left;
+-            // A field with a `/Rect` is its own widget and its kids are not read.
+-            let widget_ff = if d.contains(b"Rect") { 0 } else { widget_ff };
+             out.push(Field { name: name.to_string(), r: o.as_ref(), dict: d, widgets: ws, read_only: (ff | widget_ff) & 1 != 0 });
+         }
+     }
+@@ -773,18 +771,21 @@
+ 
+     #[test]
+     fn a_separate_widgets_own_flag_counts() {
+-        let build = |widget_ff: i64| {
++        let build = |widget_ff: i64, own_rect: bool| {
+             let mut doc = Document::new_empty();
+             let widget = doc.add(Object::Dict(dict(&[("Subtype", Object::name("Widget")), ("Ff", Object::Int(widget_ff))])));
+-            let field = doc.add(Object::Dict(dict(&[
+-                ("T", Object::Name(b"sig".to_vec())),
+-                ("FT", Object::name("Sig")),
+-                ("Kids", Object::Array(vec![Object::Ref(widget)])),
+-            ])));
++            let mut field =
++                dict(&[("T", Object::Name(b"sig".to_vec())), ("FT", Object::name("Sig")), ("Kids", Object::Array(vec![Object::Ref(widget)]))]);
++            if own_rect {
++                field.set(b"Rect".to_vec(), Object::Array([0, 0, 100, 30].map(Object::Int).to_vec()));
++            }
++            let field = doc.add(Object::Dict(field));
+             with_fields(doc, vec![field])
+         };
+-        assert!(read_only_of(&build(1), "sig"));
+-        assert!(!read_only_of(&build(0), "sig"));
++        for own_rect in [false, true] {
++            assert!(read_only_of(&build(1, own_rect), "sig"));
++            assert!(!read_only_of(&build(0, own_rect), "sig"));
++        }
+     }
+ 
+     #[test]
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
-index de008fc004b71b66859f54032d2681f638dd3e1e..7fe31e92432362c3b585fb5ac3eed277f8e74f0b 100644
 --- a/crates/ui-egui/src/app.rs
 +++ b/crates/ui-egui/src/app.rs
-@@ -384,6 +384,11 @@ impl PdfCraftApp {
+@@ -385,6 +385,11 @@
              reload_changed_files: true,
              update_check_at_start: true,
              at_exit: None,
@@ -190,10 +487,9 @@ index de008fc004b71b66859f54032d2681f638dd3e1e..7fe31e92432362c3b585fb5ac3eed277
              save_window_placement: None,
              #[cfg(target_os = "windows")]
 diff --git a/crates/ui-egui/src/app/prefs.rs b/crates/ui-egui/src/app/prefs.rs
-index c9e9650e7e8b5a39b2fe864546c857505049d18b..4d3aa61e786d11f5a457258986dc1c7f413ff622 100644
 --- a/crates/ui-egui/src/app/prefs.rs
 +++ b/crates/ui-egui/src/app/prefs.rs
-@@ -140,6 +140,7 @@ impl PdfCraftApp {
+@@ -140,6 +140,7 @@
              system_title_bar: Some(self.title_bar_choice == TitleBarPref::System),
              reload_changed_files: Some(self.reload_changed_files),
              update_check_at_start: Some(self.update_check_at_start),
@@ -201,7 +497,7 @@ index c9e9650e7e8b5a39b2fe864546c857505049d18b..4d3aa61e786d11f5a457258986dc1c7f
              show_secured_notice: Some(self.show_secured_notice),
              text_links: Some(self.text_links),
              pinned_folders: json_text(&self.pinned.folders),
-@@ -351,6 +352,9 @@ impl PdfCraftApp {
+@@ -355,6 +356,9 @@
          if let Some(on) = s.update_check_at_start {
              self.update_check_at_start = on;
          }
@@ -212,10 +508,9 @@ index c9e9650e7e8b5a39b2fe864546c857505049d18b..4d3aa61e786d11f5a457258986dc1c7f
              self.show_secured_notice = on;
          }
 diff --git a/crates/ui-egui/src/app/settings.rs b/crates/ui-egui/src/app/settings.rs
-index 74aeea56adab6879043c817fb9e1e54ece4ff133..9fd90dd57c898ba1bfb799c3210e7d354576fc60 100644
 --- a/crates/ui-egui/src/app/settings.rs
 +++ b/crates/ui-egui/src/app/settings.rs
-@@ -23,6 +23,7 @@ pub struct Layout {
+@@ -23,6 +23,7 @@
      pub system_title_bar: Option<bool>,
      pub reload_changed_files: Option<bool>,
      pub update_check_at_start: Option<bool>,
@@ -223,7 +518,7 @@ index 74aeea56adab6879043c817fb9e1e54ece4ff133..9fd90dd57c898ba1bfb799c3210e7d35
      pub show_secured_notice: Option<bool>,
      pub text_links: Option<bool>,
      /// JSON text: the pinned folders.
-@@ -335,6 +336,9 @@ pub fn portable_dir() -> Option<PathBuf> {
+@@ -338,6 +339,9 @@
  pub fn open() -> Store {
      #[cfg(not(target_arch = "wasm32"))]
      let options = {
@@ -233,7 +528,7 @@ index 74aeea56adab6879043c817fb9e1e54ece4ff133..9fd90dd57c898ba1bfb799c3210e7d35
          let location = match &resolution().dir {
              Some(dir) => craft::settings::Location::Dir(dir.clone()),
              None => craft::settings::Location::Memory,
-@@ -613,6 +617,7 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
+@@ -616,6 +620,7 @@
              system_title_bar: r.bool("system_title_bar"),
              reload_changed_files: r.bool("reload_changed_files"),
              update_check_at_start: r.bool("update_check_at_start"),
@@ -242,10 +537,9 @@ index 74aeea56adab6879043c817fb9e1e54ece4ff133..9fd90dd57c898ba1bfb799c3210e7d35
              text_links: r.bool("text_links"),
              pinned_folders: r.text("pinned_folders"),
 diff --git a/crates/ui-egui/src/chrome.rs b/crates/ui-egui/src/chrome.rs
-index 59d0ee91bbe00c7ccd09ccb4863f08ded4eff1b2..c7cf1a7510197be851bf058e137b2d89340ce9fb 100644
 --- a/crates/ui-egui/src/chrome.rs
 +++ b/crates/ui-egui/src/chrome.rs
-@@ -58,6 +58,7 @@ pub(crate) fn shell(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+@@ -66,6 +66,7 @@
  /// The dock, under the veil that shows files held over the window. Files dropped on the window open as
  /// documents; the Combine files tab takes its own through its veil.
  fn window_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
@@ -254,10 +548,9 @@ index 59d0ee91bbe00c7ccd09ccb4863f08ded4eff1b2..c7cf1a7510197be851bf058e137b2d89
      let organize = app.active_ids().is_some_and(|(index, id)| {
          app.session.get(id).is_some_and(|doc| doc.allows_assembly()) && app.views.get(index).is_some_and(|view| view.organize)
 diff --git a/crates/ui-egui/src/chrome/mode_bar.rs b/crates/ui-egui/src/chrome/mode_bar.rs
-index c22a375ca1c53baa81f060eaa2a109eca2fff03a..1eb2d636640ec5fea4eb173ba80c56483dacd2c9 100644
 --- a/crates/ui-egui/src/chrome/mode_bar.rs
 +++ b/crates/ui-egui/src/chrome/mode_bar.rs
-@@ -52,13 +52,17 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+@@ -52,13 +52,17 @@
              Row::new().pad(Pad::Control).show(ui, |ui, _| app.menu_bar_ui(ui));
          }
          // Production replaces the search field with its icon when the field cannot keep its minimum width.
@@ -277,17 +570,17 @@ index c22a375ca1c53baa81f060eaa2a109eca2fff03a..1eb2d636640ec5fea4eb173ba80c5648
          Bar::new(tl!("Modes"), BarKind::Tool)
              .trailing(|ui, _| {
                  if hidden.toolbar {
-@@ -75,6 +79,9 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+@@ -74,6 +78,9 @@
+                     IconButton::command(IconId::new("info"), "file.properties").show(ui);
                      IconButton::command(IconId::new("save"), "file.save").show(ui);
                      IconButton::command(IconId::new("printer"), "print.dialog").show(ui);
-                 }
++                }
 +                if wingman {
 +                    launcher = Some(craft_ai_agents::wingman::commands::ribbon_tile(ui, &mut open, &tl!("Wingman"), true).id);
-+                }
+                 }
              })
              .show(ui, |ui, _| {
-                 if hidden.toolbar {
-@@ -96,6 +103,13 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+@@ -96,6 +103,13 @@
                      }
                  }
              });
@@ -302,10 +595,9 @@ index c22a375ca1c53baa81f060eaa2a109eca2fff03a..1eb2d636640ec5fea4eb173ba80c5648
      if app.palette_open {
          let ctx = ui.ctx().clone();
 diff --git a/crates/ui-egui/src/dialogs/preferences.rs b/crates/ui-egui/src/dialogs/preferences.rs
-index 693a38e69663a30fd8ab77b6e7386537fab94920..fb4e92c3c6a7f7886aa8d3fe5cc534b2e76c0b35 100644
 --- a/crates/ui-egui/src/dialogs/preferences.rs
 +++ b/crates/ui-egui/src/dialogs/preferences.rs
-@@ -130,6 +130,7 @@ struct PrefsDraft {
+@@ -132,6 +132,7 @@
      restore_last_view: bool,
      reload_changed_files: bool,
      update_check_at_start: bool,
@@ -313,7 +605,7 @@ index 693a38e69663a30fd8ab77b6e7386537fab94920..fb4e92c3c6a7f7886aa8d3fe5cc534b2
      show_secured_notice: bool,
      recent_limit: usize,
      system_title_bar: bool,
-@@ -170,6 +171,7 @@ impl PrefsDraft {
+@@ -173,6 +174,7 @@
              restore_last_view: app.restore_last_view,
              reload_changed_files: app.reload_changed_files,
              update_check_at_start: app.update_check_at_start,
@@ -321,7 +613,7 @@ index 693a38e69663a30fd8ab77b6e7386537fab94920..fb4e92c3c6a7f7886aa8d3fe5cc534b2
              show_secured_notice: app.show_secured_notice,
              recent_limit: app.recent_limit,
              system_title_bar: app.title_bar_choice == TitleBarPref::System,
-@@ -214,6 +216,7 @@ impl PrefsDraft {
+@@ -218,6 +220,7 @@
              restore_last_view: true,
              reload_changed_files: true,
              update_check_at_start: true,
@@ -329,7 +621,7 @@ index 693a38e69663a30fd8ab77b6e7386537fab94920..fb4e92c3c6a7f7886aa8d3fe5cc534b2
              show_secured_notice: true,
              recent_limit: crate::RECENT_FILES_DEFAULT,
              system_title_bar: false,
-@@ -547,6 +550,7 @@ impl PreferencesModel for Prefs<'_> {
+@@ -566,6 +569,7 @@
              ("general.restore_view", PrefValue::Bool(v)) => d.restore_last_view = v,
              ("general.reload", PrefValue::Bool(v)) => d.reload_changed_files = v,
              ("general.updates", PrefValue::Bool(v)) => d.update_check_at_start = v,
@@ -337,7 +629,7 @@ index 693a38e69663a30fd8ab77b6e7386537fab94920..fb4e92c3c6a7f7886aa8d3fe5cc534b2
              ("general.secured_notice", PrefValue::Bool(v)) => d.show_secured_notice = v,
              ("general.recent", PrefValue::Int(v)) => d.recent_limit = usize::try_from(v).unwrap_or(0).min(crate::RECENT_FILES_MAX),
              ("general.title_bar", PrefValue::Bool(v)) => d.system_title_bar = v,
-@@ -685,6 +689,7 @@ impl PreferencesModel for Prefs<'_> {
+@@ -705,6 +709,7 @@
                  d.restore_last_view = fresh.restore_last_view;
                  d.reload_changed_files = fresh.reload_changed_files;
                  d.update_check_at_start = fresh.update_check_at_start;
@@ -345,7 +637,7 @@ index 693a38e69663a30fd8ab77b6e7386537fab94920..fb4e92c3c6a7f7886aa8d3fe5cc534b2
                  d.show_secured_notice = fresh.show_secured_notice;
                  d.recent_limit = fresh.recent_limit;
                  d.system_title_bar = fresh.system_title_bar;
-@@ -786,6 +791,7 @@ impl PreferencesDraft for Prefs<'_> {
+@@ -807,6 +812,7 @@
          self.app.restore_last_view = d.restore_last_view;
          self.app.reload_changed_files = d.reload_changed_files;
          self.app.update_check_at_start = d.update_check_at_start;
@@ -353,7 +645,7 @@ index 693a38e69663a30fd8ab77b6e7386537fab94920..fb4e92c3c6a7f7886aa8d3fe5cc534b2
          self.app.show_secured_notice = d.show_secured_notice;
          self.app.recent_limit = d.recent_limit;
          self.app.recent.truncate(d.recent_limit);
-@@ -882,6 +888,7 @@ impl Prefs<'_> {
+@@ -904,6 +910,7 @@
              rows.push(RowSpec::new("general.reload", tl!("Reload documents when their files change on disk"), RowKind::Bool(d.reload_changed_files)));
              rows.push(RowSpec::new("general.updates", tl!("Check for updates when PdfCraft starts"), RowKind::Bool(d.update_check_at_start)));
          }
@@ -362,10 +654,9 @@ index 693a38e69663a30fd8ab77b6e7386537fab94920..fb4e92c3c6a7f7886aa8d3fe5cc534b2
          #[cfg(not(target_arch = "wasm32"))]
          rows.push(
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index b4ac124d3ede6f73b055df7324c88ac7e78be1bb..1f212b286709a27835503422caa92b7b85732f19 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
-@@ -42,6 +42,7 @@ mod commands;
+@@ -42,6 +42,7 @@
  pub mod control;
  mod menus;
  mod properties_session;
@@ -373,7 +664,7 @@ index b4ac124d3ede6f73b055df7324c88ac7e78be1bb..1f212b286709a27835503422caa92b7b
  /// Header & footer / watermark / background dialog types (tests and automation).
  pub mod marks {
      pub use crate::marks_ui::MarksDraft;
-@@ -231,6 +232,10 @@ struct OpeningNotice {
+@@ -231,6 +232,10 @@
  }
  
  pub struct PdfCraftApp {
@@ -384,7 +675,7 @@ index b4ac124d3ede6f73b055df7324c88ac7e78be1bb..1f212b286709a27835503422caa92b7b
      /// The app's services: jobs, files, settings sections, commands. Every queue is built from it.
      pub(crate) host: std::sync::Arc<craft::host::Host>,
      host_date_language: Option<String>,
-@@ -482,6 +487,7 @@ pub struct PdfCraftApp {
+@@ -484,6 +489,7 @@
      metal_fullscreen: app::MetalFullscreen,
      /// Preferences: tell the user, above the pages, that a document is secured (its security
      /// settings restrict changes). Off only hides that notice (#4035); kept in the settings.
@@ -392,3 +683,37 @@ index b4ac124d3ede6f73b055df7324c88ac7e78be1bb..1f212b286709a27835503422caa92b7b
      pub show_secured_notice: bool,
      /// Preferences: web and email addresses written as plain page text open on a click, like
      /// links (#4207).
+diff --git a/crates/ui-egui/tests/it/signing.rs b/crates/ui-egui/tests/it/signing.rs
+--- a/crates/ui-egui/tests/it/signing.rs
++++ b/crates/ui-egui/tests/it/signing.rs
+@@ -481,6 +481,30 @@
+ trailer << /Root 1 0 R >>
+ %%EOF";
+ 
++#[test]
++fn unsigned_signature_panel_only_offers_signing_for_writable_fields() {
++    for read_only in [false, true] {
++        let mut h = harness(dir());
++        let bytes = String::from_utf8(WITH_FIELD.to_vec()).unwrap();
++        let bytes = if read_only { bytes.replace("/FT /Sig", "/FT /Sig /Ff 1") } else { bytes };
++        let ctx = h.ctx.clone();
++        let app = h.state_mut();
++        app.open_bytes(&ctx, "unsigned.pdf", None, bytes.into_bytes()).unwrap();
++        app.active = Some(1);
++        app.set_option(&ctx, "panel", "signatures").unwrap();
++        h.run_steps(6);
++        h.query_all_by_label_contains("Unsigned signature field: Approver")
++            .find(|n| {
++                matches!(n.accesskit_node().role(), egui::accesskit::Role::ListItem | egui::accesskit::Role::TreeItem | egui::accesskit::Role::Row)
++            })
++            .expect("the unsigned field's tree row")
++            .click();
++        h.run_steps(2);
++        assert_eq!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Sign this field…").is_some(), !read_only);
++        assert_eq!(h.query_by_label("This field is read-only, so it can't be signed.").is_some(), read_only);
++    }
++}
++
+ /// Clicking an empty signature field opens Sign for that field, and signing fills it.
+ #[test]
+ fn clicking_an_empty_signature_field_signs_it() {

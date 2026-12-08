@@ -13,6 +13,14 @@ fn main() -> io::Result<()> {
         writeln!(bindings, "({editor}) => {{ #[path = {path:?}] {visibility}mod wingman; }};").map_err(io::Error::other)?;
     }
     for (key, name, file) in [
+        ("gridcraft_xlsx_project_data", "project_data", "gridcraft/storage/xlsx_project_data.rs"),
+        ("deckcraft_pptx_project_data", "project_data", "deckcraft/storage/pptx_project_data.rs"),
+        ("designcraft_format_native", "native", "designcraft/storage/format_native.rs"),
+        ("filmcraft_format_schema", "schema", "filmcraft/storage/format_schema.rs"),
+        ("soundcraft_engine_project_data", "project_data", "soundcraft/storage/engine_project_data.rs"),
+        ("soundcraft_engine_bundle", "bundle", "soundcraft/storage/engine_bundle.rs"),
+        ("wordcraft_docx_project_data", "project_data", "wordcraft/storage/docx_project_data.rs"),
+        ("wordcraft_engine_json_guard", "json_guard", "wordcraft/storage/engine_json_guard.rs"),
         ("gridcraft_index", "wingman_commands", "gridcraft/index/mod.rs"),
         ("gridcraft_project", "project_chats", "gridcraft/engine/project.rs"),
         ("deckcraft_project", "project_chats", "deckcraft/engine/project.rs"),

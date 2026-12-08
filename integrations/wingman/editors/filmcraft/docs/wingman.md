@@ -16,6 +16,10 @@ Edits appear in normal Undo history. A vision-capable model can request the curr
 
 **Film tools** searches the native command catalog. Start with project media IDs, place a clip on a named track, inspect its effect stack, add a mask, keyframe a color parameter, and add captions or mix automation. The catalog reports the arguments and time units for each operation. Use the normal picker to import footage; pause the transport before applying edits.
 
+Projects containing extension data use schema 23 so earlier readers reject them
+rather than silently discard it. The project-folder converter preserves that
+schema and opaque data through split/join operations.
+
 ## Connection and access
 
 **Open JSON** opens this profile’s `wingman.json`. Configure a chat-completions endpoint, then reload the models or choose **Find models**. Chat only sends no tools. Read only allows inspections; Read / write adds document edits. Read / write / MCP also makes explicitly connected external tools available. **Ask every time** is the initial approval policy. External actions do not become document Undo steps.

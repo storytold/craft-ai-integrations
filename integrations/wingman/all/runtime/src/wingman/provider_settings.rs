@@ -218,6 +218,10 @@ impl Protocol {
 }
 
 impl Agent {
+    pub(crate) fn chat_url(&self) -> String {
+        format!("{}/{}", self.endpoint, if self.protocol == Protocol::Ollama { "api/chat" } else { "chat/completions" })
+    }
+
     pub(super) fn matches_model(&self, id: &str) -> bool {
         self.protocol.model_key(&self.model) == self.protocol.model_key(id)
     }
@@ -898,5 +902,19 @@ mod tests {
         assert_eq!(effort("demo"), "low");
         assert_eq!(effort("Deliberate"), "high");
         assert_eq!(effort("Fast"), "none");
+    }
+
+    #[test]
+    fn protocol_changes_rebind_live_and_saved_destination_identity() {
+        use super::super::super::{AgentKey, project::Profile};
+        let pane = super::super::super::Wingman::<()>::offline_test_fixture();
+        let mut agent = pane.agents[0].clone();
+        let live = AgentKey::from(&agent);
+        let saved = Profile::from(&agent);
+        let old_route = agent.chat_url();
+        agent.protocol = super::Protocol::Ollama;
+        assert_ne!(agent.chat_url(), old_route);
+        assert!(AgentKey::from(&agent) != live);
+        assert_ne!(Profile::from(&agent), saved);
     }
 }

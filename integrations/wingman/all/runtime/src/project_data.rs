@@ -1,5 +1,11 @@
 //! Bounded, inert project metadata, available without a panel or agent transport.
 use serde_json::Value;
+mod json;
+
+/// Match the native JSON reader's recursion limit without allocating another document.
+pub fn check_json(bytes: &[u8]) -> Result<(), String> {
+    json::validate(bytes)
+}
 
 pub const KEY: &str = "wingman.conversations";
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -55,6 +61,16 @@ pub fn check_size(value: &Value) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn native_json_validation_enforces_the_readers_nesting_budget() {
+        let mut value = json!({"draft":"safe"});
+        assert!(check_json(&serde_json::to_vec(&value).unwrap()).is_ok());
+        for _ in 0..130 {
+            value = Value::Array(vec![value]);
+        }
+        assert!(check_json(&serde_json::to_vec(&value).unwrap()).is_err());
+    }
 
     #[test]
     fn saved_metadata_limits_include_escaped_bytes_and_container_depth() {

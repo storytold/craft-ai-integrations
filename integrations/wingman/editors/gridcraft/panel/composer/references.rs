@@ -81,7 +81,8 @@ fn sheet_prefix(s: &str, explicit: bool) -> Result<Option<(String, usize)>, Stri
         return Err(BAD_TARGET.into());
     }
     let tail = s.trim_start_matches(sheet_word);
-    if tail.starts_with(':') && tail.split_whitespace().next().is_some_and(|span| span.contains('!')) {
+    let operand = s.split_whitespace().next().unwrap_or(s).split_once('!').map(|(prefix, _)| prefix);
+    if tail.starts_with(':') && operand.is_some_and(|prefix| !looks_like_a1(prefix)) {
         return Err("A workbook reference must name one visible sheet, not a multi-sheet span.".into());
     }
     if has_sheet_operand(tail) || (explicit && tail.starts_with('!') && !looks_like_a1(&s[..s.len() - tail.len()])) {
@@ -110,7 +111,7 @@ fn target_prefix(s: &str, form: ReadForm) -> Result<Option<Target<'_>>, String> 
     let n = token_len(rest);
     let address = &rest[..n];
     if rest[n..].chars().next().is_some_and(char::is_alphanumeric) {
-        return if form == ReadForm::Direct { Ok(None) } else { Err(BAD_TARGET.into()) };
+        return if form == ReadForm::Direct || (form == ReadForm::Optional && sheet.is_none() && !address.bytes().any(|c| c.is_ascii_digit())) { Ok(None) } else { Err(BAD_TARGET.into()) };
     }
     // An explicit @read operand with an overlong column is an invalid target, not prose:
     // never silently attach the active selection instead. Direct @handles keep their old grammar.
@@ -293,14 +294,16 @@ mod tests {
         assert_eq!(mentions("Ask @user123 to @read").unwrap(), ["@read"]);
         assert_eq!(mentions("[open](@A1) [@B2](https://example.org) {\"@C3\"}").unwrap(), ["@read:B2", "@read:C3"]);
         assert_eq!(mentions("@read the totals in column 1").unwrap(), ["@read"]);
+        assert_eq!(mentions("@read résumé of these numbers").unwrap(), ["@read"]);
+        assert!(mentions("@read B2é").is_err());
         assert!(mentions("@selectioné and @B2é").unwrap().is_empty());
     }
 
     #[test]
     fn direct_references_do_not_consume_prose_or_sentence_punctuation() {
-        let text = "Compare @A1 with Sheet2!B2. Check @Data!B2:D8! Then (@A1!), @cell! Ignore @nobody!";
-        assert_eq!(mention_spans(text).map(|r| &text[r]).collect::<Vec<_>>(), ["@A1", "@Data!B2:D8", "@A1", "@cell"]);
-        assert_eq!(mentions(text).unwrap(), ["@read:A1", "@read:'Data'!B2:D8", "@cell"]);
+        let text = "Compare @A1 with Sheet2!B2. Check @Data!B2:D8! Then (@A1!), @cell! Ignore @nobody! @read A1:B2!";
+        assert_eq!(mention_spans(text).map(|r| &text[r]).collect::<Vec<_>>(), ["@A1", "@Data!B2:D8", "@A1", "@cell", "@read A1:B2"]);
+        assert_eq!(mentions(text).unwrap(), ["@read:A1", "@read:'Data'!B2:D8", "@cell", "@read:A1:B2"]);
         assert!(mentions("@read Q1 Sales!B2").is_err());
         assert!(mentions("@Data!B2!C4").is_err());
     }

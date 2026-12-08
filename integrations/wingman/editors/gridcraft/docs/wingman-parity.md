@@ -68,6 +68,6 @@ To tell whether a particular menu entry is executable, use its **Access** and **
 
 ## Saved scripts and maintenance
 
-`read_script` returns a revision with its first page. Repeat it with either `nextOffset` or an item's `continue` arguments. If the visible script changes, restart from offset zero rather than combining chunks from different versions. Parameters omitted from the safe projection are not included in that revision token.
+`read_script` returns a revision with its first page. When `continue` is present, repeat its complete arguments, including `revision` and `argumentOffset`, until that step's arguments are complete. Otherwise use `nextOffset` with `revision` to advance to the next step. If the visible script changes, restart from offset zero rather than combining chunks from different versions. Parameters omitted from the safe projection are not included in that revision token.
 
 With the adjacent integration present, first run `cargo test -p gridcraft-ui-egui --lib wingman` to refresh the working lockfile. Subsequent checks may use the same command with `--locked`.

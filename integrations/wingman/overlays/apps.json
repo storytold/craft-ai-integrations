@@ -5,43 +5,43 @@
       "base": "053061d820d1b5d1a029e56173d884587eb89348",
       "feature": "ff6bd0ab6842d38006be7c0728ed859dddfa6e66",
       "sha256": "0ebfd2d87ae4646e6969e801167a8955f973fc2145256c7d10ebd4fe89f6ef28",
-      "integration_sha256": "8815e186ae44861391591123f0751031eeb9fb6acc6e5885b2dcd6f134e8577e"
+      "integration_sha256": "6f58fc821735ee29cbe733ec17bd04136f9c5e4e59f5dd9bcb916d3f66ff8ed5"
     },
     "designcraft": {
       "base": "48f8430dcdd0738dc1355e66dfa9a7a8f7380830",
       "feature": "d22c5853a8fd3d7bad146857e67add0f93c83c93",
       "sha256": "cefc4ef4e5f40da0962e51e53b43c66a2669733cfbce7505fa75b392ac6362e8",
-      "integration_sha256": "4943f5558f60640491152a1319150f90c859ac66c028388cf61be9a902f45319"
+      "integration_sha256": "5064cbd589b4d1980dbd79d71e11295992921937757501bee135257af710b845"
     },
     "filmcraft": {
       "base": "d69e50cb1d2922ed787e5daa0e26cc4c21cd503a",
       "feature": "bcfe123b2fcb0ef75fe559ac10f057ed42f8f602",
       "sha256": "8f265d1a34a15694ce5c77cd7afcdaa95887c08ec88f316c5aa466845496e0bb",
-      "integration_sha256": "de1c31c4454a41f0a6a6ec9c33435a03fd4971a3f28a2e3d87c1275e34e3c579"
+      "integration_sha256": "0c810d3dc29de978805e32050b0fb8ec9997c726e57abba82825d617fdb62df8"
     },
     "gridcraft": {
       "base": "44e40fd606f821a810d902dae104b74cb99406e0",
       "feature": "d6f2e5c6110d74f6300b09e949af185be7dbfc5f",
       "sha256": "4ad6cfb8cf494f499a99a5b18cdb518b4338b0389db2fddd4324009de2c81b47",
-      "integration_sha256": "8782a7029707ff5b6e1df71953fc19c54970ecee1c5e1eaccd0a707efc95642c"
+      "integration_sha256": "3a51329e9e414151a2015cb7c0f94ad78e0b3e0b94578d261b7ad7de9efeba8b"
     },
     "pdfcraft": {
       "base": "dc3ad35f9cb282fb92bc0b36c32205bd4a61bbac",
       "feature": "bffa9c3e195e4c70e67d365cb37372afc3e2f4bb",
       "sha256": "2be6cb7a6fb2d5887133688e66b43434b773cd60b882696678239ef775351d1f",
-      "integration_sha256": "e7b327661bb00a228dfaf5d859d475398f027bf1028572f099c64995ab2c2271"
+      "integration_sha256": "cbb975e6e80aa6bbab85e2eee1305229f041a0caa3da6a601f1f22d2be5014de"
     },
     "photocraft": {
       "base": "eb20381039d5db9dd15b0c31481570b66be6eb69",
       "feature": "8fa86d055b9bd2fcd5e4bea8c9a7e5f9c2713239",
       "sha256": "4507617c629d349fbf560be37f1188e48b4ee91ca585c8c31401902ac4a1c40e",
-      "integration_sha256": "9d5257b72d6bc88de855937d2cdf44f73a01d3887c78edc5726bc32e173295bb"
+      "integration_sha256": "7b0efe4f2aea89fffad8e538431c8c3f850d460e5a103d939578a2e4da22aba3"
     },
     "soundcraft": {
       "base": "bebeea7bf9a167f884734209b27eb93403320be3",
       "feature": "7cf30c244ab0a6582142e8db47786ed66fa2024f",
       "sha256": "7f47f1ae1a85d879a61aa63c57d1e00123a34056e49e1a0e3c31a9dfc7ebc043",
-      "integration_sha256": "8f1cf3a76838dcc24a48d02e051db140aac4a7b348bc08bfc9be2225e42e83d7",
+      "integration_sha256": "7cc0eb67d0b443adfce8ac173e1952533e6b426b800fcf78fe7505728ab8cd01",
       "integration_assets_sha256": {
         "docs/muz-profile.md": "b2dfd421eb285c1014d4fba199de8a20d51c6b3c168a8b51e54c2e45ddd8e0cb"
       }
@@ -50,7 +50,7 @@
       "base": "c658b7a3bab2cc7eca452772ea9c31be9322897b",
       "feature": "0665608e7686efe82417cbea5b6162e2c71167ed",
       "sha256": "b3e2eab0c9d6fa2eed9ffc2f9a7d9f6c254bd135986a1990d549050b235c1acc",
-      "integration_sha256": "822c502333adb931b3943e5fe7e932d125da3cb643057ca56487a844d5dd232e"
+      "integration_sha256": "1cb609f10472c737967e314e778a4871695c0b5214aee8bad8344fabd011b463"
     }
   }
 }

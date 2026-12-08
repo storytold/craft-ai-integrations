@@ -1,5 +1,4 @@
 diff --git a/apps/gridcraft/src/app_dirs.rs b/apps/gridcraft/src/app_dirs.rs
-index 8defd3ddbc80e34db47ea4fcf406ecba3fa7939e..0a337831af9cb948488e1b7dc7119ba73abb2f21 100644
 --- a/apps/gridcraft/src/app_dirs.rs
 +++ b/apps/gridcraft/src/app_dirs.rs
 @@ -2,7 +2,7 @@
@@ -12,24 +11,22 @@ index 8defd3ddbc80e34db47ea4fcf406ecba3fa7939e..0a337831af9cb948488e1b7dc7119ba7
  //! A nightly takes its root from the Launcher's validated profile and nothing else, so stable has
  //! no environment override of its own: the platform's published folder is the whole story.
 diff --git a/apps/gridcraft/src/main.rs b/apps/gridcraft/src/main.rs
-index b8744e3663c552b184947d73b5cbf015c81e9c07..b031b4d1fbc6b2852761aa427c953d51aa316457 100644
 --- a/apps/gridcraft/src/main.rs
 +++ b/apps/gridcraft/src/main.rs
-@@ -585,6 +585,9 @@ fn main() -> eframe::Result<()> {
+@@ -584,6 +584,9 @@
+         && let Err(e) = session.execute("file.new", json!({"sample": s}))
      {
          log::warn!("sample {s}: {e}");
-     }
++    }
 +    if let Some(dir) = config_dir() {
 +        gridcraft_ui_egui::wingman::set_config_dir(dir);
-+    }
+     }
      let mut app = SheetApp::new(session, services());
      app.watch_desktop_theme();
-     // The updater is a stable-only service: a nightly is installed, replaced and updated by the
 diff --git a/crates/calc/src/recalc/graph.rs b/crates/calc/src/recalc/graph.rs
-index f8a100eb361498ddb938b93962419dc91faa7159..1f6381aafcbe00c8a6697404f60da55f41ae4f2d 100644
 --- a/crates/calc/src/recalc/graph.rs
 +++ b/crates/calc/src/recalc/graph.rs
-@@ -151,6 +151,7 @@ impl<T: Copy + Ord> Intervals<T> {
+@@ -151,6 +151,7 @@
          self.walk(1, 0, self.max_end.len() / 2, p, a, f)
      }
  
@@ -37,7 +34,7 @@ index f8a100eb361498ddb938b93962419dc91faa7159..1f6381aafcbe00c8a6697404f60da55f
      /// [`Intervals::query`] that skips entries an earlier call with the same `taken` already
      /// took (and whole subtrees of them), so that a series of queries lists each interval once in
      /// all. `f` answers whether it took the entry; one it declines is offered again later.
-@@ -241,6 +242,8 @@ pub struct Graph {
+@@ -241,6 +242,8 @@
  /// A formula's precedents split by shape: single cells, column intervals and wide ranges.
  type Entries = (Vec<Key>, Vec<(usize, u32, u32, u32)>, Vec<(usize, RangeRef)>);
  
@@ -46,55 +43,29 @@ index f8a100eb361498ddb938b93962419dc91faa7159..1f6381aafcbe00c8a6697404f60da55f
  impl Graph {
      pub fn len(&self) -> usize {
          self.nodes.len()
-@@ -425,4 +428,5 @@ impl Graph {
+@@ -425,4 +428,5 @@
      pub fn precedents_of(&self, k: Key) -> Vec<Area> {
          self.nodes.get(&k).map(|n| n.areas.clone()).unwrap_or_default()
      }
+-}
 +
- }
++}
 diff --git a/crates/engine/src/chart_svg.rs b/crates/engine/src/chart_svg.rs
 --- a/crates/engine/src/chart_svg.rs
 +++ b/crates/engine/src/chart_svg.rs
-@@ -48,3 +48,3 @@
+@@ -46,7 +46,7 @@
+ }
+ 
  /// The `<svg>` element, or `None` as soon as it grows past `budget` bytes.
 -fn prims_svg_within(prims: &[Prim], w: f32, h: f32, style: &str, budget: usize) -> Option<String> {
 +pub(super) fn prims_svg_within(prims: &[Prim], w: f32, h: f32, style: &str, budget: usize) -> Option<String> {
      let mut out = String::new();
-diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
---- a/crates/engine/src/lib.rs
-+++ b/crates/engine/src/lib.rs
-@@ -12,3 +12,8 @@
-+craft_ai_agents::wingman::bind!(gridcraft_project);
- pub mod chart_data;
- mod chart_svg;
-+#[cfg(target_arch = "wasm32")]
-+pub fn wingman_chart_svg(prims: &[gridcraft_chart::Prim], width: u32, height: u32) -> Option<String> {
-+    chart_svg::prims_svg_within(prims, width as f32, height as f32, "", chart_svg::MAX_PAGE_SVG_BYTES)
-+}
- mod clip_html;
-@@ -192,6 +197,8 @@
- pub struct DocState {
-+    project_chats: Option<Option<Arc<serde_json::Value>>>,
-+    project_meta_revision: Option<(u64, u64)>,
-     pub wb: Arc<Workbook>,
-     pub calc: Calc,
-     pub selection: Selection,
-     pub undo: Vec<HistoryEntry>,
-     pub redo: Vec<HistoryEntry>,
-@@ -357,6 +364,8 @@
-         DocState {
-+            project_chats: None,
-+            project_meta_revision: None,
-             saved: wb.clone(),
-             wb,
-             calc,
-             selection: sel,
-             undo: vec![],
+     let _ = write!(
+         out,
 diff --git a/crates/engine/src/cmd/data.rs b/crates/engine/src/cmd/data.rs
-index b53db3d35388ba802e15568deb8b6fc75534718a..f47ae71c71c056ee9d2bbaffcc3fb3a5b0441cf3 100644
 --- a/crates/engine/src/cmd/data.rs
 +++ b/crates/engine/src/cmd/data.rs
-@@ -31,15 +31,14 @@ use filter::{clear_filter, filter_by, reapply, toggle_filter};
+@@ -31,15 +31,14 @@
  use grouping::{detail, group, outline_settings, show_levels, subtotal};
  pub use sort::sort_context;
  use sort::{quick_sort, sort};
@@ -113,10 +84,9 @@ index b53db3d35388ba802e15568deb8b6fc75534718a..f47ae71c71c056ee9d2bbaffcc3fb3a5
  pub fn specs() -> Vec<CommandSpec> {
      vec![
 diff --git a/crates/engine/src/cmd/data/tools.rs b/crates/engine/src/cmd/data/tools.rs
-index 2d0ffc3f9f84b142869ce5d128009017622145b0..9be770f63ea777db5579dd202e901089b24e257a 100644
 --- a/crates/engine/src/cmd/data/tools.rs
 +++ b/crates/engine/src/cmd/data/tools.rs
-@@ -177,7 +177,7 @@ pub(super) fn text_to_columns(s: &mut Session, p: &Json) -> Result<Json> {
+@@ -177,7 +177,7 @@
      ok()
  }
  
@@ -126,10 +96,9 @@ index 2d0ffc3f9f84b142869ce5d128009017622145b0..9be770f63ea777db5579dd202e901089
      let mut cur = String::new();
      let mut in_q = false;
 diff --git a/crates/engine/src/cmd/data/validation.rs b/crates/engine/src/cmd/data/validation.rs
-index 246cf07ecc4187b156055a6ecd7d76b92c3dadf9..5891c26a4fc9fb7f7e5242f459b5ca4e06a7aeee 100644
 --- a/crates/engine/src/cmd/data/validation.rs
 +++ b/crates/engine/src/cmd/data/validation.rs
-@@ -570,10 +570,20 @@ pub(in super::super) fn move_rule_formula(f: &str, first: CellRef, to: CellRef)
+@@ -570,10 +570,20 @@
      if first == to {
          return f.to_string();
      }
@@ -154,7 +123,7 @@ index 246cf07ecc4187b156055a6ecd7d76b92c3dadf9..5891c26a4fc9fb7f7e5242f459b5ca4e
  }
  
  fn compare_op(op: CfOperator, n: f64, a: Option<f64>, b: Option<f64>) -> bool {
-@@ -625,3 +635,33 @@ pub(super) fn circle_invalid(s: &mut Session, _: &Json) -> Result<Json> {
+@@ -625,3 +635,33 @@
      }
      Ok(json!({"invalid": bad_cells, "truncated": truncated}))
  }
@@ -189,22 +158,20 @@ index 246cf07ecc4187b156055a6ecd7d76b92c3dadf9..5891c26a4fc9fb7f7e5242f459b5ca4e
 +    }
 +}
 diff --git a/crates/engine/src/cmd/edit.rs b/crates/engine/src/cmd/edit.rs
-index ac797f71cf61cab96605552e6c28eba19e200ecb..d1605030678bb9f60b8238c48eb15e6a0f9964a4 100644
 --- a/crates/engine/src/cmd/edit.rs
 +++ b/crates/engine/src/cmd/edit.rs
-@@ -17,8 +17,11 @@ mod fill;
+@@ -17,7 +17,10 @@
  mod find;
  mod go_to;
  mod paste_special;
 +craft_ai_agents::wingman::bind!(gridcraft_transfer);
  mod selection;
- 
-+pub use cell::validate_formula_entry;
 +
++pub use cell::validate_formula_entry;
+ 
  use cell::{cell_set, range_fill, range_set_values};
  pub(crate) use cell::{check_arg_counts, input_to_cell, is_formula_input, json_to_input, parse_typed_formula};
- #[cfg(test)]
-@@ -40,6 +43,24 @@ use selection::{select_all, select_col, select_region, select_row, selection_mov
+@@ -40,6 +43,24 @@
  
  pub fn specs() -> Vec<CommandSpec> {
      vec![
@@ -229,7 +196,7 @@ index ac797f71cf61cab96605552e6c28eba19e200ecb..d1605030678bb9f60b8238c48eb15e6a
          cmd!("cell.set", "Enter Cell", [], None, "{cell?: \"B2\", input: \"text, number or =formula\", sheet?, array?: bool}", has_doc, cell_set),
          cmd!(
              "range.setValues",
-@@ -106,7 +127,7 @@ pub fn specs() -> Vec<CommandSpec> {
+@@ -107,7 +128,7 @@
                  "Paste Special…",
                  ["Home", "Clipboard"],
                  Some("Ctrl+Alt+V"),
@@ -238,27 +205,26 @@ index ac797f71cf61cab96605552e6c28eba19e200ecb..d1605030678bb9f60b8238c48eb15e6a
                  has_clipboard,
                  paste_special
              )
-@@ -210,6 +231,7 @@
+@@ -212,6 +233,7 @@
+     }
      super::extra::keep_watch_list(&now, &mut d.wb);
      super::extra::keep_page_breaks(d, &now);
 +    d.preserve_project_chats();
      d.calc.rebuild(&d.wb);
      d.revision += 1;
      Ok(json!({"undone": label}))
- }
-@@ -236,6 +258,7 @@
+@@ -235,6 +257,7 @@
+     }
      super::extra::keep_watch_list(&now, &mut d.wb);
      super::extra::keep_page_breaks(d, &now);
 +    d.preserve_project_chats();
      d.calc.rebuild(&d.wb);
      d.revision += 1;
      Ok(json!({"redone": label}))
- }
 diff --git a/crates/engine/src/cmd/edit/cell.rs b/crates/engine/src/cmd/edit/cell.rs
-index ccea351588ef16d6f9b0d1eab382843ab06a033a..b9668ff29abf1d7d2a8520ac5d2de343651f103a 100644
 --- a/crates/engine/src/cmd/edit/cell.rs
 +++ b/crates/engine/src/cmd/edit/cell.rs
-@@ -30,9 +30,6 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
+@@ -30,9 +30,6 @@
          return Ok(Some(Cell { value: gridcraft_core::cap_value(Value::text(input)), formula: None, style, py: None }));
      }
      let is_formula = is_formula_input(input);
@@ -268,7 +234,7 @@ index ccea351588ef16d6f9b0d1eab382843ab06a033a..b9668ff29abf1d7d2a8520ac5d2de343
      // As in Excel, a `+` or `-` entry is a formula when it reads as one (`+5+4` enters `=+5+4`)
      // and text when it doesn't (`--`, `+49 170 1234567`); only `=` entries are refused.
      if is_formula
-@@ -42,9 +39,7 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
+@@ -42,9 +39,7 @@
          return Ok(cell);
      }
      if input.starts_with('=') {
@@ -279,10 +245,12 @@ index ccea351588ef16d6f9b0d1eab382843ab06a033a..b9668ff29abf1d7d2a8520ac5d2de343
          let mut cell = Cell::formula(Formula::from_expr(expr));
          cell.style = style;
          // Formulas whose result is a date/time get a format from functions like TODAY().
-@@ -105,6 +100,18 @@ pub(crate) fn parse_typed_formula(body: &str) -> Result<gridcraft_formula::Expr>
+@@ -103,6 +98,18 @@
+     // Excel closes missing parentheses for you.
+     let parsed = gridcraft_formula::parse_closing_parens(body, gridcraft_formula::parse);
      parsed.map_err(|e| EngineError::Other(format!("There's a problem with this formula: {e}")))
- }
- 
++}
++
 +/// Preflight canonical API formula entry, without evaluating it, touching the workbook, or
 +/// executing active content. A destination with a Text format stores the original input literally.
 +pub fn validate_formula_entry(input: &str) -> Result<gridcraft_formula::Expr> {
@@ -293,16 +261,13 @@ index ccea351588ef16d6f9b0d1eab382843ab06a033a..b9668ff29abf1d7d2a8520ac5d2de343
 +    let expr = parse_typed_formula(body)?;
 +    check_arg_counts(&expr)?;
 +    Ok(expr)
-+}
-+
+ }
+ 
  /// Like Excel, a formula that calls a built-in function with too few or too many arguments is
- /// refused when it's entered, rather than stored to show `#VALUE!`. Functions the registry doesn't
- /// hold (special forms like LET, LAMBDA, OFFSET, INDIRECT, SUBTOTAL), defined LAMBDA names and
 diff --git a/crates/engine/src/cmd/edit/paste_special.rs b/crates/engine/src/cmd/edit/paste_special.rs
-index 5a254c615095148400052a6679e7cdc21afa7894..0a40649bf78569ed40c143a83eceaa60738b8003 100644
 --- a/crates/engine/src/cmd/edit/paste_special.rs
 +++ b/crates/engine/src/cmd/edit/paste_special.rs
-@@ -4,9 +4,19 @@ use super::{
+@@ -4,9 +4,19 @@
      target_sheet,
  };
  
@@ -323,7 +288,7 @@ index 5a254c615095148400052a6679e7cdc21afa7894..0a40649bf78569ed40c143a83eceaa60
      let what = match str_param(p, "what").unwrap_or("all") {
          "all" => What::All,
          "formulas" => What::Formulas,
-@@ -24,6 +34,15 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
+@@ -24,6 +34,15 @@
      let skip_blanks = bool_param(p, "skipBlanks").unwrap_or(false);
      let transpose = bool_param(p, "transpose").unwrap_or(false);
      let link = bool_param(p, "link").unwrap_or(false);
@@ -339,7 +304,7 @@ index 5a254c615095148400052a6679e7cdc21afa7894..0a40649bf78569ed40c143a83eceaa60
      if link && !clip.areas.is_empty() {
          return Err(EngineError::Other("This action won't work on multiple selections.".into()));
      }
-@@ -84,7 +103,7 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
+@@ -84,7 +103,7 @@
      // cut stays pending.
      let cut_move = clip.cut && same_doc;
      if cut_move {
@@ -348,7 +313,7 @@ index 5a254c615095148400052a6679e7cdc21afa7894..0a40649bf78569ed40c143a83eceaa60
          if !plain {
              return Err(EngineError::Other("Cut cells can only be pasted with Paste. To use Paste Special, copy them instead.".into()));
          }
-@@ -106,6 +125,9 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
+@@ -106,6 +125,9 @@
      }
      let src_wb = clip.wb.clone();
      let Some(src_sheet) = src_wb.sheet(clip.sheet) else { return Err(EngineError::Other("The copied sheet no longer exists.".into())) };
@@ -358,7 +323,7 @@ index 5a254c615095148400052a6679e7cdc21afa7894..0a40649bf78569ed40c143a83eceaa60
      // The source sheet's name now: a cut whose sheet was renamed after it moves its cells,
      // rules and the references to them on the sheet as it is named, not as the clipboard saw it.
      let src_sheet_name = match s.doc()?.wb.sheet(clip.sheet) {
-@@ -136,6 +158,28 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
+@@ -136,6 +158,28 @@
          // A cut moves the rules its cells hold now, not the clipboard's: rules cleared or added
          // since the cut would otherwise come back or be lost.
          let live_source = if cut_move { cx.wb.sheet(clip.sheet).cloned() } else { None };
@@ -387,7 +352,7 @@ index 5a254c615095148400052a6679e7cdc21afa7894..0a40649bf78569ed40c143a83eceaa60
          if cut_move {
              // Remove the source first (contents and formats), and fix references to it.
              let source = cx.sheet_mut(clip.sheet)?;
-@@ -216,6 +260,9 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
+@@ -216,6 +260,9 @@
                      let mut new = old.clone();
                      let shift = |cell: &Cell| -> Option<std::sync::Arc<Formula>> {
                          let f = cell.formula.as_ref()?;
@@ -397,7 +362,7 @@ index 5a254c615095148400052a6679e7cdc21afa7894..0a40649bf78569ed40c143a83eceaa60
                          let e = f.expr()?;
                          if cut_move {
                              // A moved formula still reads cells on its original sheet. Qualify
-@@ -398,7 +445,7 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
+@@ -398,7 +445,7 @@
          let pasted = RangeRef::new(at, at.offset_clamped(i64::from(tiles_r * h) - 1, i64::from(tiles_c * w) - 1));
          // A cut takes its rules along itself (`move_cut_rules`, below).
          if !link && !cut_move && matches!(what, What::All | What::AllExceptBorders | What::Validation) {
@@ -406,7 +371,7 @@ index 5a254c615095148400052a6679e7cdc21afa7894..0a40649bf78569ed40c143a83eceaa60
          }
          if what == What::ColumnWidths {
              // Each pasted column takes the width of the column copied to it (transposed, the
-@@ -459,9 +506,6 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
+@@ -459,9 +506,6 @@
          let d = s.doc_mut()?;
          d.trust = d.trust.receive(clip.trust);
      }
@@ -416,7 +381,7 @@ index 5a254c615095148400052a6679e7cdc21afa7894..0a40649bf78569ed40c143a83eceaa60
      Ok(json!({"pasted": s.doc()?.selection.a1()}))
  }
  
-@@ -477,6 +521,7 @@ const MAX_PASTE_VALIDATION_RANGES: usize = 100_000;
+@@ -477,6 +521,7 @@
  #[derive(Clone, Copy)]
  struct PasteMode<'a> {
      transpose: bool,
@@ -424,7 +389,7 @@ index 5a254c615095148400052a6679e7cdc21afa7894..0a40649bf78569ed40c143a83eceaa60
      skip_blanks: bool,
      skip_rows: &'a std::collections::BTreeSet<u32>,
  }
-@@ -509,7 +554,7 @@ fn paste_validations(
+@@ -509,7 +554,7 @@
      pasted: RangeRef,
      mode: PasteMode<'_>,
  ) -> Result<()> {
@@ -433,7 +398,7 @@ index 5a254c615095148400052a6679e7cdc21afa7894..0a40649bf78569ed40c143a83eceaa60
      let (h, w) = if transpose { (src.width(), src.height()) } else { (src.height(), src.width()) };
      let (tiles_r, tiles_c) = (pasted.height() / h.max(1), pasted.width() / w.max(1));
      let mut rules = Vec::new();
-@@ -567,9 +612,10 @@ fn paste_validations(
+@@ -567,9 +612,10 @@
          }
      }
      let mut total = 0usize;
@@ -445,7 +410,7 @@ index 5a254c615095148400052a6679e7cdc21afa7894..0a40649bf78569ed40c143a83eceaa60
          if parts.is_empty() {
              continue;
          }
-@@ -577,8 +623,8 @@ fn paste_validations(
+@@ -577,8 +623,8 @@
          if parts.contains(&src) {
              ranges.push(pasted);
          } else {
@@ -456,7 +421,7 @@ index 5a254c615095148400052a6679e7cdc21afa7894..0a40649bf78569ed40c143a83eceaa60
                  return Err(EngineError::Other("Too many separate validation areas to paste at once.".into()));
              }
              for tr in 0..tiles_r {
-@@ -597,21 +643,63 @@ fn paste_validations(
+@@ -597,21 +643,63 @@
          }
          // The rows a filter hides keep what they have.
          let ranges: Vec<RangeRef> = ranges.into_iter().flat_map(|r| without_rows(r, skip_rows)).collect();
@@ -530,10 +495,9 @@ index 5a254c615095148400052a6679e7cdc21afa7894..0a40649bf78569ed40c143a83eceaa60
      } else {
          super::super::data::remove_validation_cells(&mut sh.validations, &without_rows(pasted, skip_rows));
 diff --git a/crates/engine/src/cmd/extra.rs b/crates/engine/src/cmd/extra.rs
-index 54e8452830b55534db9251ae0312a1914a13f242..9c721a3a8740ad2bc7ea218836d27aae4feaec5d 100644
 --- a/crates/engine/src/cmd/extra.rs
 +++ b/crates/engine/src/cmd/extra.rs
-@@ -26,7 +26,7 @@ use chart::{add_element, change_colors, format_series, move_chart, quick_layout,
+@@ -26,7 +26,7 @@
  use data::{from_csv, from_table_range, queries, table_resize};
  use objects::{align, arrange, rotate, selection_pane, shape_fill, shape_outline};
  pub(crate) use scripts::has_scripts;
@@ -542,7 +506,7 @@ index 54e8452830b55534db9251ae0312a1914a13f242..9c721a3a8740ad2bc7ea218836d27aae
  use window::{arrange_all, custom_views, hide_window, new_window, ruler, set_view, split, switch_windows, unhide_window, watch_window};
  pub(crate) use window::{keep_page_breaks, keep_view_modes, keep_watch_list, window_param};
  
-@@ -242,6 +242,7 @@ pub fn specs() -> Vec<CommandSpec> {
+@@ -242,6 +242,7 @@
              new_script
          ),
          cmd!(query "automate.allScripts", "All Scripts", ["Automate", "Scripting Tools"], None, "{} → saved scripts", has_doc, all_scripts),
@@ -551,13 +515,14 @@ index 54e8452830b55534db9251ae0312a1914a13f242..9c721a3a8740ad2bc7ea218836d27aae
              "automate.runScript",
              "Run Script",
 diff --git a/crates/engine/src/cmd/extra/scripts.rs b/crates/engine/src/cmd/extra/scripts.rs
-index e9b87767220cfb0da4446ffaef81dbb0a539f4f8..714018c471b502314ee5cfdffebc939063544733 100644
 --- a/crates/engine/src/cmd/extra/scripts.rs
 +++ b/crates/engine/src/cmd/extra/scripts.rs
-@@ -48,6 +48,15 @@ pub(super) fn all_scripts(s: &mut Session, _: &Json) -> Result<Json> {
+@@ -46,6 +46,15 @@
+         list.push(json!({"name": "(VBA)", "steps": 0, "kind": "vba", "size": bytes.len(), "executed": false}));
+     }
      Ok(Json::Array(list))
- }
- 
++}
++
 +/// Return only the named script's stored steps, without invoking the runner or changing trust.
 +pub(super) fn get_script(s: &mut Session, p: &Json) -> Result<Json> {
 +    let name = str_param(p, "name").ok_or_else(|| bad("automate.getScript", "missing `name`"))?;
@@ -565,16 +530,13 @@ index e9b87767220cfb0da4446ffaef81dbb0a539f4f8..714018c471b502314ee5cfdffebc9390
 +    let commands =
 +        all.as_object_mut().and_then(|scripts| scripts.remove(name)).ok_or_else(|| bad("automate.getScript", "no such Automate script"))?;
 +    Ok(json!({"name": name, "commands": commands}))
-+}
-+
+ }
+ 
  /// Whether `wb` carries GridCraft scripts (a workbook opened with them starts untrusted).
- pub(crate) fn has_scripts(wb: &Workbook) -> bool {
-     stash_map(wb, SCRIPTS_NAME).as_object().is_some_and(|o| !o.is_empty())
 diff --git a/crates/engine/src/cmd/format.rs b/crates/engine/src/cmd/format.rs
-index 0525e922a6dc122075070bb756082a7a111e99f9..b45c8549bb8c1ab932334cede553747214fb3f40 100644
 --- a/crates/engine/src/cmd/format.rs
 +++ b/crates/engine/src/cmd/format.rs
-@@ -405,6 +405,7 @@ fn border_style(name: &str) -> BorderStyle {
+@@ -405,6 +405,7 @@
          "dashDot" => BorderStyle::DashDot,
          "mediumDashDot" => BorderStyle::MediumDashDot,
          "dashDotDot" => BorderStyle::DashDotDot,
@@ -582,20 +544,45 @@ index 0525e922a6dc122075070bb756082a7a111e99f9..b45c8549bb8c1ab932334cede5537472
          "slantDashDot" => BorderStyle::SlantDashDot,
          "none" => BorderStyle::None,
          _ => BorderStyle::Thin,
+diff --git a/crates/engine/src/cmd/pivot/create.rs b/crates/engine/src/cmd/pivot/create.rs
+--- a/crates/engine/src/cmd/pivot/create.rs
++++ b/crates/engine/src/cmd/pivot/create.rs
+@@ -156,7 +156,8 @@
+         let sh = cx.sheet_mut(si)?;
+         sh.pivots.push(pt);
+         let pi = sh.pivots.len() - 1;
+-        let area = pv::refresh(&mut cx.wb, si, pi, replace).map_err(other)?;
++        let limit = p["maxReportCells"].as_u64().unwrap_or(pv::MAX_OUTPUT_CELLS);
++        let area = pv::refresh_limited(&mut cx.wb, si, pi, replace, limit).map_err(other)?;
+         cx.wb.set_active_sheet(si);
+         *cx.sel = crate::Selection::at(anchor);
+         cx.structural = true;
+diff --git a/crates/engine/src/cmd/pivot/fields.rs b/crates/engine/src/cmd/pivot/fields.rs
+--- a/crates/engine/src/cmd/pivot/fields.rs
++++ b/crates/engine/src/cmd/pivot/fields.rs
+@@ -224,7 +224,8 @@
+         if let Some(slot) = cx.sheet_mut(si)?.pivots.get_mut(pi) {
+             *slot = new;
+         }
+-        let area = pv::refresh(&mut cx.wb, si, pi, replace).map_err(other)?;
++        let limit = p["maxReportCells"].as_u64().unwrap_or(pv::MAX_OUTPUT_CELLS);
++        let area = pv::refresh_limited(&mut cx.wb, si, pi, replace, limit).map_err(other)?;
+         cx.structural = true;
+         if out.is_null() {
+             out = json!({});
 diff --git a/crates/engine/src/cmd/review.rs b/crates/engine/src/cmd/review.rs
-index 56fb3ee385e90e1213b92793cb6d4a4cb06268a5..4a8ecdd7e4d03b2c62f49ea84c4e1ad38906c680 100644
 --- a/crates/engine/src/cmd/review.rs
 +++ b/crates/engine/src/cmd/review.rs
-@@ -7,6 +7,8 @@ use serde_json::{Value as Json, json};
+@@ -6,6 +6,8 @@
+ use serde_json::{Value as Json, json};
  
  use super::{CommandSpec, DocState, EngineError, Result, Session, bad, bool_param, cmd, edit, has_doc, str_param, target_ranges, target_sheet};
- 
-+craft_ai_agents::wingman::bind!(gridcraft_comments);
 +
++craft_ai_agents::wingman::bind!(gridcraft_comments);
+ 
  pub fn specs() -> Vec<CommandSpec> {
      vec![
-         cmd!(
-@@ -43,6 +45,15 @@ pub fn specs() -> Vec<CommandSpec> {
+@@ -43,6 +45,15 @@
              undoable: true,
          },
          cmd!(query "review.checkAccessibility", "Check Accessibility", ["Review", "Accessibility"], None, "{} → issues", has_doc, accessibility),
@@ -612,23 +599,35 @@ index 56fb3ee385e90e1213b92793cb6d4a4cb06268a5..4a8ecdd7e4d03b2c62f49ea84c4e1ad3
              step_comment(s, false)
          }),
 diff --git a/crates/engine/src/cmd/whatif.rs b/crates/engine/src/cmd/whatif.rs
-index 1a0866e830e855327e2c82ecc6372ec3a7d2c96d..b33d73757f9d06df2379cb5dd2c9f9fab00e0373 100644
 --- a/crates/engine/src/cmd/whatif.rs
 +++ b/crates/engine/src/cmd/whatif.rs
-@@ -325,6 +325,33 @@ fn goal_seek(s: &mut Session, p: &Json) -> Result<Json> {
+@@ -325,21 +325,7 @@
          .filter(|v| v.is_finite())
          .ok_or_else(|| bad(CMD, "`to` must be a number"))?;
      let d = s.doc()?;
+-    let has_formula = |si: usize, c: CellRef| d.wb.sheet(si).and_then(|sh| sh.cell(c)).is_some_and(|c| c.formula.is_some());
+-    if !has_formula(ssi, set) {
+-        return Err(EngineError::Other("Cell must contain a formula.".into()));
+-    }
+-    // A Python cell is a formula to Excel (`=PY(…)`): writing a number over it would lose its code.
+-    if has_formula(csi, chg) || d.wb.sheet(csi).and_then(|sh| sh.cell(chg)).is_some_and(|c| c.py.is_some()) {
+-        return Err(EngineError::Other("Cell must contain a value.".into()));
+-    }
+-    let x0 = d.wb.sheet(csi).map(|sh| sh.value(chg)).and_then(|v| v.as_f64()).unwrap_or(0.0);
+-    let (max_iter, tol) = (d.wb.calc.max_iterations, d.wb.calc.max_change);
+-    let mut trial = Trial::new(d);
+-    let mut f = |x: f64| -> f64 {
+-        trial.run(&[(csi, chg, Value::number(x))], &[(ssi, set)]).first().and_then(Value::as_f64).map(|v| v - target).unwrap_or(f64::NAN)
+-    };
+-    let r = seek(x0, &mut f, max_iter, tol);
 +    let r = goal_seek_trial(d, ssi, set, csi, chg, target, d.wb.calc.max_iterations)?;
-+    edit(s, |cx| {
-+        let sh = cx.sheet_mut(csi)?;
-+        let style = sh.style_id(chg);
-+        sh.set_cell(chg, Cell { value: Value::number(r.x), formula: None, style, py: None });
-+        cx.touch(csi, chg);
-+        Ok(())
-+    })?;
-+    let result = s.doc()?.wb.sheet(ssi).map(|sh| sh.value(set)).unwrap_or_default();
-+    Ok(json!({"value": r.x, "result": value_json(&result), "iterations": r.iterations, "converged": r.converged}))
+     edit(s, |cx| {
+         let sh = cx.sheet_mut(csi)?;
+         let style = sh.style_id(chg);
+@@ -349,6 +335,37 @@
+     })?;
+     let result = s.doc()?.wb.sheet(ssi).map(|sh| sh.value(set)).unwrap_or_default();
+     Ok(json!({"value": r.x, "result": value_json(&result), "iterations": r.iterations, "converged": r.converged}))
 +}
 +
 +/// Run the native solver on temporary workbook data and return its candidate without
@@ -646,37 +645,62 @@ index 1a0866e830e855327e2c82ecc6372ec3a7d2c96d..b33d73757f9d06df2379cb5dd2c9f9fa
 +}
 +
 +fn goal_seek_trial(d: &DocState, ssi: usize, set: CellRef, csi: usize, chg: CellRef, target: f64, max_iter: u32) -> Result<Seek> {
-     let has_formula = |si: usize, c: CellRef| d.wb.sheet(si).and_then(|sh| sh.cell(c)).is_some_and(|c| c.formula.is_some());
-     if !has_formula(ssi, set) {
-         return Err(EngineError::Other("Cell must contain a formula.".into()));
-@@ -334,21 +361,11 @@ fn goal_seek(s: &mut Session, p: &Json) -> Result<Json> {
-         return Err(EngineError::Other("Cell must contain a value.".into()));
-     }
-     let x0 = d.wb.sheet(csi).map(|sh| sh.value(chg)).and_then(|v| v.as_f64()).unwrap_or(0.0);
--    let (max_iter, tol) = (d.wb.calc.max_iterations, d.wb.calc.max_change);
-     let mut trial = Trial::new(d);
-     let mut f = |x: f64| -> f64 {
-         trial.run(&[(csi, chg, Value::number(x))], &[(ssi, set)]).first().and_then(Value::as_f64).map(|v| v - target).unwrap_or(f64::NAN)
-     };
--    let r = seek(x0, &mut f, max_iter, tol);
--    edit(s, |cx| {
--        let sh = cx.sheet_mut(csi)?;
--        let style = sh.style_id(chg);
--        sh.set_cell(chg, Cell { value: Value::number(r.x), formula: None, style, py: None });
--        cx.touch(csi, chg);
--        Ok(())
--    })?;
--    let result = s.doc()?.wb.sheet(ssi).map(|sh| sh.value(set)).unwrap_or_default();
--    Ok(json!({"value": r.x, "result": value_json(&result), "iterations": r.iterations, "converged": r.converged}))
++    let has_formula = |si: usize, c: CellRef| d.wb.sheet(si).and_then(|sh| sh.cell(c)).is_some_and(|c| c.formula.is_some());
++    if !has_formula(ssi, set) {
++        return Err(EngineError::Other("Cell must contain a formula.".into()));
++    }
++    // A Python cell is a formula to Excel (`=PY(…)`): writing a number over it would lose its code.
++    if has_formula(csi, chg) || d.wb.sheet(csi).and_then(|sh| sh.cell(chg)).is_some_and(|c| c.py.is_some()) {
++        return Err(EngineError::Other("Cell must contain a value.".into()));
++    }
++    let x0 = d.wb.sheet(csi).map(|sh| sh.value(chg)).and_then(|v| v.as_f64()).unwrap_or(0.0);
++    let mut trial = Trial::new(d);
++    let mut f = |x: f64| -> f64 {
++        trial.run(&[(csi, chg, Value::number(x))], &[(ssi, set)]).first().and_then(Value::as_f64).map(|v| v - target).unwrap_or(f64::NAN)
++    };
 +    Ok(seek(x0, &mut f, max_iter, d.wb.calc.max_change))
  }
  
  // ---------------------------------------------------------------- data tables
+diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
+--- a/crates/engine/src/lib.rs
++++ b/crates/engine/src/lib.rs
+@@ -8,8 +8,13 @@
+ 
+ pub mod catalog;
+ pub mod cf;
++craft_ai_agents::wingman::bind!(gridcraft_project);
+ pub mod chart_data;
+ mod chart_svg;
++#[cfg(target_arch = "wasm32")]
++pub fn wingman_chart_svg(prims: &[gridcraft_chart::Prim], width: u32, height: u32) -> Option<String> {
++    chart_svg::prims_svg_within(prims, width as f32, height as f32, "", chart_svg::MAX_PAGE_SVG_BYTES)
++}
+ mod clip_html;
+ pub mod cmd;
+ pub mod display;
+@@ -189,6 +194,8 @@
+ 
+ #[derive(Clone, Debug)]
+ pub struct DocState {
++    project_chats: Option<Option<Arc<serde_json::Value>>>,
++    project_meta_revision: Option<(u64, u64)>,
+     pub wb: Arc<Workbook>,
+     pub calc: Calc,
+     pub selection: Selection,
+@@ -356,6 +363,8 @@
+             sel.expand_merges(sh);
+         }
+         DocState {
++            project_chats: None,
++            project_meta_revision: None,
+             saved: wb.clone(),
+             wb,
+             calc,
 diff --git a/crates/engine/src/macros/resolve.rs b/crates/engine/src/macros/resolve.rs
-index 85c54a4d7ce25f636e5b7370a8367e79a381a820..a1ebc3e51b81f9f84c9c4de84bcdfeec7947120b 100644
 --- a/crates/engine/src/macros/resolve.rs
 +++ b/crates/engine/src/macros/resolve.rs
-@@ -503,67 +503,106 @@ pub fn resolve_params(params: &Json, env: &Env) -> R<Json> {
+@@ -503,67 +503,106 @@
      walk(params, None, env, 0)
  }
  
@@ -743,8 +767,8 @@ index 85c54a4d7ce25f636e5b7370a8367e79a381a820..a1ebc3e51b81f9f84c9c4de84bcdfeec
 +        Param::Array(a) => Json::Array(a.iter().map(|x| walk(x, key, env, depth + 1)).collect::<R<Vec<_>>>()?),
 +        Param::Scalar(v) => v.clone(),
      })
- }
- 
++}
++
 +/// True if a native reference uses the current Repeat item (not a sheet named Row or Column).
 +pub fn iteration_ref(s: &str) -> bool {
 +    starts_like_token(s, |_| false) && is_bare_item_word(s.trim_start().split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or(""))
@@ -786,8 +810,8 @@ index 85c54a4d7ce25f636e5b7370a8367e79a381a820..a1ebc3e51b81f9f84c9c4de84bcdfeec
 +        }
 +    }
 +    emit(rest, false)
-+}
-+
+ }
+ 
  /// Replaces each `{{token}}` in `s`. `{{{{` is a literal `{{`, for text that needs the braces
  /// themselves (`"Dear {{{{name}}"` writes `Dear {{name}}`).
  pub fn interpolate(s: &str, env: &Env) -> R<String> {
@@ -825,14 +849,93 @@ index 85c54a4d7ce25f636e5b7370a8367e79a381a820..a1ebc3e51b81f9f84c9c4de84bcdfeec
      Ok(out)
  }
  
+diff --git a/crates/engine/src/pivot.rs b/crates/engine/src/pivot.rs
+--- a/crates/engine/src/pivot.rs
++++ b/crates/engine/src/pivot.rs
+@@ -255,8 +255,13 @@
+ /// Recomputes a pivot and writes its report. With `replace` false, refuses when the target area
+ /// holds other data. Returns the written area.
+ pub fn refresh(wb: &mut Workbook, sheet: usize, idx: usize, replace: bool) -> Result<RangeRef, String> {
++    refresh_limited(wb, sheet, idx, replace, MAX_OUTPUT_CELLS)
++}
++
++pub(crate) fn refresh_limited(wb: &mut Workbook, sheet: usize, idx: usize, replace: bool, limit: u64) -> Result<RangeRef, String> {
+     let pt = wb.sheet(sheet).and_then(|s| s.pivots.get(idx)).cloned().ok_or("There's no such PivotTable.")?;
+-    let out = compute(wb, &pt, sheet)?;
++    let src = read_source(wb, &pt.source, sheet)?;
++    let out = compute::compute_from_limited(wb, &pt, &src, None, limit.min(MAX_OUTPUT_CELLS))?;
+     let h = out.height().max(1);
+     let w = out.width.max(1);
+     let k = out.body_offset;
+diff --git a/crates/engine/src/pivot/compute.rs b/crates/engine/src/pivot/compute.rs
+--- a/crates/engine/src/pivot/compute.rs
++++ b/crates/engine/src/pivot/compute.rs
+@@ -547,7 +547,11 @@
+     Ok(columns)
+ }
+ 
+-pub(super) fn compute_from(wb: &Workbook, pt: &PivotTable, src: &Source, mut probe: Option<&mut Probe>) -> Result<Output, String> {
++pub(super) fn compute_from(wb: &Workbook, pt: &PivotTable, src: &Source, probe: Option<&mut Probe>) -> Result<Output, String> {
++    compute_from_limited(wb, pt, src, probe, super::MAX_OUTPUT_CELLS)
++}
++
++pub(super) fn compute_from_limited(wb: &Workbook, pt: &PivotTable, src: &Source, mut probe: Option<&mut Probe>, limit: u64) -> Result<Output, String> {
+     let fmt_of = |c: usize| src.formats.get(c).cloned().unwrap_or_else(|| "General".into());
+     let rows: Vec<(usize, &PivotField)> = pt.rows.iter().filter_map(|f| src.col(&f.source_col).map(|c| (c, f))).collect();
+     let cols: Vec<(usize, &PivotField)> = pt.columns.iter().filter_map(|f| src.col(&f.source_col).map(|c| (c, f))).collect();
+@@ -724,7 +728,7 @@
+         width = width.max(1);
+     }
+     let width = width.max(1);
+-    let mut g = Grid { rows: vec![], kinds: vec![], width };
++    let mut g = Grid { rows: vec![], kinds: vec![], width, limit };
+ 
+     // ---- report filters
+     for (c, f, _, _) in &shown_filters {
+@@ -783,6 +787,9 @@
+             show_values_row: pt.show_values_row,
+         },
+     )?;
++    if (g.rows.len() as u64 + lines.len() as u64) * width as u64 > limit {
++        return Err("The PivotTable report is too large.".into());
++    }
+     let val_name = |vi: usize| vals.get(vi).map(|(_, value)| value.name.clone()).unwrap_or_default();
+ 
+     // ---- body
+diff --git a/crates/engine/src/pivot/output.rs b/crates/engine/src/pivot/output.rs
+--- a/crates/engine/src/pivot/output.rs
++++ b/crates/engine/src/pivot/output.rs
+@@ -1,6 +1,6 @@
+ use super::items::{Acc, FieldItems, Node, is_collapsed};
+ use super::{
+-    BorderLine, BorderStyle, Color, Fill, HAlign, HashMap, MAX_COLS, MAX_OUTPUT_CELLS, MAX_ROWS, NumFmt, PivotDataCell, PivotField, PivotLayout,
++    BorderLine, BorderStyle, Color, Fill, HAlign, HashMap, MAX_COLS, MAX_ROWS, NumFmt, PivotDataCell, PivotField, PivotLayout,
+     PivotTable, Style, Value,
+ };
+ 
+@@ -79,11 +79,12 @@
+     pub(super) rows: Vec<Vec<OutCell>>,
+     pub(super) kinds: Vec<RowKind>,
+     pub(super) width: usize,
++    pub(super) limit: u64,
+ }
+ 
+ impl Grid {
+     pub(super) fn push_row(&mut self, kind: RowKind) -> Result<usize, String> {
+-        if (self.rows.len() as u64 + 1) * self.width.max(1) as u64 > MAX_OUTPUT_CELLS || self.rows.len() as u64 >= MAX_ROWS as u64 {
++        if (self.rows.len() as u64 + 1) * self.width.max(1) as u64 > self.limit || self.rows.len() as u64 >= MAX_ROWS as u64 {
+             return Err("The PivotTable report is too large.".into());
+         }
+         self.rows.push(vec![OutCell::empty(); self.width]);
 diff --git a/crates/formula/src/adjust.rs b/crates/formula/src/adjust.rs
-index ed76fe310011a2f70837e73b50222cb171a2870d..a2d3c2c99849a0bb84668b7b60e773c15d7cdaa8 100644
 --- a/crates/formula/src/adjust.rs
 +++ b/crates/formula/src/adjust.rs
-@@ -44,8 +44,15 @@ pub fn shift_relative_wrapping(e: Expr, dr: i64, dc: i64) -> Expr {
+@@ -44,8 +44,15 @@
  /// stands, a whole-row or whole-column reference comes back as a cell range whose open side runs
  /// from the transposed far edge of the sheet, and a result that falls off the grid becomes `#REF!`.
  pub fn transpose_relative(e: Expr, src: CellRef, dest: CellRef) -> Expr {
+-    e.map(&mut |x| match x {
+-        Expr::Ref(r) if !has_absolute(&r) => match transpose_ref(&r, src, dest) {
 +    transpose_relative_from(e, src, src, dest)
 +}
 +
@@ -840,13 +943,12 @@ index ed76fe310011a2f70837e73b50222cb171a2870d..a2d3c2c99849a0bb84668b7b60e773c1
 +/// For a relative cell, its offset from `first` is also its offset from `src` after rebasing;
 +/// rotating that offset directly avoids rejecting an intermediate, off-grid coordinate.
 +pub fn transpose_relative_from(e: Expr, first: CellRef, src: CellRef, dest: CellRef) -> Expr {
-     e.map(&mut |x| match x {
--        Expr::Ref(r) if !has_absolute(&r) => match transpose_ref(&r, src, dest) {
++    e.map(&mut |x| match x {
 +        Expr::Ref(r) => match transpose_ref(r, first, src, dest) {
              Some(r) => Expr::Ref(r),
              None => Expr::Error(CellError::Ref),
          },
-@@ -70,41 +77,62 @@ fn transpose_anchor(a: &Anchor, src: CellRef, dest: CellRef) -> Option<(u32, u32
+@@ -70,41 +77,62 @@
  
  /// Turns one reference with `src` → `dest`: `None` when an end falls outside the sheet, which
  /// the caller turns into `#REF!`.
@@ -921,7 +1023,6 @@ index ed76fe310011a2f70837e73b50222cb171a2870d..a2d3c2c99849a0bb84668b7b60e773c1
  
  fn shift_anchor(a: &Anchor, dr: i64, dc: i64) -> Option<Anchor> {
 diff --git a/crates/model/src/store.rs b/crates/model/src/store.rs
-index 1de9003fefb02115003bede66a61b9c3eea4c378..9e4e34b5de4f8fcb98ae283afd315e6eba67695a 100644
 --- a/crates/model/src/store.rs
 +++ b/crates/model/src/store.rs
 @@ -6,7 +6,7 @@
@@ -933,7 +1034,7 @@ index 1de9003fefb02115003bede66a61b9c3eea4c378..9e4e34b5de4f8fcb98ae283afd315e6e
  
  use gridcraft_core::{CellRef, RangeRef};
  use serde::{Deserialize, Serialize};
-@@ -19,10 +19,31 @@ fn has_value(cell: &Cell) -> bool {
+@@ -19,10 +19,31 @@
      cell.has_content()
  }
  
@@ -966,7 +1067,7 @@ index 1de9003fefb02115003bede66a61b9c3eea4c378..9e4e34b5de4f8fcb98ae283afd315e6e
  }
  
  #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-@@ -50,7 +71,9 @@ impl CellStore {
+@@ -50,7 +71,9 @@
          if !band.rows.get(&c.row).is_some_and(|r| r.contains_key(&c.col)) {
              return None;
          }
@@ -977,7 +1078,7 @@ index 1de9003fefb02115003bede66a61b9c3eea4c378..9e4e34b5de4f8fcb98ae283afd315e6e
      }
      /// Stores a cell; a default (empty, unstyled) cell is removed instead.
      pub fn set(&mut self, c: CellRef, cell: Cell) {
-@@ -59,6 +82,13 @@ impl CellStore {
+@@ -59,6 +82,13 @@
              return;
          }
          let band = Arc::make_mut(self.bands.entry(c.row / BAND).or_default());
@@ -991,7 +1092,7 @@ index 1de9003fefb02115003bede66a61b9c3eea4c378..9e4e34b5de4f8fcb98ae283afd315e6e
          if band.rows.entry(c.row).or_default().insert(c.col, cell).is_none() {
              self.len += 1;
          }
-@@ -92,6 +122,11 @@ impl CellStore {
+@@ -92,6 +122,11 @@
              return None;
          }
          let b = Arc::make_mut(band);
@@ -1003,7 +1104,7 @@ index 1de9003fefb02115003bede66a61b9c3eea4c378..9e4e34b5de4f8fcb98ae283afd315e6e
          let row = b.rows.get_mut(&c.row)?;
          let old = row.remove(&c.col);
          if row.is_empty() {
-@@ -106,7 +141,7 @@ impl CellStore {
+@@ -106,7 +141,7 @@
          old
      }
      /// Cells in `r`, row-major. Efficient for sparse data: skips empty bands and rows.
@@ -1012,10 +1113,11 @@ index 1de9003fefb02115003bede66a61b9c3eea4c378..9e4e34b5de4f8fcb98ae283afd315e6e
          let (b0, b1) = (r.start.row / BAND, r.end.row / BAND);
          self.bands.range(b0..=b1).flat_map(move |(_, band)| {
              band.rows
-@@ -119,6 +154,28 @@ impl CellStore {
+@@ -118,6 +153,28 @@
+         self.bands
              .values()
              .flat_map(|band| band.rows.iter().flat_map(|(row, cols)| cols.iter().map(move |(col, cell)| (CellRef::new(*row, *col), cell))))
-     }
++    }
 +
 +    /// Includes legacy anchors outside the region whose declared array extends into it,
 +    /// even when manual calculation has not populated the sheet's spill ranges yet.
@@ -1037,11 +1139,10 @@ index 1de9003fefb02115003bede66a61b9c3eea4c378..9e4e34b5de4f8fcb98ae283afd315e6e
 +                .values()
 +                .any(|a| ranges.iter().any(|r| a.intersects(r)))
 +        })
-+    }
+     }
      /// Cells of one row in `c0..=c1`.
      pub fn row(&self, row: u32, c0: u32, c1: u32) -> impl Iterator<Item = (u32, &Cell)> + '_ {
-         self.bands.get(&(row / BAND)).and_then(|b| b.rows.get(&row)).into_iter().flat_map(move |cols| cols.range(c0..=c1).map(|(c, cell)| (*c, cell)))
-@@ -375,6 +432,7 @@ impl CellStore {
+@@ -375,6 +432,7 @@
                  continue;
              }
              let band = Arc::make_mut(band);
@@ -1049,7 +1150,7 @@ index 1de9003fefb02115003bede66a61b9c3eea4c378..9e4e34b5de4f8fcb98ae283afd315e6e
              let mut block = band.rows.split_off(&r0);
              let mut tail = match r1.checked_add(1) {
                  Some(next) => block.split_off(&next),
-@@ -431,6 +489,14 @@ impl CellStore {
+@@ -431,6 +489,14 @@
                  continue;
              }
              let band = Arc::make_mut(self.bands.entry(key).or_default());
@@ -1064,10 +1165,13 @@ index 1de9003fefb02115003bede66a61b9c3eea4c378..9e4e34b5de4f8fcb98ae283afd315e6e
              for (row, mut cols) in group.drain(..) {
                  match band.rows.entry(row) {
                      Entry::Vacant(slot) => {
-@@ -494,6 +560,27 @@ mod tests {
-     }
+@@ -491,6 +557,27 @@
  
-     #[test]
+     fn c(r: u32, col: u32) -> CellRef {
+         CellRef::new(r, col)
++    }
++
++    #[test]
 +    fn legacy_array_index_follows_mutable_access_cow_and_structural_edits() {
 +        let mut cells = CellStore::new();
 +        let anchor = c(0, 0);
@@ -1086,17 +1190,33 @@ index 1de9003fefb02115003bede66a61b9c3eea4c378..9e4e34b5de4f8fcb98ae283afd315e6e
 +        cells.set(anchor, copy.get(anchor).unwrap().clone());
 +        cells.take_range(RangeRef::cell(anchor));
 +        assert!(!cells.legacy_array_intersects(part));
-+    }
-+
-+    #[test]
-     fn set_get_remove() -> Result<(), Box<dyn std::error::Error>> {
-         let mut s = CellStore::new();
-         s.set(c(0, 0), Cell::value(1.0.into()));
+     }
+ 
+     #[test]
+diff --git a/crates/model/src/workbook.rs b/crates/model/src/workbook.rs
+--- a/crates/model/src/workbook.rs
++++ b/crates/model/src/workbook.rs
+@@ -247,6 +247,8 @@
+ 
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub struct Workbook {
++    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
++    pub extensions: std::collections::BTreeMap<String, Arc<serde_json::Value>>,
+     pub sheets: Vec<Arc<Sheet>>,
+     pub names: Vec<DefinedName>,
+     pub styles: StyleTable,
+@@ -635,6 +637,7 @@
+     /// A new workbook with one sheet, "Sheet1".
+     pub fn new() -> Workbook {
+         Workbook {
++            extensions: Default::default(),
+             sheets: vec![Arc::new(Sheet::new("Sheet1"))],
+             names: vec![],
+             styles: StyleTable::default(),
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
-index 159e243bd9cd20b6449a27a3d22724569d374fdd..ab06750fb4887aeec6b26c7243e8e6fa58a5461d 100644
 --- a/crates/ui-egui/src/app.rs
 +++ b/crates/ui-egui/src/app.rs
-@@ -29,6 +29,7 @@ impl SheetApp {
+@@ -29,6 +29,7 @@
      /// Constructs a `SheetApp` with default UI, grid, printing, control and screenshot state and the caller's session and services.
      pub fn new(session: Session, services: Services) -> SheetApp {
          SheetApp {
@@ -1104,7 +1224,7 @@ index 159e243bd9cd20b6449a27a3d22724569d374fdd..ab06750fb4887aeec6b26c7243e8e6fa
              session,
              ui: UiState::default(),
              chrome: Chrome::default(),
-@@ -258,6 +259,7 @@ impl SheetApp {
+@@ -258,6 +259,7 @@
                  tabs::status_bar(self, ui);
              }
              tabs::sheet_tabs(self, ui);
@@ -1113,10 +1233,9 @@ index 159e243bd9cd20b6449a27a3d22724569d374fdd..ab06750fb4887aeec6b26c7243e8e6fa
              panes::show(self, ui);
              egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.grid_bg)).show(ui, |ui| {
 diff --git a/crates/ui-egui/src/app/commands.rs b/crates/ui-egui/src/app/commands.rs
-index d898fc29ed587670c9e792dac552ea1c4038ae6d..2264bed057f8273680aea9bc7d2826022d9e9b32 100644
 --- a/crates/ui-egui/src/app/commands.rs
 +++ b/crates/ui-egui/src/app/commands.rs
-@@ -17,6 +17,22 @@ impl SheetApp {
+@@ -17,6 +17,22 @@
      }
  
      pub(super) fn run_command(&mut self, id: &str, params: Json) -> Result<Json, String> {
@@ -1139,13 +1258,16 @@ index d898fc29ed587670c9e792dac552ea1c4038ae6d..2264bed057f8273680aea9bc7d282602
          let switches_window = id.starts_with("window.")
              || matches!(id, "view.newWindow" | "view.hideWindow" | "view.unhideWindow")
              || (id == "view.switchWindows" && ["window", "doc"].iter().any(|k| params.get(*k).is_some_and(|d| !d.is_null())));
-@@ -74,4 +90,4 @@ impl SheetApp {
+@@ -71,7 +87,7 @@
+             }
+             params["fitZoomMultiplier"] = json!(f64::from(crate::grid::COMPACT_DISPLAY_SCALE) / f64::from(crate::grid::DISPLAY_SCALE));
+         }
 -        let r = self.session.run(id, params);
 +        let r = dispatch(&mut self.session, id, params);
          if let Some(from) = zoom_from {
              crate::grid::Trace::keep_through_zoom(self, from);
          }
-@@ -198,6 +214,14 @@ impl SheetApp {
+@@ -210,6 +226,14 @@
      /// UI-only commands (dialogs, view toggles that aren't saved in the file).
      fn run_ui_command(&mut self, id: &str, p: &Json) -> Option<Result<Json, String>> {
          let r = match id {
@@ -1161,10 +1283,9 @@ index d898fc29ed587670c9e792dac552ea1c4038ae6d..2264bed057f8273680aea9bc7d282602
                  self.viewport_commands.push(egui::ViewportCommand::Minimized(true));
                  Ok(Json::Null)
 diff --git a/crates/ui-egui/src/backstage.rs b/crates/ui-egui/src/backstage.rs
-index 343e10f4332e4703b3418684f3b8d898aac21ad3..34ab5a186675c2a299abffb5e7aa04a0686b883c 100644
 --- a/crates/ui-egui/src/backstage.rs
 +++ b/crates/ui-egui/src/backstage.rs
-@@ -30,6 +30,10 @@ use print::print;
+@@ -30,6 +30,10 @@
  const NAV_W: f32 = 196.0;
  /// Width of the content column (pages are left-aligned like a document, not stretched).
  const CONTENT_W: f32 = 760.0;
@@ -1175,7 +1296,7 @@ index 343e10f4332e4703b3418684f3b8d898aac21ad3..34ab5a186675c2a299abffb5e7aa04a0
  
  /// A Backstage page.
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-@@ -238,9 +242,13 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
+@@ -238,9 +242,13 @@
              });
          });
      egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.ribbon)).show(ui, |ui| {
@@ -1193,7 +1314,6 @@ index 343e10f4332e4703b3418684f3b8d898aac21ad3..34ab5a186675c2a299abffb5e7aa04a0
                  ui.add_space(18.0);
                  match bs.page {
 diff --git a/crates/ui-egui/src/backstage/options.rs b/crates/ui-egui/src/backstage/options.rs
-index 1e861871bc6fa15618c87ee832a93bce2a207a08..ff63b25f2752610e75a37d01e11d9d9797f74d61 100644
 --- a/crates/ui-egui/src/backstage/options.rs
 +++ b/crates/ui-egui/src/backstage/options.rs
 @@ -1,6 +1,7 @@
@@ -1205,7 +1325,7 @@ index 1e861871bc6fa15618c87ee832a93bce2a207a08..ff63b25f2752610e75a37d01e11d9d97
  /// Editing (AutoComplete) and Save (the autosave checkbox toggling `app.ui.autosave`), plus Formulas
  /// (calculation mode and iterative calculation) and the display options for this workbook (sheet
  /// tabs and scroll bars) when a document is active. Theme, language, formula
-@@ -19,6 +20,14 @@ pub(super) fn options(app: &mut SheetApp, ui: &mut Ui) {
+@@ -19,6 +20,14 @@
      if ui.checkbox(&mut highlight_row, lang.tr("Highlight the active cell's row")).changed() {
          app.run_or_alert("options.highlightActiveRow", json!({"on": highlight_row}));
      }
@@ -1220,7 +1340,7 @@ index 1e861871bc6fa15618c87ee832a93bce2a207a08..ff63b25f2752610e75a37d01e11d9d97
      ui.add_space(18.0);
      section(ui, lang, "Options|Editing");
      let mut autocomplete = app.ui.autocomplete;
-@@ -89,7 +98,9 @@ fn agents_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
+@@ -89,7 +98,9 @@
      );
  }
  
@@ -1231,7 +1351,7 @@ index 1e861871bc6fa15618c87ee832a93bce2a207a08..ff63b25f2752610e75a37d01e11d9d97
  fn general_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
      egui::Grid::new("backstage_options_general").num_columns(2).spacing(vec2(18.0, 10.0)).show(ui, |ui| {
          let label = ui.label(lang.tr("Display theme"));
-@@ -126,6 +137,22 @@ fn general_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
+@@ -126,6 +137,22 @@
              .response
              .labelled_by(label.id);
          ui.end_row();
@@ -1255,10 +1375,9 @@ index 1e861871bc6fa15618c87ee832a93bce2a207a08..ff63b25f2752610e75a37d01e11d9d97
  }
  
 diff --git a/crates/ui-egui/src/code_editor.rs b/crates/ui-egui/src/code_editor.rs
-index 589c22e9a15923daae9b0fd837148e28aa2da98b..dc9ac56dfd66444fd1f5a6b63934356b5abd9754 100644
 --- a/crates/ui-egui/src/code_editor.rs
 +++ b/crates/ui-egui/src/code_editor.rs
-@@ -209,9 +209,21 @@ pub fn font() -> FontId {
+@@ -209,9 +209,21 @@
  
  /// A layout job for `text` with syntax colours.
  pub fn layout_job(text: &str, lang: Lang, font: &FontId, plain: egui::Color32, syntax: &Syntax, wrap_width: f32) -> egui::text::LayoutJob {
@@ -1282,10 +1401,9 @@ index 589c22e9a15923daae9b0fd837148e28aa2da98b..dc9ac56dfd66444fd1f5a6b63934356b
              continue;
          }
 diff --git a/crates/ui-egui/src/control.rs b/crates/ui-egui/src/control.rs
-index 49f3f1517f65451cfbb36813c55afe7293c15cdf..2c694b3842cd73f26d4c85c583e09887ac4e2aaa 100644
 --- a/crates/ui-egui/src/control.rs
 +++ b/crates/ui-egui/src/control.rs
-@@ -110,8 +110,10 @@ fn run(app: &mut SheetApp, id: &str, params: Json) -> Result<Json, String> {
+@@ -110,8 +110,10 @@
  /// window afterwards unless the command itself switched windows.
  fn run_in(app: &mut SheetApp, target: gridcraft_engine::Target, id: &str, params: Json) -> Result<Json, String> {
      let guard = app.session.enter_target(target).map_err(|e| e.to_string())?;
@@ -1296,7 +1414,7 @@ index 49f3f1517f65451cfbb36813c55afe7293c15cdf..2c694b3842cd73f26d4c85c583e09887
      r
  }
  
-@@ -261,6 +263,8 @@ pub fn handle(app: &mut SheetApp, ctx: &egui::Context, method: &str, p: &Json) -
+@@ -261,6 +263,8 @@
              let language_params = format!("{{language: {}}} (alias: code)", crate::i18n::Language::code_list("|"));
              for (id, label, params) in [
                  ("ui.ribbonTab", "Ribbon Tab", ""),
@@ -1305,7 +1423,7 @@ index 49f3f1517f65451cfbb36813c55afe7293c15cdf..2c694b3842cd73f26d4c85c583e09887
                  ("app.checkForUpdates", "Check for Updates…", ""),
                  (
                      "data.fromClipboard",
-@@ -310,6 +314,9 @@ pub fn handle(app: &mut SheetApp, ctx: &egui::Context, method: &str, p: &Json) -
+@@ -310,6 +314,9 @@
                  ("app.language.english", "Interface Language: English", ""),
                  ("app.language.japanese", "Interface Language: Japanese", ""),
              ] {
@@ -1316,13 +1434,15 @@ index 49f3f1517f65451cfbb36813c55afe7293c15cdf..2c694b3842cd73f26d4c85c583e09887
              }
              ok(Json::Array(filter_commands(v, s("search"))))
 diff --git a/crates/ui-egui/src/control/tests.rs b/crates/ui-egui/src/control/tests.rs
-index 1e04a108b1df9a93df78096bb018817ccb753abe..e7c23e9b6e38d1246efc289039cab3412e340fa4 100644
 --- a/crates/ui-egui/src/control/tests.rs
 +++ b/crates/ui-egui/src/control/tests.rs
-@@ -29,6 +29,22 @@ fn test_app() -> SheetApp {
- }
- 
- #[test]
+@@ -26,6 +26,22 @@
+     let mut session = gridcraft_engine::Session::new();
+     session.new_workbook();
+     SheetApp::new(session, crate::Services::default())
++}
++
++#[test]
 +fn addressed_wingman_toggle_changes_only_its_window() {
 +    let mut app = test_app();
 +    app.run("options.showWingmanPane", json!({"on":true})).unwrap();
@@ -1336,17 +1456,13 @@ index 1e04a108b1df9a93df78096bb018817ccb753abe..e7c23e9b6e38d1246efc289039cab341
 +    assert_eq!(app.run("view.wingman", json!({})).unwrap()["on"], false, "the active dock was still open");
 +    app.enter_window(other);
 +    assert_eq!(app.run("view.wingman", json!({})).unwrap()["on"], true, "only the targeted dock was closed");
-+}
-+
-+#[test]
- /// Checks that oversized click/drag counts are refused without changing already queued batches, that queued input counts toward the budget, and that normal gestures still queue fully.
- fn oversized_pointer_requests_are_refused_and_leave_the_queue_alone() {
-     let mut app = test_app();
+ }
+ 
+ #[test]
 diff --git a/crates/ui-egui/src/dialogs.rs b/crates/ui-egui/src/dialogs.rs
-index 0ed76e0a0b386ca85dfc6f92b2064c69f25b4c82..7d62a2a1c1e225d7af13b5d3d2d1f02325e0e32e 100644
 --- a/crates/ui-egui/src/dialogs.rs
 +++ b/crates/ui-egui/src/dialogs.rs
-@@ -146,6 +146,9 @@ impl Dialog {
+@@ -146,6 +146,9 @@
              self.values.insert("separator".into(), json!("other"));
          }
          self.values.insert(key.into(), value);
@@ -1356,7 +1472,7 @@ index 0ed76e0a0b386ca85dfc6f92b2064c69f25b4c82..7d62a2a1c1e225d7af13b5d3d2d1f023
      }
  
      /// The reference box the dialog is collapsed to, if any.
-@@ -566,6 +569,7 @@ impl Dialog {
+@@ -566,6 +569,7 @@
                      },
                      Check { key: "skipBlanks", label: "Skip blanks" },
                      Check { key: "transpose", label: "Transpose (E)" },
@@ -1365,10 +1481,9 @@ index 0ed76e0a0b386ca85dfc6f92b2064c69f25b4c82..7d62a2a1c1e225d7af13b5d3d2d1f023
                  ],
                  json!({"what": "all", "operation": "none"}),
 diff --git a/crates/ui-egui/src/dialogs/command_search.rs b/crates/ui-egui/src/dialogs/command_search.rs
-index 44b518ff9b4c8804a20497cdc9ace3960a741d3b..79c3434420c2b5c82b201736942bdb8b85523c65 100644
 --- a/crates/ui-egui/src/dialogs/command_search.rs
 +++ b/crates/ui-egui/src/dialogs/command_search.rs
-@@ -22,15 +22,19 @@ pub(super) fn command_search(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dial
+@@ -22,15 +22,19 @@
  
      let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
      let q = d.search.to_ascii_lowercase();
@@ -1392,12 +1507,11 @@ index 44b518ff9b4c8804a20497cdc9ace3960a741d3b..79c3434420c2b5c82b201736942bdb8b
      let last = cmds.len().saturating_sub(1);
  
 diff --git a/crates/ui-egui/src/dialogs/paste.rs b/crates/ui-egui/src/dialogs/paste.rs
-index 253729b2a85cc39e4eaf7b255d177dc3cc7cd1c2..85947752db718504cb1230ef02d0a2ef7f71c432 100644
 --- a/crates/ui-egui/src/dialogs/paste.rs
 +++ b/crates/ui-egui/src/dialogs/paste.rs
-@@ -1,5 +1,13 @@
+@@ -1,4 +1,12 @@
  use super::{Dialog, Field, Json, Key, SheetApp, Stroke, json, theme, vec2};
- 
++
 +pub(super) fn can_keep_references(d: &Dialog) -> bool {
 +    d.values.get("link").and_then(Json::as_bool) != Some(true)
 +        && matches!(
@@ -1405,11 +1519,10 @@ index 253729b2a85cc39e4eaf7b255d177dc3cc7cd1c2..85947752db718504cb1230ef02d0a2ef
 +            "all" | "allExceptBorders" | "formulas" | "formulasAndNumberFormats" | "validation"
 +        )
 +}
-+
+ 
  /// Paste Special as Excel lays it out: Paste and Operation each in two columns of options, Skip
  /// blanks and Transpose side by side, and Paste Link as a button that pastes at once. The options
- /// come from the dialog's `fields`, so the letter shortcuts and the control channel see the same.
-@@ -53,6 +61,19 @@ pub(super) fn paste_special(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialo
+@@ -53,6 +61,19 @@
              }
              ui.end_row();
          });
@@ -1429,7 +1542,7 @@ index 253729b2a85cc39e4eaf7b255d177dc3cc7cd1c2..85947752db718504cb1230ef02d0a2ef
      });
      ui.add_space(8.0);
      ui.separator();
-@@ -61,7 +82,7 @@ pub(super) fn paste_special(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialo
+@@ -61,7 +82,7 @@
          if ui.button(lang.tr("Paste Link")).on_hover_text(lang.tr("Paste formulas that refer to the copied cells")).clicked() || link_now {
              d.values.insert("what".into(), json!("all"));
              d.values.insert("operation".into(), json!("none"));
@@ -1438,7 +1551,7 @@ index 253729b2a85cc39e4eaf7b255d177dc3cc7cd1c2..85947752db718504cb1230ef02d0a2ef
              *confirm = true;
          }
          ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-@@ -143,7 +164,7 @@ pub(super) fn paste_special_shortcuts(d: &mut Dialog, ctx: &egui::Context) {
+@@ -143,7 +164,7 @@
          }
          match mnemonic_action(key).map(|(_, action)| action) {
              Some(Mnemonic::Set(field, value)) => {
@@ -1448,10 +1561,9 @@ index 253729b2a85cc39e4eaf7b255d177dc3cc7cd1c2..85947752db718504cb1230ef02d0a2ef
              Some(Mnemonic::Toggle(field)) => {
                  let on = d.values.get(field).and_then(Json::as_bool).unwrap_or(false);
 diff --git a/crates/ui-egui/src/i18n/it.rs b/crates/ui-egui/src/i18n/it.rs
-index ae6006bb914645863d6b191929e6554fff943233..47bc651848d4b543f36bbfd273ebea5f795f7845 100644
 --- a/crates/ui-egui/src/i18n/it.rs
 +++ b/crates/ui-egui/src/i18n/it.rs
-@@ -437,6 +437,16 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
+@@ -437,6 +437,16 @@
          "Options|Save" => "Salvataggio",
          "Options|Editing" => "Modifica",
          "Show formula bar" => "Mostra barra della formula",
@@ -1469,10 +1581,9 @@ index ae6006bb914645863d6b191929e6554fff943233..47bc651848d4b543f36bbfd273ebea5f
          "Enable AutoComplete for cell values" => "Abilita Completamento automatico per i valori delle celle",
          "Save .xlsx workbooks automatically after every change" => "Salva automaticamente le cartelle di lavoro .xlsx dopo ogni modifica",
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index 800ee2267a8bf96067aef68846e0092897bc9c82..bf9efc0d9ca4d42cdcbd412e4744c8b80c955c82 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
-@@ -70,6 +70,7 @@ mod updates_ui;
+@@ -70,6 +70,7 @@
  mod viewports;
  pub mod widgets;
  mod window_ui;
@@ -1480,7 +1591,7 @@ index 800ee2267a8bf96067aef68846e0092897bc9c82..bf9efc0d9ca4d42cdcbd412e4744c8b8
  pub mod wordart;
  
  pub use window_ui::WindowUi;
-@@ -116,6 +117,7 @@ pub struct UiState {
+@@ -116,6 +117,7 @@
      pub system_theme: bool,
      pub ribbon_tab: String,
      pub ribbon_collapsed: bool,
@@ -1488,7 +1599,7 @@ index 800ee2267a8bf96067aef68846e0092897bc9c82..bf9efc0d9ca4d42cdcbd412e4744c8b8
      pub formula_bar_expanded: bool,
      /// Lines the expanded formula bar shows: the height its bottom edge was last dragged to.
      /// Expanding it again (the chevron, Ctrl+Shift+U) returns to that height.
-@@ -156,6 +158,8 @@ pub struct UiState {
+@@ -156,6 +158,8 @@
  
  pub const INTERFACE_SCALE_MIN: u16 = 75;
  pub const INTERFACE_SCALE_MAX: u16 = 200;
@@ -1497,7 +1608,7 @@ index 800ee2267a8bf96067aef68846e0092897bc9c82..bf9efc0d9ca4d42cdcbd412e4744c8b8
  
  /// A requested interface size, rounded and clamped to the supported range; `None` when it isn't
  /// a finite number.
-@@ -175,6 +179,7 @@ impl Default for UiState {
+@@ -175,6 +179,7 @@
              system_theme: false,
              ribbon_tab: "Home".into(),
              ribbon_collapsed: false,
@@ -1505,7 +1616,7 @@ index 800ee2267a8bf96067aef68846e0092897bc9c82..bf9efc0d9ca4d42cdcbd412e4744c8b8
              formula_bar_expanded: false,
              formula_bar_lines: formula_bar::MAX_LINES,
              status_bar: true,
-@@ -252,6 +257,7 @@ pub(crate) type AgentRoots = std::sync::Arc<gridcraft_engine::file_access::Autom
+@@ -252,6 +257,7 @@
  pub(crate) type WorkbookSnapshot = Vec<(u64, std::sync::Arc<gridcraft_engine::model::Workbook>)>;
  
  pub struct SheetApp {
@@ -1514,10 +1625,9 @@ index 800ee2267a8bf96067aef68846e0092897bc9c82..bf9efc0d9ca4d42cdcbd412e4744c8b8
      pub ui: UiState,
      /// The window chrome to draw (see [`Chrome`]).
 diff --git a/crates/ui-egui/src/macro_editor.rs b/crates/ui-egui/src/macro_editor.rs
-index cb7acafff57c2689ad7b901dd1b489afe4d461f3..a3d53d4e39fb4e2473f45d4a21394dfb69db3d19 100644
 --- a/crates/ui-egui/src/macro_editor.rs
 +++ b/crates/ui-egui/src/macro_editor.rs
-@@ -52,6 +52,7 @@ pub struct Picker {
+@@ -52,6 +52,7 @@
  /// The editor's state while it is open.
  #[derive(Clone, Debug)]
  pub struct Editor {
@@ -1525,7 +1635,7 @@ index cb7acafff57c2689ad7b901dd1b489afe4d461f3..a3d53d4e39fb4e2473f45d4a21394dfb
      /// The workbook (`DocState::uid`) the macro is in: the editor saves, checks and runs there only.
      pub doc: u64,
      pub draft: Macro,
-@@ -539,6 +540,7 @@ pub fn open(app: &mut SheetApp, params: &Json) -> Option<Dialog> {
+@@ -539,6 +540,7 @@
      let selected = (!draft.steps.is_empty()).then(|| "1".to_string());
      let doc = doc.uid;
      app.macros.editor = Some(Editor {
@@ -1533,7 +1643,7 @@ index cb7acafff57c2689ad7b901dd1b489afe4d461f3..a3d53d4e39fb4e2473f45d4a21394dfb
          doc,
          opened_as: draft.name.clone(),
          draft,
-@@ -618,6 +620,10 @@ pub fn save(app: &mut SheetApp, ed: &mut Editor) -> bool {
+@@ -618,6 +620,10 @@
          Ok(_) => {
              ed.saved_as = Some(ed.draft.name.clone());
              ed.dirty = false;
@@ -1544,7 +1654,7 @@ index cb7acafff57c2689ad7b901dd1b489afe4d461f3..a3d53d4e39fb4e2473f45d4a21394dfb
              true
          }
          Err(e) => {
-@@ -916,10 +922,12 @@ pub fn window(app: &mut SheetApp, ctx: &egui::Context, d: &mut Dialog, open: &mu
+@@ -916,10 +922,12 @@
      let home_title = home_title(app, &ed);
      let dirty_mark = if ed.dirty { " •" } else { "" };
      let screen = ctx.content_rect();
@@ -1558,7 +1668,7 @@ index cb7acafff57c2689ad7b901dd1b489afe4d461f3..a3d53d4e39fb4e2473f45d4a21394dfb
          .id(Id::unique("gridcraft.macro_editor"))
          .collapsible(false)
          .resizable(true)
-@@ -927,25 +935,24 @@ pub fn window(app: &mut SheetApp, ctx: &egui::Context, d: &mut Dialog, open: &mu
+@@ -927,25 +935,24 @@
          .default_size(vec2(840.0, 560.0).min(fit))
          .min_size(vec2(660.0, 380.0).min(fit))
          // To the right, so the data the overlays mark (usually top left) stays in view.
@@ -1571,6 +1681,15 @@ index cb7acafff57c2689ad7b901dd1b489afe4d461f3..a3d53d4e39fb4e2473f45d4a21394dfb
 -                    egui::RichText::new(format!("This macro is in “{home_title}”. Switch back to it to edit, check or run the macro."))
 -                        .color(t.danger),
 -                );
+-            }
+-            ui.add_enabled_ui(home, |ui| {
+-                if let Some(key) = ed.refs.collapsed.clone() {
+-                    ref_edit(app, ui, d, &mut ed.refs, &key, 340.0);
+-                    apply_ref_value(&mut ed, d, &key);
+-                    return;
+-                }
+-                body(app, ui, d, &mut ed);
+-            });
 +        .default_pos(pos2((screen.right() - 860.0).max(screen.left() + 20.0), screen.top() + 190.0));
 +    let window = if crate::wingman::dock_left(app).is_some() { window.constrain_to(screen).max_size(fit) } else { window };
 +    window.open(&mut win_open).show(ctx, |ui| {
@@ -1585,22 +1704,14 @@ index cb7acafff57c2689ad7b901dd1b489afe4d461f3..a3d53d4e39fb4e2473f45d4a21394dfb
 +                ref_edit(app, ui, d, &mut ed.refs, &key, 340.0);
 +                apply_ref_value(&mut ed, d, &key);
 +                return;
-             }
--            ui.add_enabled_ui(home, |ui| {
--                if let Some(key) = ed.refs.collapsed.clone() {
--                    ref_edit(app, ui, d, &mut ed.refs, &key, 340.0);
--                    apply_ref_value(&mut ed, d, &key);
--                    return;
--                }
--                body(app, ui, d, &mut ed);
--            });
++            }
 +            body(app, ui, d, &mut ed);
          });
 +    });
      if ed.refs.pick.is_some() && !ed.refs.drawn {
          ed.refs.pick = None;
      }
-@@ -1205,6 +1212,7 @@ fn body(app: &mut SheetApp, ui: &mut Ui, d: &mut Dialog, ed: &mut Editor) {
+@@ -1205,6 +1212,7 @@
          if ui.add_enabled(ed.dirty && !debugging, egui::Button::new("Save")).clicked() {
              save(app, ed);
          }
@@ -1608,7 +1719,7 @@ index cb7acafff57c2689ad7b901dd1b489afe4d461f3..a3d53d4e39fb4e2473f45d4a21394dfb
      });
      ui.add_space(2.0);
      toolbar(app, ui, ed, debugging);
-@@ -1642,6 +1650,9 @@ fn picker(ui: &mut Ui, ed: &mut Editor) {
+@@ -1642,6 +1650,9 @@
  // ---------------------------------------------------------------- the inspector
  
  fn inspector(app: &mut SheetApp, ui: &mut Ui, d: &mut Dialog, ed: &mut Editor, debugging: bool) {
@@ -1618,7 +1729,7 @@ index cb7acafff57c2689ad7b901dd1b489afe4d461f3..a3d53d4e39fb4e2473f45d4a21394dfb
      ui.horizontal_wrapped(|ui| {
          for (tab, label) in [(Tab::Step, "Details"), (Tab::Inputs, "Inputs"), (Tab::Output, "Output")] {
              if ui.selectable_label(ed.tab == tab, label).clicked() {
-@@ -1980,12 +1991,15 @@ fn command_fields(app: &mut SheetApp, ui: &mut Ui, d: &mut Dialog, ed: &mut Edit
+@@ -1980,12 +1991,15 @@
                      let jk = format!("json:{path}:{k}");
                      let mut text = d.values.get(&jk).and_then(Json::as_str).map(str::to_string).unwrap_or_else(|| other.to_string());
                      let ok = serde_json::from_str::<Json>(&text).is_ok();
@@ -1636,10 +1747,9 @@ index cb7acafff57c2689ad7b901dd1b489afe4d461f3..a3d53d4e39fb4e2473f45d4a21394dfb
                      if r.changed() {
                          if let Ok(v) = serde_json::from_str::<Json>(&text) {
 diff --git a/crates/ui-egui/src/ribbon.rs b/crates/ui-egui/src/ribbon.rs
-index d42f912979e0328ce48f60853ae032a1ae3ef4c9..1bd78b761484ad8f27d2f3660a7bd843f6b82951 100644
 --- a/crates/ui-egui/src/ribbon.rs
 +++ b/crates/ui-egui/src/ribbon.rs
-@@ -62,23 +62,37 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
+@@ -62,23 +62,37 @@
          .show(ui, |ui| {
              // Tabs row.
              let tabs_rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 32.0));
@@ -1685,7 +1795,7 @@ index d42f912979e0328ce48f60853ae032a1ae3ef4c9..1bd78b761484ad8f27d2f3660a7bd843
                          if resp.hovered() && !active {
                              ui.painter().rect_filled(r.shrink2(vec2(2.0, 4.0)), 5.0, t.hover);
                          }
-@@ -89,7 +103,7 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
+@@ -89,7 +103,7 @@
                          } else {
                              t.text_dim
                          };
@@ -1694,7 +1804,7 @@ index d42f912979e0328ce48f60853ae032a1ae3ef4c9..1bd78b761484ad8f27d2f3660a7bd843
                          if active {
                              let ul = Rect::from_center_size(pos2(r.center().x, r.bottom() - 3.0), vec2(tw.clamp(20.0, 40.0), 3.0));
                              ui.painter().rect_filled(ul, 1.5, t.accent);
-@@ -112,6 +126,24 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
+@@ -112,6 +126,24 @@
                          }
                      }
                  });
@@ -1719,7 +1829,7 @@ index d42f912979e0328ce48f60853ae032a1ae3ef4c9..1bd78b761484ad8f27d2f3660a7bd843
              });
              if collapsed {
                  return;
-@@ -123,6 +155,7 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
+@@ -123,6 +155,7 @@
              let screen = ui.ctx().content_rect();
              let fits = (screen.right() - left - (left - screen.left()).max(0.0)).max(0.0);
              let card = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width().min(fits), 88.0));
@@ -1728,24 +1838,22 @@ index d42f912979e0328ce48f60853ae032a1ae3ef4c9..1bd78b761484ad8f27d2f3660a7bd843
              ui.painter().rect_stroke(card, 10.0, Stroke::new(1.0, t.ribbon_border), StrokeKind::Inside);
              let inner = card.shrink2(vec2(10.0, 6.0));
 diff --git a/crates/ui-egui/src/ribbon/title_bar.rs b/crates/ui-egui/src/ribbon/title_bar.rs
-index e6de96f20c3ef4b8e72e3bf3f4f24152106afe7a..367296b4aa7d7c710636c21f70b0a465271274cc 100644
 --- a/crates/ui-egui/src/ribbon/title_bar.rs
 +++ b/crates/ui-egui/src/ribbon/title_bar.rs
-@@ -114,6 +114,9 @@ pub fn title_bar(app: &mut SheetApp, ui: &mut Ui) {
+@@ -113,6 +113,9 @@
+                     if ui.button(label).clicked() {
                          app.run_or_alert(id, json!({}));
                      }
-                 }
++                }
 +                if app.ui.show_wingman_pane && ui.button(app.ui.language.tr("Wingman")).clicked() {
 +                    app.run_or_alert("view.wingman", json!({}));
-+                }
+                 }
                  if ui.button("Print…").clicked() {
                      app.print_now(json!({}));
-                 }
 diff --git a/crates/ui-egui/src/ribbon/view.rs b/crates/ui-egui/src/ribbon/view.rs
-index e803d11459630433c4250368e804eb5fecf10db7..2ae72ab96fb829c852bb499f7e2dc7d1bb14706c 100644
 --- a/crates/ui-egui/src/ribbon/view.rs
 +++ b/crates/ui-egui/src/ribbon/view.rs
-@@ -135,7 +135,7 @@ pub(super) fn view(app: &mut SheetApp, ui: &mut Ui) {
+@@ -135,7 +135,7 @@
              .width(120.0)
              .selected_text(egui::RichText::new(text(current)).font(theme::ui_font(12.5)))
              .show_ui(ui, |ui| {
@@ -1755,10 +1863,9 @@ index e803d11459630433c4250368e804eb5fecf10db7..2ae72ab96fb829c852bb499f7e2dc7d1
                          act(app, "view.interfaceScale", json!({"percent": v}));
                      }
 diff --git a/crates/ui-egui/src/window_ui.rs b/crates/ui-egui/src/window_ui.rs
-index d68b7e3d889fa5d2da3e65825f08d5934af80a09..f32d452c080dd3f068c7ecad1ce1ee4c8488e084 100644
 --- a/crates/ui-egui/src/window_ui.rs
 +++ b/crates/ui-egui/src/window_ui.rs
-@@ -13,6 +13,7 @@ use crate::{Notice, SheetApp, backstage, dialogs, editor, grid, keytips, text_bo
+@@ -13,6 +13,7 @@
  /// One window's parked interface state (see the module docs).
  #[derive(Default)]
  pub struct WindowUi {
@@ -1766,7 +1873,7 @@ index d68b7e3d889fa5d2da3e65825f08d5934af80a09..f32d452c080dd3f068c7ecad1ce1ee4c
      editor: Option<editor::EditState>,
      text_box_editor: Option<text_box::EditState>,
      dialog: Option<dialogs::Dialog>,
-@@ -53,10 +54,21 @@ impl WindowUi {
+@@ -53,10 +54,21 @@
  }
  
  impl SheetApp {
@@ -1788,7 +1895,7 @@ index d68b7e3d889fa5d2da3e65825f08d5934af80a09..f32d452c080dd3f068c7ecad1ce1ee4c
              editor,
              text_box_editor,
              dialog,
-@@ -74,6 +86,7 @@ impl SheetApp {
+@@ -74,6 +86,7 @@
              mode,
              keytip_invoke_next,
          } = w;
@@ -1797,10 +1904,9 @@ index d68b7e3d889fa5d2da3e65825f08d5934af80a09..f32d452c080dd3f068c7ecad1ce1ee4c
          std::mem::swap(&mut self.text_box_editor, text_box_editor);
          std::mem::swap(&mut self.dialog, dialog);
 diff --git a/crates/ui-egui/tests/it/file_menu.rs b/crates/ui-egui/tests/it/file_menu.rs
-index 60b1bb86fff962d57e6c1faa12977713960dcfeb..a76b8f7ac08f29ec2dba141e0efa1ba930c4a3d4 100644
 --- a/crates/ui-egui/tests/it/file_menu.rs
 +++ b/crates/ui-egui/tests/it/file_menu.rs
-@@ -290,6 +290,47 @@ fn translated_options_headings_show_no_context_prefix() {
+@@ -394,6 +394,47 @@
      }
  }
  
@@ -1848,7 +1954,7 @@ index 60b1bb86fff962d57e6c1faa12977713960dcfeb..a76b8f7ac08f29ec2dba141e0efa1ba9
  #[test]
  fn file_account_shows_the_version_and_opens_about() {
      let mut h = harness(Services::default());
-@@ -1073,3 +1114,44 @@ fn a_download_asks_before_it_drops_a_print_exclusion() {
+@@ -1177,3 +1218,44 @@
          assert_eq!((names.len(), names.first().map(|n| n.ends_with(kind.unwrap_or_default()))), (usize::from(kind.is_some()), kind.map(|_| true)));
      }
  }
@@ -1893,11 +1999,55 @@ index 60b1bb86fff962d57e6c1faa12977713960dcfeb..a76b8f7ac08f29ec2dba141e0efa1ba9
 +    h.run_steps(3);
 +    assert_eq!(h.state().ui.interface_scale, 150);
 +}
+diff --git a/crates/xlsx/src/lib.rs b/crates/xlsx/src/lib.rs
+--- a/crates/xlsx/src/lib.rs
++++ b/crates/xlsx/src/lib.rs
+@@ -26,6 +26,7 @@
+ mod package;
+ mod passthrough;
+ mod pivot;
++craft_ai_agents::wingman::bind!(gridcraft_xlsx_project_data);
+ mod python_part;
+ mod read;
+ mod richdata;
+diff --git a/crates/xlsx/src/package.rs b/crates/xlsx/src/package.rs
+--- a/crates/xlsx/src/package.rs
++++ b/crates/xlsx/src/package.rs
+@@ -69,7 +69,6 @@
+     }
+ 
+     /// Every part's (normalized) name, sorted.
+-    #[cfg(test)]
+     pub fn names(&self) -> Vec<String> {
+         self.opc.names().into_iter().map(str::to_string).collect()
+     }
+diff --git a/crates/xlsx/src/read.rs b/crates/xlsx/src/read.rs
+--- a/crates/xlsx/src/read.rs
++++ b/crates/xlsx/src/read.rs
+@@ -654,6 +654,7 @@
+         }
+     }
+     wb.preserved = kept.workbook(&mut cx, &wb_part, &wb_xml, &file_to_model, libreoffice_ref_syntax.as_deref());
++    crate::project_data::read(&mut wb, &mut cx);
+     if let Some(w) = cx.python.warning() {
+         cx.warn(w);
+     }
+diff --git a/crates/xlsx/src/write.rs b/crates/xlsx/src/write.rs
+--- a/crates/xlsx/src/write.rs
++++ b/crates/xlsx/src/write.rs
+@@ -302,6 +302,8 @@
+ }
+ 
+ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: Option<&str>, functions: FunctionInfo) -> Result<Vec<u8>, IoError> {
++    let project = crate::project_data::prepare(wb)?;
++    let wb = project.as_ref().unwrap_or(wb);
+     validate_xlsx_workbook(wb)?;
+     let mut out = Out {
+         parts: vec![],
 diff --git a/xtask/src/main.rs b/xtask/src/main.rs
-index 26e3a7770894581a81c80b2f371bd136e82fc132..1a85d28fc8f8221f7109d0722c8c3a7721e6d986 100644
 --- a/xtask/src/main.rs
 +++ b/xtask/src/main.rs
-@@ -15,6 +15,8 @@ mod layers;
+@@ -15,6 +15,8 @@
  mod parity;
  mod stats;
  mod version;
@@ -1906,7 +2056,7 @@ index 26e3a7770894581a81c80b2f371bd136e82fc132..1a85d28fc8f8221f7109d0722c8c3a77
  
  use std::path::{Path, PathBuf};
  use std::process::{Command, ExitCode, Stdio};
-@@ -24,7 +26,7 @@ usage: cargo xtask <command>
+@@ -24,7 +26,7 @@
  
  commands:
    ci              i18n-report, fmt --check, clippy -D warnings, test, doctest, assets, layers, wasm,
@@ -1915,7 +2065,7 @@ index 26e3a7770894581a81c80b2f371bd136e82fc132..1a85d28fc8f8221f7109d0722c8c3a77
                    only if docs/parity-checklist.md exists)
    test            workspace tests (cargo nextest when installed, else cargo test), then doctests
    assets          check that every icon/image/font/sample file is attributed in ATTRIBUTION.md
-@@ -33,6 +35,8 @@ commands:
+@@ -33,6 +35,8 @@
    wasm            cargo check --target wasm32-unknown-unknown for the L0-L5 crates (+ gridcraft-web), one call
    parity [--check] [--out PATH]
                    write docs/parity-checklist.md from gridcraft_engine::catalog (implemented vs missing ids)
@@ -1924,7 +2074,7 @@ index 26e3a7770894581a81c80b2f371bd136e82fc132..1a85d28fc8f8221f7109d0722c8c3a77
    keytips [--check]
                    regenerate crates/ui-egui/src/keytips/generated.rs from keytips.json (--check: fail if stale)
    version [set X.Y.Z[-pre]]
-@@ -58,6 +62,8 @@ fn main() -> ExitCode {
+@@ -58,6 +62,8 @@
          Some("bench") => bench::run(&root(), &rest),
          Some("stats") => stats::run(&root(), rest.contains(&"--exact")),
          Some("parity") => parity::run(&root(), &rest),
@@ -1933,7 +2083,7 @@ index 26e3a7770894581a81c80b2f371bd136e82fc132..1a85d28fc8f8221f7109d0722c8c3a77
          Some("keytips") => keytips::run(&root(), &rest),
          Some("ico") => ico::run(&rest),
          Some("version") => version::run(&root(), &rest),
-@@ -237,6 +243,8 @@ fn cmd_ci() -> Result<(), String> {
+@@ -237,6 +243,8 @@
              }),
          ),
          ("keytips", Box::new(|| keytips::run(&root(), &["--check"]))),
@@ -1942,112 +2092,3 @@ index 26e3a7770894581a81c80b2f371bd136e82fc132..1a85d28fc8f8221f7109d0722c8c3a77
      ];
      let mut done = Vec::new();
      for (name, f) in &steps {
-diff --git a/crates/engine/src/cmd/pivot/create.rs b/crates/engine/src/cmd/pivot/create.rs
-index 2c29eb5975844a8d31aa214362ef5726c0991847..b9f9604e6eb346891ade53a8d6feb396b8043239 100644
---- a/crates/engine/src/cmd/pivot/create.rs
-+++ b/crates/engine/src/cmd/pivot/create.rs
-@@ -156,7 +156,8 @@ pub(super) fn insert_pivot(s: &mut Session, p: &Json) -> Result<Json> {
-         let sh = cx.sheet_mut(si)?;
-         sh.pivots.push(pt);
-         let pi = sh.pivots.len() - 1;
--        let area = pv::refresh(&mut cx.wb, si, pi, replace).map_err(other)?;
-+        let limit = p["maxReportCells"].as_u64().unwrap_or(pv::MAX_OUTPUT_CELLS);
-+        let area = pv::refresh_limited(&mut cx.wb, si, pi, replace, limit).map_err(other)?;
-         cx.wb.set_active_sheet(si);
-         *cx.sel = crate::Selection::at(anchor);
-         cx.structural = true;
-diff --git a/crates/engine/src/cmd/pivot/fields.rs b/crates/engine/src/cmd/pivot/fields.rs
-index 70d6f991cc6cb48a375f8bf8495b66681edc49b6..bad34445bcc5b59a6f58c0b8f7b32336f0ec8bf8 100644
---- a/crates/engine/src/cmd/pivot/fields.rs
-+++ b/crates/engine/src/cmd/pivot/fields.rs
-@@ -224,7 +224,8 @@ pub(super) fn update(s: &mut Session, p: &Json, f: impl FnOnce(&mut PivotTable,
-         if let Some(slot) = cx.sheet_mut(si)?.pivots.get_mut(pi) {
-             *slot = new;
-         }
--        let area = pv::refresh(&mut cx.wb, si, pi, replace).map_err(other)?;
-+        let limit = p["maxReportCells"].as_u64().unwrap_or(pv::MAX_OUTPUT_CELLS);
-+        let area = pv::refresh_limited(&mut cx.wb, si, pi, replace, limit).map_err(other)?;
-         cx.structural = true;
-         if out.is_null() {
-             out = json!({});
-diff --git a/crates/engine/src/pivot.rs b/crates/engine/src/pivot.rs
-index ea1953db2ed862924be1823a390a3ceb5717e0b9..242435606927fb322f14550dcda6c8fe76a49b10 100644
---- a/crates/engine/src/pivot.rs
-+++ b/crates/engine/src/pivot.rs
-@@ -239,8 +239,13 @@ pub fn compute(wb: &Workbook, pt: &PivotTable, pivot_sheet: usize) -> Result<Out
- /// Recomputes a pivot and writes its report. With `replace` false, refuses when the target area
- /// holds other data. Returns the written area.
- pub fn refresh(wb: &mut Workbook, sheet: usize, idx: usize, replace: bool) -> Result<RangeRef, String> {
-+    refresh_limited(wb, sheet, idx, replace, MAX_OUTPUT_CELLS)
-+}
-+
-+pub(crate) fn refresh_limited(wb: &mut Workbook, sheet: usize, idx: usize, replace: bool, limit: u64) -> Result<RangeRef, String> {
-     let pt = wb.sheet(sheet).and_then(|s| s.pivots.get(idx)).cloned().ok_or("There's no such PivotTable.")?;
--    let out = compute(wb, &pt, sheet)?;
-+    let src = read_source(wb, &pt.source, sheet)?;
-+    let out = compute::compute_from_limited(wb, &pt, &src, None, limit.min(MAX_OUTPUT_CELLS))?;
-     let h = out.height().max(1);
-     let w = out.width.max(1);
-     let k = out.body_offset;
-diff --git a/crates/engine/src/pivot/compute.rs b/crates/engine/src/pivot/compute.rs
-index ff60655534a10f63a11750e886464bcfadaccfab..f9cc03c77a38bcc642f15b1c2cbbfbc78b3abc4c 100644
---- a/crates/engine/src/pivot/compute.rs
-+++ b/crates/engine/src/pivot/compute.rs
-@@ -547,7 +547,11 @@ fn data_columns(specs: &[ColSpec], has_column_fields: bool, on_rows: bool, value
-     Ok(columns)
- }
- 
--pub(super) fn compute_from(wb: &Workbook, pt: &PivotTable, src: &Source, mut probe: Option<&mut Probe>) -> Result<Output, String> {
-+pub(super) fn compute_from(wb: &Workbook, pt: &PivotTable, src: &Source, probe: Option<&mut Probe>) -> Result<Output, String> {
-+    compute_from_limited(wb, pt, src, probe, super::MAX_OUTPUT_CELLS)
-+}
-+
-+pub(super) fn compute_from_limited(wb: &Workbook, pt: &PivotTable, src: &Source, mut probe: Option<&mut Probe>, limit: u64) -> Result<Output, String> {
-     let fmt_of = |c: usize| src.formats.get(c).cloned().unwrap_or_else(|| "General".into());
-     let rows: Vec<(usize, &PivotField)> = pt.rows.iter().filter_map(|f| src.col(&f.source_col).map(|c| (c, f))).collect();
-     let cols: Vec<(usize, &PivotField)> = pt.columns.iter().filter_map(|f| src.col(&f.source_col).map(|c| (c, f))).collect();
-@@ -724,7 +728,7 @@ pub(super) fn compute_from(wb: &Workbook, pt: &PivotTable, src: &Source, mut pro
-         width = width.max(1);
-     }
-     let width = width.max(1);
--    let mut g = Grid { rows: vec![], kinds: vec![], width };
-+    let mut g = Grid { rows: vec![], kinds: vec![], width, limit };
- 
-     // ---- report filters
-     for (c, f, _, _) in &shown_filters {
-@@ -783,6 +787,9 @@ pub(super) fn compute_from(wb: &Workbook, pt: &PivotTable, src: &Source, mut pro
-             show_values_row: pt.show_values_row,
-         },
-     )?;
-+    if (g.rows.len() as u64 + lines.len() as u64) * width as u64 > limit {
-+        return Err("The PivotTable report is too large.".into());
-+    }
-     let val_name = |vi: usize| vals.get(vi).map(|(_, value)| value.name.clone()).unwrap_or_default();
- 
-     // ---- body
-diff --git a/crates/engine/src/pivot/output.rs b/crates/engine/src/pivot/output.rs
-index 56dbf526effd304c2e172f7b66c901e8d3735cdd..35061c29053ea89f6058d5f81aa0b5c326b59b92 100644
---- a/crates/engine/src/pivot/output.rs
-+++ b/crates/engine/src/pivot/output.rs
-@@ -1,6 +1,6 @@
- use super::items::{Acc, FieldItems, Node, is_collapsed};
- use super::{
--    BorderLine, BorderStyle, Color, Fill, HAlign, HashMap, MAX_COLS, MAX_OUTPUT_CELLS, MAX_ROWS, NumFmt, PivotDataCell, PivotField, PivotLayout,
-+    BorderLine, BorderStyle, Color, Fill, HAlign, HashMap, MAX_COLS, MAX_ROWS, NumFmt, PivotDataCell, PivotField, PivotLayout,
-     PivotTable, Style, Value,
- };
- 
-@@ -79,11 +79,12 @@ pub(super) struct Grid {
-     pub(super) rows: Vec<Vec<OutCell>>,
-     pub(super) kinds: Vec<RowKind>,
-     pub(super) width: usize,
-+    pub(super) limit: u64,
- }
- 
- impl Grid {
-     pub(super) fn push_row(&mut self, kind: RowKind) -> Result<usize, String> {
--        if (self.rows.len() as u64 + 1) * self.width.max(1) as u64 > MAX_OUTPUT_CELLS || self.rows.len() as u64 >= MAX_ROWS as u64 {
-+        if (self.rows.len() as u64 + 1) * self.width.max(1) as u64 > self.limit || self.rows.len() as u64 >= MAX_ROWS as u64 {
-             return Err("The PivotTable report is too large.".into());
-         }
-         self.rows.push(vec![OutCell::empty(); self.width]);

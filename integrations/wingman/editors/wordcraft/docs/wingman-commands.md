@@ -10,6 +10,7 @@ A pointer such as `the:34` is one-based and follows body reading order, includin
 | --- | --- |
 | `document_wordOccurrence` | Read · `pointer:string matchCase?:boolean` |
 | `document_readBlocks` | Read · `start?:index limit?:index` |
+| `document_readBlockText` | Read · `start:index charOffset?:index` |
 | `document_searchBody` | Read · `text:text start?:index` |
 
 ## Edit

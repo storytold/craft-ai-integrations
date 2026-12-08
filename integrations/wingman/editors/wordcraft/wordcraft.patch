@@ -1,77 +1,7 @@
-diff --git a/crates/engine/src/session.rs b/crates/engine/src/session.rs
---- a/crates/engine/src/session.rs
-+++ b/crates/engine/src/session.rs
-@@ -15,6 +15,7 @@
- mod documents;
-+craft_ai_agents::wingman::bind!(wordcraft_project);
- mod views;
- pub use documents::{DocInfo, DocState};
- use documents::{document_id_mark, next_document_id, untitled_name};
- pub use views::WindowView;
- mod history;
-@@ -48,6 +49,7 @@
- pub struct Session {
-+    project_chats: std::collections::BTreeMap<u64, project_chats::Data>,
-     pub doc: Document,
-     pub sel: Selection,
-     pub view: ViewState,
-     /// Formatting picked with a collapsed caret, applied to the next typed text.
-     pub pending: Option<CharProps>,
-diff --git a/crates/engine/src/session/lifecycle.rs b/crates/engine/src/session/lifecycle.rs
---- a/crates/engine/src/session/lifecycle.rs
-+++ b/crates/engine/src/session/lifecycle.rs
-@@ -94,6 +94,7 @@
-         Session {
-+            project_chats: Default::default(),
-             doc,
-             sel,
-             view,
-             pending,
-             pending_at,
-diff --git a/crates/engine/src/session/documents.rs b/crates/engine/src/session/documents.rs
---- a/crates/engine/src/session/documents.rs
-+++ b/crates/engine/src/session/documents.rs
-@@ -259,6 +259,7 @@
-             // Shared by every open document.
-+            project_chats: _,
-             // Names the document it belongs to, so it never applies to another one.
-             review_target: _,
-             user_dict_path: _,
-             default_user_dict_path: _,
-             clipboard: _,
-diff --git a/crates/engine/src/session/query.rs b/crates/engine/src/session/query.rs
---- a/crates/engine/src/session/query.rs
-+++ b/crates/engine/src/session/query.rs
-@@ -101,5 +101,6 @@
-     pub fn touch(&mut self) {
-+        self.preserve_project_chats();
-         self.rev = self.rev.wrapping_add(1);
-         self.dirty = true;
-     }
- 
-diff --git a/crates/engine/src/session/snapshot.rs b/crates/engine/src/session/snapshot.rs
---- a/crates/engine/src/session/snapshot.rs
-+++ b/crates/engine/src/session/snapshot.rs
-@@ -74,4 +74,5 @@
-         let Session {
-+            project_chats: _,
-             doc,
-             sel,
-             view: _,
-@@ -255,6 +255,7 @@
-+        let project_changed = self.preserve_project_chats();
-         self.touch();
--        self.dirty = dirty;
-+        self.dirty = dirty || project_changed;
-     }
- 
-     /// Make the selection valid for the current document.
-     pub fn clamp_selection(&mut self) {
 diff --git a/apps/wordcraft/src/main.rs b/apps/wordcraft/src/main.rs
-index 7b1a6cf1894ea917237e2f0d932fd4a0986036a1..036ea159d416543a0597793a2ce1424021ade899 100644
 --- a/apps/wordcraft/src/main.rs
 +++ b/apps/wordcraft/src/main.rs
-@@ -648,6 +648,9 @@ fn main() -> eframe::Result {
+@@ -701,6 +701,9 @@
      }
      let nightly = launch_profile::current().is_nightly();
      let settings_dir = wordcraft_control_key::settings_dir();
@@ -81,11 +11,90 @@ index 7b1a6cf1894ea917237e2f0d932fd4a0986036a1..036ea159d416543a0597793a2ce14240
      // The log file lives in the settings directory, next to the preferences; opened after the
      // arguments, so `--version` leaves no file behind. Records logged until now are written to it
      // first. Runs without preferences (agents' test runs) log to standard error only, so they
+diff --git a/crates/doc/src/document.rs b/crates/doc/src/document.rs
+--- a/crates/doc/src/document.rs
++++ b/crates/doc/src/document.rs
+@@ -59,6 +59,7 @@
+     /// A blank document: one empty Normal paragraph, Letter, built-in styles.
+     pub fn new() -> Self {
+         Document {
++            extensions: BTreeMap::new(),
+             body: vec![para_block(Paragraph::new())],
+             last_section: SectionProps::default(),
+             parts: BTreeMap::new(),
+@@ -138,6 +139,7 @@
+     /// change to it counts (the same rule the session's edit snapshot follows).
+     pub fn same_content(&self, other: &Document) -> bool {
+         let Document {
++            extensions,
+             body,
+             last_section,
+             parts,
+@@ -160,6 +162,7 @@
+             fit_state: _,
+         } = self;
+         let Document {
++            extensions: other_extensions,
+             body: other_body,
+             last_section: other_section,
+             parts: other_parts,
+@@ -181,7 +184,8 @@
+             missing_pictures: _,
+             fit_state: _,
+         } = other;
+-        same_blocks(body, other_body)
++        extensions == other_extensions
++            && same_blocks(body, other_body)
+             && same_parts(parts, other_parts)
+             && last_section == other_section
+             && styles == other_styles
+diff --git a/crates/doc/src/lib.rs b/crates/doc/src/lib.rs
+--- a/crates/doc/src/lib.rs
++++ b/crates/doc/src/lib.rs
+@@ -101,6 +101,8 @@
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ #[serde(default, rename_all = "camelCase")]
+ pub struct Document {
++    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
++    pub extensions: BTreeMap<String, Arc<serde_json::Value>>,
+     pub body: Blocks,
+     /// Properties of the last section (OOXML's body-level `w:sectPr`).
+     pub last_section: SectionProps,
+diff --git a/crates/docx/src/lib.rs b/crates/docx/src/lib.rs
+--- a/crates/docx/src/lib.rs
++++ b/crates/docx/src/lib.rs
+@@ -6,6 +6,7 @@
+ 
+ mod fit;
+ mod model_bridge;
++craft_ai_agents::wingman::bind!(wordcraft_docx_project_data);
+ 
+ pub use craft_docx::{
+     DEFAULT_SPIN_COUNT, DocxError, EmbeddedFont, Flavor, MAX_PASSWORD_CHARS, MAX_SOURCES, MAX_XML_FILE, PASSWORD_REQUIRED, PasswordCheck,
+diff --git a/crates/docx/src/model_bridge.rs b/crates/docx/src/model_bridge.rs
+--- a/crates/docx/src/model_bridge.rs
++++ b/crates/docx/src/model_bridge.rs
+@@ -252,6 +252,7 @@
+     document.core = convert(core)?;
+     document.sources = convert(sources)?;
+     document.custom_props = convert(custom_props)?;
++    crate::project_data::read(&mut document)?;
+     document.footnote_separators = note_separators_from_shared(footnote_separators, &mut graphics)?;
+     document.endnote_separators = note_separators_from_shared(endnote_separators, &mut graphics)?;
+     document.media = media;
+@@ -426,7 +427,7 @@
+     document.settings = convert_ref(&source.settings)?;
+     document.core = convert_ref(&source.core)?;
+     document.sources = convert_ref(&source.sources)?;
+-    document.custom_props = convert_ref(&source.custom_props)?;
++    document.custom_props = convert_ref(&crate::project_data::properties(source)?)?;
+     document.footnote_separators = convert_ref(&source.footnote_separators)?;
+     document.endnote_separators = convert_ref(&source.endnote_separators)?;
+     document.media = source.media.clone();
 diff --git a/crates/engine/src/cmd.rs b/crates/engine/src/cmd.rs
-index 494a49733ffd57542fe51b5e8a9b942c1f89bdc7..727386956ff3f8d5afe897576c0e80504738475a 100644
 --- a/crates/engine/src/cmd.rs
 +++ b/crates/engine/src/cmd.rs
-@@ -128,9 +128,12 @@ pub fn parse_pos(v: &Value) -> Option<Pos> {
+@@ -130,9 +130,12 @@
      if let Ok(p) = serde_json::from_value::<Pos>(v.clone()) {
          return Some(p);
      }
@@ -102,13 +111,13 @@ index 494a49733ffd57542fe51b5e8a9b942c1f89bdc7..727386956ff3f8d5afe897576c0e8050
  
  pub fn pos_json(p: &Pos) -> Value {
 diff --git a/crates/engine/src/cmd/design.rs b/crates/engine/src/cmd/design.rs
-index c0b4ab3f1c83982e8f8873f79fb382fe3a76ce54..d67cdf04305fa0435a3067029447d743a6febfae 100644
 --- a/crates/engine/src/cmd/design.rs
 +++ b/crates/engine/src/cmd/design.rs
-@@ -48,6 +48,27 @@ pub const THEMES: &[(&str, &str, &str, [Rgb; 6])] = &[
+@@ -47,6 +47,27 @@
+         [Rgb(0x58, 0x81, 0x57), Rgb(0x3A, 0x5A, 0x40), Rgb(0xA3, 0xB1, 0x8A), Rgb(0xDA, 0xD7, 0xCD), Rgb(0x34, 0x4E, 0x41), Rgb(0xBC, 0x6C, 0x25)],
      ),
  ];
- 
++
 +fn page_picture(s: &mut Session, v: &Value) -> CmdResult {
 +    let data = p::req_str(v, "data")?;
 +    if data.len() > 24 * 1024 * 1024 {
@@ -129,11 +138,10 @@ index c0b4ab3f1c83982e8f8873f79fb382fe3a76ce54..d67cdf04305fa0435a3067029447d743
 +    s.doc.settings.page_picture = Some(wordcraft_doc::PagePicture { media, fill_type: fill.into(), title: String::new() });
 +    sel_result(s)
 +}
-+
+ 
  pub fn specs() -> Vec<CommandSpec> {
      vec![
-         CommandSpec::new("design.theme", "Themes", "Design › Document Formatting", theme).params(r#"{"name": string}"#),
-@@ -73,6 +94,7 @@ pub fn specs() -> Vec<CommandSpec> {
+@@ -73,6 +94,7 @@
              .params(r#"{"delta": pt (-1638..1638, not 0) | "percent": number (-99..1000, not 0; 10 = +10%)} (exactly one)"#),
          CommandSpec::new("design.watermark", "Watermark", "Design › Page Background", watermark)
              .params(r#"{"text"?: string, "remove"?: bool, "diagonal"?: bool, "color"?: "RRGGBB"}"#),
@@ -142,13 +150,13 @@ index c0b4ab3f1c83982e8f8873f79fb382fe3a76ce54..d67cdf04305fa0435a3067029447d743
              s.doc.settings.page_color = p::str(v, "color").and_then(Rgb::parse);
              s.doc.settings.page_picture = None;
 diff --git a/crates/engine/src/cmd/para.rs b/crates/engine/src/cmd/para.rs
-index 8d8125c68bba335d206774944caf5fda8c4bf8cc..935aaec1693f827f70a3ecb6474152f1459ed3e2 100644
 --- a/crates/engine/src/cmd/para.rs
 +++ b/crates/engine/src/cmd/para.rs
-@@ -33,6 +33,18 @@ use tools::{
+@@ -32,6 +32,18 @@
+     blank_between, convert_breaks, indent_to_spaces, remove_blank, remove_extra_spaces, remove_line_breaks, separate_paragraphs, spaces_to_indent,
      trim_leading,
  };
- 
++
 +/// The document's named styles, without dispatching an editing command.
 +pub fn style_list(s: &Session) -> Value {
 +    Value::Array(
@@ -160,11 +168,10 @@ index 8d8125c68bba335d206774944caf5fda8c4bf8cc..935aaec1693f827f70a3ecb6474152f1
 +            .collect(),
 +    )
 +}
-+
+ 
  pub fn specs() -> Vec<CommandSpec> {
      vec![
-         CommandSpec::new("para.alignLeft", "Align Left", "Home › Paragraph", |s, _| align(s, Align::Left)).key("Mod+L"),
-@@ -255,12 +267,7 @@ pub fn specs() -> Vec<CommandSpec> {
+@@ -263,12 +275,7 @@
          .pure(),
          CommandSpec::new("styles.setVisibility", "Show or Hide Style", "Home › Styles", set_visibility)
              .params(r#"{"style": string, "gallery"?: bool (Styles gallery, w:qFormat), "hidden"?: bool (hidden from style lists, w:semiHidden)}"#),
@@ -179,11 +186,10 @@ index 8d8125c68bba335d206774944caf5fda8c4bf8cc..935aaec1693f827f70a3ecb6474152f1
              s.view.styles_pane = !s.view.styles_pane;
              sel_result(s)
 diff --git a/crates/engine/src/cmd/review.rs b/crates/engine/src/cmd/review.rs
-index e8059087d4a152044414ac8b981b0fd74af65293..8bff8b880b37085f952183f9fa6217e067e7e07b 100644
 --- a/crates/engine/src/cmd/review.rs
 +++ b/crates/engine/src/cmd/review.rs
-@@ -21,6 +21,7 @@ pub use changes::{
- use changes::{list_changes, nav_change, resolve_all_then, resolve_sel_then, tracking_options};
+@@ -22,6 +22,7 @@
+ pub use comments::resolve_comment_target;
  pub use comments::{comment_list, comment_range_at_caret};
  use comments::{comments_change, delete_comment, edit_comment, list_comments, nav_comment, new_comment, reply, resolve_comment};
 +pub use proofing::word_count_snapshot;
@@ -191,10 +197,9 @@ index e8059087d4a152044414ac8b981b0fd74af65293..8bff8b880b37085f952183f9fa6217e0
  
  pub fn specs() -> Vec<CommandSpec> {
 diff --git a/crates/engine/src/cmd/review/proofing.rs b/crates/engine/src/cmd/review/proofing.rs
-index 99023775b49fb7227cee11202ef300f2875e42b1..464ee91eb92ade65719c62ef0e1609012b7155fd 100644
 --- a/crates/engine/src/cmd/review/proofing.rs
 +++ b/crates/engine/src/cmd/review/proofing.rs
-@@ -4,6 +4,11 @@ pub(super) fn word_count(s: &mut Session, v: &Value) -> CmdResult {
+@@ -4,6 +4,11 @@
      if let Some(b) = p::bool(v, "includeTextBoxes") {
          s.prefs.count_notes = b;
      }
@@ -206,7 +211,7 @@ index 99023775b49fb7227cee11202ef300f2875e42b1..464ee91eb92ade65719c62ef0e160901
      let stories = s.counted_stories();
      // A selected picture, shape or text box isn't a text selection: count the document.
      let text = if s.sel.is_collapsed() || crate::cmd::objects::object_selection(s).is_some() { s.counted_text() } else { s.selected_text() };
-@@ -32,10 +37,10 @@ pub(super) fn word_count(s: &mut Session, v: &Value) -> CmdResult {
+@@ -32,10 +37,10 @@
              .sum()
      };
      let pages = s.layout().pages.len();
@@ -220,10 +225,9 @@ index 99023775b49fb7227cee11202ef300f2875e42b1..464ee91eb92ade65719c62ef0e160901
  
  /// Issues (spelling + grammar) in one paragraph as positions, each in its run's language and
 diff --git a/crates/engine/src/cmd/text.rs b/crates/engine/src/cmd/text.rs
-index c2125cc56c296f31760ffa85cf4e222dff1338ab..f79cbb07bfce8ef28ebe440ad4bc22546d28831c 100644
 --- a/crates/engine/src/cmd/text.rs
 +++ b/crates/engine/src/cmd/text.rs
-@@ -21,10 +21,13 @@ use enter_tab::{back_tab, new_paragraph, tab};
+@@ -21,10 +21,13 @@
  use unicode::{ins_char, insert_break, insert_code, toggle_unicode};
  pub use unicode::{oem_code_page, system_code_pages, system_oem_code_page};
  
@@ -235,13 +239,12 @@ index c2125cc56c296f31760ffa85cf4e222dff1338ab..f79cbb07bfce8ef28ebe440ad4bc2254
          CommandSpec::new("text.insert", "Type Text", "Editing", insert).params(r#"{"text": string, "raw"?: bool, "paragraphs"?: bool} (paragraphs: each line a paragraph, one undo step, at most 10000 lines)"#),
 +        CommandSpec::new("text.insertAtPosition", "Insert at Position", "Editing", insert_at_position).when(position_disabled).params(r#"{"at": Pos, "end"?: Pos, "text": string, "raw"?: bool, "paragraphs"?: bool}"#),
          CommandSpec::new("text.newParagraph", "New Paragraph", "Editing", new_paragraph).key("Enter"),
-         CommandSpec::new("text.lineBreak", "Line Break", "Editing", |s, _| insert_break(s, '\n')).key("Shift+Enter"),
+         CommandSpec::new("text.lineBreak", "Line Break", "Editing", line_break).key("Shift+Enter"),
          CommandSpec::new("text.pageBreak", "Page Break", "Insert › Pages", |s, _| insert_break(s, PAGE_BREAK)).key("Mod+Enter"),
 diff --git a/crates/engine/src/cmd/text/autoformat.rs b/crates/engine/src/cmd/text/autoformat.rs
-index 3b7606860010aee75e886950f50bf1a56266f338..1d04913b3255da7eb4c00849845881d2dadedbc6 100644
 --- a/crates/engine/src/cmd/text/autoformat.rs
 +++ b/crates/engine/src/cmd/text/autoformat.rs
-@@ -67,12 +67,24 @@ pub(super) fn typing_options(s: &mut Session, text: &str) {
+@@ -67,12 +67,24 @@
  /// trigger character records the IME outcome, and list, AutoCorrect, dash and double-space
  /// AutoFormat run as a separate undo step when they rewrite the paragraph.
  pub(super) fn insert(s: &mut Session, v: &Value) -> CmdResult {
@@ -259,20 +262,20 @@ index 3b7606860010aee75e886950f50bf1a56266f338..1d04913b3255da7eb4c00849845881d2
      let raw = p::bool(v, "raw").unwrap_or(false);
      if p::bool(v, "paragraphs").unwrap_or(false) {
 -        return insert_paragraphs(s, text);
+-    }
+-    typing_options(s, text);
 +        return insert_paragraphs(s, text, keyboard, raw);
 +    }
 +    if keyboard {
 +        typing_options(s, text);
-     }
--    typing_options(s, text);
++    }
      let smart_quote = if raw { None } else { autoformat(s, text) };
      let was_collapsed = s.sel.is_collapsed();
      let effect = type_text_effect(s, smart_quote.as_deref().unwrap_or(text))?;
 diff --git a/crates/engine/src/cmd/text/enter_tab.rs b/crates/engine/src/cmd/text/enter_tab.rs
-index a2152902f89ff87b9d4e426885c982a1afe2e538..e6949f9a757368187e58c7275a5f7c716d628e1c 100644
 --- a/crates/engine/src/cmd/text/enter_tab.rs
 +++ b/crates/engine/src/cmd/text/enter_tab.rs
-@@ -77,20 +77,34 @@ pub const MAX_TYPED_PARAGRAPHS: usize = 10_000;
+@@ -86,20 +86,34 @@
  /// one undo step instead of a command and a whole-document snapshot per line (#3692). Where
  /// Enter would do nothing (a one-line control, a check box, a list) the text is refused and,
  /// like any failed command, nothing of it stays. More than [`MAX_TYPED_PARAGRAPHS`] lines are
@@ -311,11 +314,145 @@ index a2152902f89ff87b9d4e426885c982a1afe2e538..e6949f9a757368187e58c7275a5f7c71
          }
          if !line.is_empty() {
              type_text(s, line)?;
+diff --git a/crates/engine/src/io.rs b/crates/engine/src/io.rs
+--- a/crates/engine/src/io.rs
++++ b/crates/engine/src/io.rs
+@@ -1,6 +1,7 @@
+ //! File format dispatch by extension. Format crates plug in here.
+ 
+ use wordcraft_doc::Document;
++craft_ai_agents::wingman::bind!(wordcraft_engine_json_guard);
+ 
+ #[cfg(not(target_arch = "wasm32"))]
+ mod safe_save;
+@@ -461,7 +462,11 @@
+             let bytes = wordcraft_formats::txt::export(doc);
+             Ok(if opts.markup && opts.comments { wordcraft_formats::comments::append("txt", doc, bytes) } else { bytes })
+         }
+-        "json" => serde_json::to_vec_pretty(doc).map_err(|e| e.to_string()),
++        "json" => {
++            let bytes = serde_json::to_vec_pretty(doc).map_err(|e| e.to_string())?;
++            json_guard::validate(&bytes)?;
++            Ok(bytes)
++        }
+         other => match crate::io_ext::save(other, doc, opts) {
+             Some(r) => r,
+             None => Err(format!("{name}: can't save as `.{other}`")),
+diff --git a/crates/engine/src/session.rs b/crates/engine/src/session.rs
+--- a/crates/engine/src/session.rs
++++ b/crates/engine/src/session.rs
+@@ -11,6 +11,7 @@
+ use crate::{CmdError, ImeEditOutcome, Registry};
+ 
+ mod documents;
++craft_ai_agents::wingman::bind!(wordcraft_project);
+ mod views;
+ pub use documents::{DocInfo, DocState};
+ use documents::{document_id_mark, next_document_id, untitled_name};
+@@ -45,6 +46,7 @@
+ /// every command works on; the other open documents wait in [`DocState`] values and are swapped
+ /// in when they become active (see [`Session::documents`]).
+ pub struct Session {
++    project_chats: std::collections::BTreeMap<u64, project_chats::Data>,
+     pub doc: Document,
+     pub sel: Selection,
+     pub view: ViewState,
+diff --git a/crates/engine/src/session/documents.rs b/crates/engine/src/session/documents.rs
+--- a/crates/engine/src/session/documents.rs
++++ b/crates/engine/src/session/documents.rs
+@@ -256,6 +256,7 @@
+             edit_marks: _,
+             go_back_step: _,
+             // Shared by every open document.
++            project_chats: _,
+             // Names the document it belongs to, so it never applies to another one.
+             review_target: _,
+             user_dict_path: _,
+diff --git a/crates/engine/src/session/lifecycle.rs b/crates/engine/src/session/lifecycle.rs
+--- a/crates/engine/src/session/lifecycle.rs
++++ b/crates/engine/src/session/lifecycle.rs
+@@ -90,6 +90,7 @@
+             go_back_step,
+         } = DocState::new(doc, 1, ViewState::default());
+         Session {
++            project_chats: Default::default(),
+             doc,
+             sel,
+             view,
+diff --git a/crates/engine/src/session/query.rs b/crates/engine/src/session/query.rs
+--- a/crates/engine/src/session/query.rs
++++ b/crates/engine/src/session/query.rs
+@@ -99,6 +99,7 @@
+     }
+ 
+     pub fn touch(&mut self) {
++        self.preserve_project_chats();
+         self.rev = self.rev.wrapping_add(1);
+         self.dirty = true;
+     }
+diff --git a/crates/engine/src/session/snapshot.rs b/crates/engine/src/session/snapshot.rs
+--- a/crates/engine/src/session/snapshot.rs
++++ b/crates/engine/src/session/snapshot.rs
+@@ -72,6 +72,7 @@
+     /// whether a snapshot must cover it.
+     pub fn edit_snapshot(&self) -> EditSnapshot {
+         let Session {
++            project_chats: _,
+             doc,
+             sel,
+             view: _,
+@@ -256,8 +257,9 @@
+         self.ime_text_join = ime_text_join;
+         self.ime_body_epoch = ime_body_epoch;
+         self.join_anchor = join_anchor;
++        let project_changed = self.preserve_project_chats();
+         self.touch();
+-        self.dirty = dirty;
++        self.dirty = dirty || project_changed;
+     }
+ 
+     /// Make the selection valid for the current document.
+diff --git a/crates/engine/tests/it/recovery_format.rs b/crates/engine/tests/it/recovery_format.rs
+--- a/crates/engine/tests/it/recovery_format.rs
++++ b/crates/engine/tests/it/recovery_format.rs
+@@ -48,6 +48,33 @@
+     )
+     .unwrap();
+     doc
++}
++
++#[test]
++fn native_json_never_publishes_extension_nesting_it_cannot_reopen() {
++    let mut outcomes = (false, false);
++    for depth in 118..=130 {
++        let mut doc = Document::new();
++        let mut value = serde_json::Value::Null;
++        for _ in 0..depth {
++            value = serde_json::Value::Array(vec![value]);
++        }
++        doc.extensions.insert("fixture".into(), std::sync::Arc::new(value));
++        let reader_accepts = serde_json::from_slice::<Document>(&serde_json::to_vec(&doc).unwrap()).is_ok();
++        match wordcraft_engine::io::save_bytes("deep.json", &doc) {
++            Ok(bytes) => {
++                assert!(reader_accepts, "depth {depth}");
++                assert_eq!(wordcraft_engine::io::open_bytes("deep.json", &bytes).unwrap(), doc);
++                outcomes.0 = true;
++            }
++            Err(error) => {
++                assert!(!reader_accepts, "must not reject a readable document at depth {depth}");
++                assert!(error.contains("recursion limit"), "{error}");
++                outcomes.1 = true;
++            }
++        }
++    }
++    assert_eq!(outcomes, (true, true));
+ }
+ 
+ #[test]
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
-index f37330fbe5faacb6f6190df82772d9181c0ebd32..e74c97c4904147c96586b087a5b23e66bc20a5ce 100644
 --- a/crates/ui-egui/src/app.rs
 +++ b/crates/ui-egui/src/app.rs
-@@ -52,6 +52,9 @@ impl WordApp {
+@@ -52,6 +52,9 @@
          }
          // What the window shows starts as a new window's.
          let window_ui::WindowUi {
@@ -325,7 +462,7 @@ index f37330fbe5faacb6f6190df82772d9181c0ebd32..e74c97c4904147c96586b087a5b23e66
              canvas,
              restrict,
              spelling_review,
-@@ -94,6 +97,9 @@ impl WordApp {
+@@ -96,6 +99,9 @@
              nav_collapsed,
          } = window_ui::WindowUi::new(session.document_id());
          WordApp {
@@ -336,10 +473,9 @@ index f37330fbe5faacb6f6190df82772d9181c0ebd32..e74c97c4904147c96586b087a5b23e66
              ui: super::prefs::Prefs { tab, backstage, backstage_page, nav_collapsed, ..super::prefs::Prefs::default() },
              services,
 diff --git a/crates/ui-egui/src/app/frame.rs b/crates/ui-egui/src/app/frame.rs
-index 57dc7aae233c978026c47018e1044fcdbf4d6cc9..b45040602ccff7155b1fafa3a373017a0b39ec76 100644
 --- a/crates/ui-egui/src/app/frame.rs
 +++ b/crates/ui-egui/src/app/frame.rs
-@@ -76,6 +76,11 @@ impl WordApp {
+@@ -76,6 +76,11 @@
      /// shell's regions; a window another command swapped in mid-draw returns none.
      pub(super) fn paint_window(&mut self, ui: &mut egui::Ui) -> ShellRegions {
          crate::announce::expose(self, ui.ctx());
@@ -348,10 +484,10 @@ index 57dc7aae233c978026c47018e1044fcdbf4d6cc9..b45040602ccff7155b1fafa3a373017a
 +            self.wingman.close();
 +            self.wingman_open = false;
 +        }
-         let window = self.windows.shown();
-         let stale = |app: &WordApp| app.windows.shown() != window;
-         let mode = self.screen_mode();
-@@ -126,6 +130,7 @@ impl WordApp {
+         if self.chrome.ribbon_context_menu {
+             self.chrome.ribbon_context_menu_tick = self.chrome.ribbon_context_menu_tick.wrapping_add(1);
+         }
+@@ -139,6 +144,7 @@
                      crate::canvas::empty_state(app, ui);
                      return;
                  }
@@ -360,10 +496,9 @@ index 57dc7aae233c978026c47018e1044fcdbf4d6cc9..b45040602ccff7155b1fafa3a373017a
                      if app.session.md_source.is_some() {
                          crate::md_source::show(app, ui);
 diff --git a/crates/ui-egui/src/canvas/context_menu.rs b/crates/ui-egui/src/canvas/context_menu.rs
-index d37aedfdb6d4796ae410799aaa1583ef66ffeebf..d870abb3896d1c2619af009e8c83ba28ace207fc 100644
 --- a/crates/ui-egui/src/canvas/context_menu.rs
 +++ b/crates/ui-egui/src/canvas/context_menu.rs
-@@ -147,6 +147,7 @@ fn rule(ui: &mut Ui) {
+@@ -147,6 +147,7 @@
  
  /// The text menu's rows.
  fn rows(app: &mut WordApp, ui: &mut Ui) {
@@ -372,18 +507,17 @@ index d37aedfdb6d4796ae410799aaa1583ef66ffeebf..d870abb3896d1c2619af009e8c83ba28
          let sugg: Vec<String> = issue
              .get("suggestions")
 diff --git a/crates/ui-egui/src/file_dialogs.rs b/crates/ui-egui/src/file_dialogs.rs
-index 470257a33e8853f73d1ddf57ac1c1de0229ad975..9a3f7eac67be7d8c7771f99ce6745a44bd0dc13c 100644
 --- a/crates/ui-egui/src/file_dialogs.rs
 +++ b/crates/ui-egui/src/file_dialogs.rs
-@@ -60,6 +60,7 @@ pub(crate) enum AfterPick {
+@@ -101,6 +101,7 @@
      OpenDocument { document: u64 },
      /// Insert the picked picture, or replace the pending Change Picture target.
      Picture,
 +    WingmanPicture(u64),
-     /// Save the document there, then carry on.
-     SaveAs { after: AfterSave, document: u64 },
-     /// Save a copy there in this format (`pdf`, `docx`, `png`…).
-@@ -208,6 +209,10 @@ impl WordApp {
+     /// Insert the contents of the picked file at the caret.
+     #[cfg(not(target_arch = "wasm32"))]
+     Object { document: u64 },
+@@ -352,6 +353,10 @@
              return self.finish_pick(after, None);
          }
          match after {
@@ -394,7 +528,7 @@ index 470257a33e8853f73d1ddf57ac1c1de0229ad975..9a3f7eac67be7d8c7771f99ce6745a44
              AfterPick::Font => {
                  let fonts = files.into_iter().map(|(name, bytes)| (name.clone(), json!({"name": name, "data": base64_encode(&bytes)}))).collect();
                  self.add_fonts(fonts)
-@@ -277,6 +282,10 @@ impl WordApp {
+@@ -421,6 +426,10 @@
                  self.ui.backstage = false;
                  r
              }
@@ -405,7 +539,7 @@ index 470257a33e8853f73d1ddf57ac1c1de0229ad975..9a3f7eac67be7d8c7771f99ce6745a44
              AfterPick::Picture => {
                  let Some(path) = picked else {
                      self.change_picture_target = None;
-@@ -523,6 +532,10 @@ impl WordApp {
+@@ -678,6 +687,10 @@
          let _ = self.ask_file(req, AfterPick::OpenDocument { document: self.session.document_id() });
      }
  
@@ -417,10 +551,9 @@ index 470257a33e8853f73d1ddf57ac1c1de0229ad975..9a3f7eac67be7d8c7771f99ce6745a44
          let req = with_open_filters(PickRequest::open("picture"), "picture");
          let _ = self.ask_file(req, AfterPick::Picture);
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index 8a8dfbbc9c856052e5644ac5eb29b09bbad3c8aa..0f5c71807988818f3a7c739b1d56085c53db513b 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
-@@ -36,6 +36,8 @@ pub mod chrome;
+@@ -36,6 +36,8 @@
  pub mod colors;
  pub mod content_controls;
  pub mod control;
@@ -429,7 +562,7 @@ index 8a8dfbbc9c856052e5644ac5eb29b09bbad3c8aa..0f5c71807988818f3a7c739b1d56085c
  pub mod credits;
  pub mod crop;
  pub mod dialogs;
-@@ -382,6 +384,9 @@ pub(crate) fn migrate_units(v: &mut Value) {
+@@ -388,6 +390,9 @@
  
  /// The application.
  pub struct WordApp {
@@ -440,10 +573,9 @@ index 8a8dfbbc9c856052e5644ac5eb29b09bbad3c8aa..0f5c71807988818f3a7c739b1d56085c
      pub ui: prefs::Prefs,
      pub services: Services,
 diff --git a/crates/ui-egui/src/options.rs b/crates/ui-egui/src/options.rs
-index 5129ac620a5d994af8972f49a5d835914a98db8b..9b596c26a5ab832f612d14826add7317a6568d16 100644
 --- a/crates/ui-egui/src/options.rs
 +++ b/crates/ui-egui/src/options.rs
-@@ -249,6 +249,7 @@ impl<'a> OptionsModel<'a> {
+@@ -251,6 +251,7 @@
          let size = ui.interface_size.percent().map_or_else(|| "auto".to_string(), |p| p.to_string());
          match page {
              "general" => vec![
@@ -451,7 +583,7 @@ index 5129ac620a5d994af8972f49a5d835914a98db8b..9b596c26a5ab832f612d14826add7317
                  ("general.theme", Choice(ui.theme.code().to_string())),
                  ("general.interfaceSize", Choice(size)),
                  ("general.paperColor", Choice(id_of(&prefs.paper_color))),
-@@ -333,6 +334,7 @@ impl PreferencesModel for OptionsModel<'_> {
+@@ -339,6 +340,7 @@
                  GroupSpec::new(
                      Some(tl!("Interface")),
                      vec![
@@ -459,7 +591,7 @@ index 5129ac620a5d994af8972f49a5d835914a98db8b..9b596c26a5ab832f612d14826add7317
                          RowSpec::new(
                              "general.theme",
                              tl!("Interface theme:"),
-@@ -638,6 +640,7 @@ impl PreferencesModel for OptionsModel<'_> {
+@@ -658,6 +660,7 @@
      fn set(&mut self, key: &str, value: PrefValue) {
          use PrefValue::{Bool, Choice, Float, Int, Text};
          match (key, value) {
@@ -468,10 +600,9 @@ index 5129ac620a5d994af8972f49a5d835914a98db8b..9b596c26a5ab832f612d14826add7317
              ("general.interfaceSize", Choice(c)) => match c.parse::<u16>() {
                  Ok(percent) => self.run("ui.interfaceSize", json!({"percent": percent})),
 diff --git a/crates/ui-egui/src/prefs.rs b/crates/ui-egui/src/prefs.rs
-index 94e53b42cfa403495e71b1eb1aa67a4766da1a1a..c41b4be227113465bd98a8843fa2b8842280db41 100644
 --- a/crates/ui-egui/src/prefs.rs
 +++ b/crates/ui-egui/src/prefs.rs
-@@ -36,6 +36,7 @@ pub struct Prefs {
+@@ -36,6 +36,7 @@
      #[serde(skip)]
      pub print: print_page::PrintSettings,
      pub ribbon_collapsed: bool,
@@ -479,7 +610,7 @@ index 94e53b42cfa403495e71b1eb1aa67a4766da1a1a..c41b4be227113465bd98a8843fa2b884
      /// The Quick Access Toolbar shows in the title bar (#1945). Its menu's Hide Quick Access
      /// Toolbar takes it away; Show Quick Access Toolbar (the ribbon's right-click menu, Customize
      /// Ribbon › Quick Access Toolbar) brings it back. Kept between runs.
-@@ -182,6 +183,7 @@ impl Default for Prefs {
+@@ -187,6 +188,7 @@
              backstage_page: "home".into(),
              print: print_page::PrintSettings::default(),
              ribbon_collapsed: false,
@@ -488,10 +619,9 @@ index 94e53b42cfa403495e71b1eb1aa67a4766da1a1a..c41b4be227113465bd98a8843fa2b884
              recent: Vec::new(),
              recent_symbols: Vec::new(),
 diff --git a/crates/ui-egui/src/ribbon.rs b/crates/ui-egui/src/ribbon.rs
-index 7e3b6de272a4bc3fd7f37e4caaac1c436d281c9b..fa4cff4963eb640c2bcf3c668ed71a52bfd84623 100644
 --- a/crates/ui-egui/src/ribbon.rs
 +++ b/crates/ui-egui/src/ribbon.rs
-@@ -86,6 +86,25 @@ pub(crate) const RIBBON_LOOK: RibbonLook = RibbonLook::new(36, 17).arrow(10).row
+@@ -86,6 +86,25 @@
  /// Outlining tabs and showing the available tab strip. The output carries the record of the ribbon's
  /// controls for the keytips.
  pub fn show(app: &mut WordApp, ui: &mut Ui) -> RibbonOutput<String> {
@@ -515,13 +645,12 @@ index 7e3b6de272a4bc3fd7f37e4caaac1c436d281c9b..fa4cff4963eb640c2bcf3c668ed71a52
 +
 +fn show_ribbon(app: &mut WordApp, ui: &mut Ui) -> RibbonOutput<String> {
      if app.session.view.read_mode {
-         reading_toolbar(app, ui);
-         return no_ribbon();
+         if !ui.is_sizing_pass() {
+             app.chrome.ribbon_context_menu = false;
 diff --git a/crates/ui-egui/src/window_ui.rs b/crates/ui-egui/src/window_ui.rs
-index bfc6719226be205406801b934f530427ec514de2..62a5032e9e69f88d04f2634bfa50f77b827429ce 100644
 --- a/crates/ui-egui/src/window_ui.rs
 +++ b/crates/ui-egui/src/window_ui.rs
-@@ -18,6 +18,9 @@ use crate::{Status, WordApp, backstage, canvas, chrome, colors, dialogs, file_di
+@@ -18,6 +18,9 @@
  /// A window's state while another window is drawn. Fields mirror their namesakes in [`WordApp`]
  /// and, for the ribbon tab and Backstage, in [`Prefs`].
  pub(crate) struct WindowUi {
@@ -531,7 +660,7 @@ index bfc6719226be205406801b934f530427ec514de2..62a5032e9e69f88d04f2634bfa50f77b
      pub(crate) canvas: canvas::CanvasState,
      pub(crate) restrict: crate::restrict_pane::RestrictPane,
      pub(crate) spelling_review: Option<crate::proofing_pane::SpellingForm>,
-@@ -73,6 +76,9 @@ impl WindowUi {
+@@ -75,6 +78,9 @@
      pub(crate) fn new(document: u64) -> WindowUi {
          let Prefs { tab, backstage, backstage_page, nav_collapsed, .. } = Prefs::default();
          WindowUi {
@@ -541,7 +670,7 @@ index bfc6719226be205406801b934f530427ec514de2..62a5032e9e69f88d04f2634bfa50f77b
              canvas: Default::default(),
              restrict: Default::default(),
              spelling_review: None,
-@@ -196,6 +202,9 @@ impl WordApp {
+@@ -201,6 +207,9 @@
              read_from: _,
              parked: _,
              // Per window.
@@ -551,7 +680,7 @@ index bfc6719226be205406801b934f530427ec514de2..62a5032e9e69f88d04f2634bfa50f77b
              ui,
              canvas,
              restrict,
-@@ -238,6 +247,7 @@ impl WordApp {
+@@ -245,6 +254,7 @@
              // App-wide: preferences, recent lists, and the settings the session owns while
              // running.
              ribbon_collapsed: _,
@@ -559,7 +688,7 @@ index bfc6719226be205406801b934f530427ec514de2..62a5032e9e69f88d04f2634bfa50f77b
              quick_access_toolbar: _,
              recent: _,
              recent_symbols: _,
-@@ -297,6 +307,9 @@ impl WordApp {
+@@ -305,6 +315,9 @@
              nav_collapsed,
          } = ui;
          swap_fields!(w:

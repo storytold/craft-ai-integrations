@@ -52,12 +52,12 @@ pub(crate) fn header(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
 /// Cleanup cannot depend on painting a pane: fullscreen and hidden windows also receive document changes.
 pub(crate) fn follow_document(app: &mut FilmcraftApp) {
     let current = (app.session.document_epoch, app.session.state.active_sequence.is_some());
-    let replaced = app.wingman.document.replace(current).is_some_and(|(epoch, _)| epoch != current.0);
+    let previous = app.wingman.document.replace(current);
+    let replaced = previous.is_some_and(|(epoch, _)| epoch != current.0);
     if replaced {
         app.wingman.chat.close();
-        app.wingman.chat = Wingman::default();
         app.wingman.open = false;
-    } else if !current.1 {
+    } else if previous.is_some_and(|(_, sequence)| sequence) && !current.1 {
         app.wingman.chat.close();
         app.wingman.open = false;
     } else if app.wingman.open && (!app.session.prefs.general.show_wingman_pane || app.ui.fullscreen_program) {
@@ -394,6 +394,11 @@ mod tests {
         let mut session = filmcraft_engine::Session::default();
         session.state.active_sequence = None;
         let mut app = FilmcraftApp::new(session, &egui::Context::default());
+        app.wingman.open = true;
+        follow_document(&mut app);
+        assert!(app.wingman.open);
+        follow_document(&mut app);
+        assert!(app.wingman.open);
         assert!(app.call("find_effect", &json!({})).unwrap()["total"].as_u64().unwrap() > 0);
         app.call("edit_film_command", &json!({"id":"file.newSequence","parameters":{"name":"Rough cut"}})).unwrap();
         app.playback.playing = true;

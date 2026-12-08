@@ -1,5 +1,5 @@
 use super::super::Wingman;
-use super::{Project, SavedThread, VERSION, wire};
+use super::{Project, SavedThread, VERSION, recovery, wire};
 use crate::Labels;
 
 impl<S: Default> Wingman<S> {
@@ -13,6 +13,25 @@ impl<S: Default> Wingman<S> {
                 }
                 if ui.button(l.tr("Copy unsaved chats as JSON")).clicked() {
                     match self.project_snapshot().and_then(|v| serde_json::to_string_pretty(&v).map_err(|e| e.to_string())) {
+                        Ok(text) => ui.ctx().copy_text(text),
+                        Err(error) => self.note = error,
+                    }
+                }
+                if let Some(result) = recovery::menu(
+                    ui,
+                    &l,
+                    self.archives.len() + 1,
+                    |index| if index == 0 { l.tr("Current thread").to_owned() } else { format!("{}: {}", index, self.archives[index - 1].title) },
+                    |index| {
+                        if index == 0 {
+                            self.capture_current()
+                        } else {
+                            let thread = &self.archives[index - 1];
+                            SavedThread::capture_recovery(thread, &thread.draft, &self.agents)
+                        }
+                    },
+                ) {
+                    match result {
                         Ok(text) => ui.ctx().copy_text(text),
                         Err(error) => self.note = error,
                     }
@@ -56,6 +75,31 @@ impl<S: Default> Wingman<S> {
                                     serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
                                 })();
                                 match snapshot {
+                                    Ok(text) => ui.ctx().copy_text(text),
+                                    Err(error) => self.note = error,
+                                }
+                            }
+                            if let Some(result) = recovery::menu(
+                                ui,
+                                &l,
+                                recovery.archives.len() + 1,
+                                |index| {
+                                    if index == 0 {
+                                        l.tr("Current thread").to_owned()
+                                    } else {
+                                        format!("{}: {}", index, recovery.archives[index - 1].title)
+                                    }
+                                },
+                                |index| {
+                                    if index == 0 {
+                                        SavedThread::capture_recovery(&recovery.thread, &recovery.composer.text, &self.agents)
+                                    } else {
+                                        let thread = &recovery.archives[index - 1];
+                                        SavedThread::capture_recovery(thread, &thread.draft, &self.agents)
+                                    }
+                                },
+                            ) {
+                                match result {
                                     Ok(text) => ui.ctx().copy_text(text),
                                     Err(error) => self.note = error,
                                 }

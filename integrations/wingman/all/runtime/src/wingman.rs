@@ -338,7 +338,7 @@ impl Approval {
 struct AgentKey(String, String, String, String, [u8; 32]);
 impl From<&Agent> for AgentKey {
     fn from(a: &Agent) -> Self {
-        Self(a.name.clone(), a.provider.clone(), a.model.clone(), a.endpoint.clone(), a.credential_identity)
+        Self(a.name.clone(), a.provider.clone(), a.model.clone(), a.chat_url(), a.credential_identity)
     }
 }
 

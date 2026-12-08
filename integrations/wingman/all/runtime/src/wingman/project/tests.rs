@@ -64,20 +64,21 @@ fn restored_history_cannot_follow_a_changed_destination_or_account_without_confi
     original.thread.profile = Some(Profile::from(&original.agents[0]));
     original.thread.line("You", "Private document conversation");
     let data = original.project_snapshot().unwrap();
-    for changed_account in [false, true] {
+    for changed_destination in 0..2 {
         let mut pane = Wingman::<()>::offline_test_fixture();
-        if changed_account {
+        if changed_destination == 0 {
             pane.agents[0].credential_identity = [19; 32];
         } else {
             pane.agents[0].endpoint = "https://another-provider.invalid/v1".into();
         }
         pane.restore_project(&data).unwrap();
         pane.composer.text = "Continue".into();
-        assert!(pane.submit(&Projects::default(), &egui::Context::default()).is_err());
+        assert!(pane.submit(&Projects::default(), &egui::Context::default()).unwrap_err().contains("different model profile"));
         assert!(pane.turn.is_none());
         pane.trust_selected_profile();
         assert_eq!(pane.thread.profile, Some(Profile::from(&pane.agents[0])));
         assert!(pane.approval == Approval::Ask);
+        assert!(pane.submit(&Projects::default(), &egui::Context::default()).unwrap_err().contains("requires the Responses API"));
     }
     let mut unchanged = Wingman::<()>::offline_test_fixture();
     unchanged.restore_project(&data).unwrap();
@@ -86,7 +87,7 @@ fn restored_history_cannot_follow_a_changed_destination_or_account_without_confi
     legacy["current"]["profile"].as_object_mut().unwrap().remove("identity");
     unchanged.restore_project(&legacy).unwrap();
     unchanged.composer.text = "Continue".into();
-    assert!(unchanged.submit(&Projects::default(), &egui::Context::default()).is_err());
+    assert!(unchanged.submit(&Projects::default(), &egui::Context::default()).unwrap_err().contains("different model profile"));
 }
 
 #[test]
@@ -217,8 +218,12 @@ fn legacy_projects_gain_stable_identities_and_future_readers_are_guarded() {
 #[test]
 fn failed_project_saves_remain_isolated_and_recover_on_return() {
     let mut host = Projects { current: "A".into(), failing: true, ..Default::default() };
-    let mut pane = Wingman::<()>::default();
+    let mut pane = Wingman::<()>::offline_test_fixture();
+    let mut other_agent = pane.agents[0].clone();
+    other_agent.name = "Project B model".into();
+    pane.agents.push(other_agent);
     pane.sync_project(&mut host);
+    pane.thread.profile = Some(Profile::from(&pane.agents[0]));
     pane.thread.line("You", "Unsaved A");
     pane.composer.text = "Draft A".into();
     pane.sync_project(&mut host);
@@ -227,15 +232,68 @@ fn failed_project_saves_remain_isolated_and_recover_on_return() {
     assert!(pane.thread.log.is_empty() && pane.composer.text.is_empty());
     assert!(pane.unsaved_projects.contains_key("A"));
     host.failing = false;
+    pane.selected = 1;
     pane.thread.line("You", "Saved B");
     pane.sync_project(&mut host);
     host.current = "A".into();
     pane.sync_project(&mut host);
     assert_eq!(pane.thread.log[0].text, "Unsaved A");
     assert_eq!(pane.composer.text, "Draft A");
+    assert_eq!(pane.selected, 0);
+    assert!(pane.thread.owner == Some(AgentKey::from(&pane.agents[0])));
     assert!(pane.project_binding.failure.is_none() && pane.unsaved_projects.is_empty());
     assert_eq!(host.data["B"]["current"]["transcript"][0]["text"], "Saved B");
     assert_eq!(host.data["A"]["current"]["draft"], "Draft A");
+}
+
+#[test]
+fn a_failed_explicit_delete_stays_pending_when_a_new_draft_is_started() {
+    let mut host = Projects { current: "A".into(), ..Default::default() };
+    let mut pane = Wingman::<()>::default();
+    pane.sync_project(&mut host);
+    pane.thread.line("You", "Must be removed");
+    pane.sync_project(&mut host);
+    host.failing = true;
+    pane.delete_project_chats();
+    pane.sync_project(&mut host);
+    assert!(pane.project_binding.failure.is_some());
+    let mut other = Wingman::<()>::default();
+    other.composer.text = "Another old window".into();
+    host.data.insert("A".into(), other.project_snapshot().unwrap());
+    host.failing = false;
+    pane.composer.text = "A fresh draft".into();
+    pane.sync_project(&mut host);
+    let mut reopened = Wingman::<()>::default();
+    reopened.restore_project(&host.data["A"]).unwrap();
+    assert_eq!(reopened.composer.text, "A fresh draft");
+    assert!(reopened.archives.is_empty() && reopened.thread.log.is_empty());
+    assert!(pane.project_binding.failure.is_none());
+}
+
+#[test]
+fn deleting_an_archive_adopts_an_independently_updated_current_draft() {
+    let mut host = Projects { current: "A".into(), ..Default::default() };
+    let mut first = Wingman::<()>::default();
+    first.sync_project(&mut host);
+    first.thread.line("You", "An archived thread");
+    first.fresh();
+    first.composer.text = "Original draft".into();
+    first.sync_project(&mut host);
+    let mut second = Wingman::<()>::default();
+    second.sync_project(&mut host);
+    first.composer.text = "Updated draft".into();
+    first.sync_project(&mut host);
+    second.archives.clear();
+    second.history_revision = second.history_revision.wrapping_add(1);
+    second.approval = Approval::AlwaysAllow;
+    second.sync_project(&mut host);
+    assert_eq!(second.composer.text, "Updated draft");
+    assert!(second.archives.is_empty());
+    assert!(second.approval == Approval::Ask);
+    let mut reopened = Wingman::<()>::default();
+    reopened.restore_project(&host.data["A"]).unwrap();
+    assert_eq!(reopened.composer.text, "Updated draft");
+    assert!(reopened.archives.is_empty());
 }
 
 #[derive(Default)]

@@ -163,7 +163,7 @@ pub(super) const TOOLS: &[Tool] = &[
     tool!("list_scripts", "List workbook-native Automate scripts and imported VBA project metadata, without execution.", None, [], ["offset"]),
     tool!(
         "read_script",
-        "Read native Automate steps. Only safe arguments are exposed. Pass the returned revision with every continuation (nextOffset or continue). For large args, concatenate argsJsonChunk pages; offsets count Unicode characters. Restart if the script changed.",
+        "Read native Automate steps. Only safe arguments are exposed. If continue is present, pass its complete arguments (including revision and argumentOffset); concatenate argsJsonChunk pages. Otherwise pass nextOffset with revision. Offsets count Unicode characters. Restart if the script changed.",
         None,
         ["name"],
         ["offset", "argumentOffset", "revision"]

@@ -331,7 +331,7 @@ async fn chat(
     finding_final: impl Fn(),
 ) -> Result<Reply, String> {
     let native = a.protocol == Protocol::Ollama;
-    let url = format!("{}/{}", a.endpoint, if native { "api/chat" } else { "chat/completions" });
+    let url = a.chat_url();
     let mut body = payload(&a, messages, tools)?;
     if a.snap_tool_results
         && a.supports_images

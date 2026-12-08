@@ -33,7 +33,7 @@ fn fingerprint(thread: &SavedThread) -> Result<[u8; 32], String> {
     Ok(hash.0.finalize().into())
 }
 
-fn identity(bytes: [u8; 32]) -> String {
+pub(super) fn identity(bytes: [u8; 32]) -> String {
     bytes.iter().flat_map(|b| [b >> 4, b & 15]).map(|n| char::from(b"0123456789abcdef"[usize::from(n)])).collect()
 }
 
@@ -86,7 +86,12 @@ pub(super) fn reconcile(local: Value, remote: &Value, base: &Versions) -> Result
             continue;
         }
         if incoming.id == local.current.id {
-            if fingerprint(&local.current)? == next {
+            let current = fingerprint(&local.current)?;
+            if current == next {
+                continue;
+            }
+            if base.get(&incoming.id) == Some(&current) {
+                local.current = incoming;
                 continue;
             }
             local.current.id = new_id();

@@ -40,6 +40,7 @@ fn apply_sections(app: &str, workspace: &Path, package: &Path, target: &Path, pa
 }
 
 #[cfg(test)]
+#[path = "delta/package_tests.rs"]
 mod package_tests;
 
 fn original(workspace: &Path, rel: &Path, added: bool) -> Result<Option<Vec<u8>>, String> {

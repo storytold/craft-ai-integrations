@@ -63,20 +63,39 @@ impl<S: Default> Wingman<S> {
         // A full or read-only document must not rebuild a large snapshot on every repaint.
         self.project_binding.stamp = Some(stamp);
         let value = if self.project_is_empty() { Value::Null } else { self.project_snapshot()? };
-        let merged = if self.project_binding.delete_all && value.is_null() {
-            Value::Null
+        let merged = if self.project_binding.delete_all {
+            value.clone()
         } else {
             let remote = host.load_project_conversations(&key)?.unwrap_or(Value::Null);
             super::merge::reconcile(value.clone(), &remote, &self.project_binding.versions)?
         };
-        if value != merged && !merged.is_null() {
-            let project = super::merge::read(&merged)?;
-            self.thread.id = std::cell::OnceCell::from(project.current.id);
-            self.archives = project.archives.into_iter().map(|t| t.restore(&self.agents)).collect::<Result<_, _>>()?;
+        let changed = (value != merged && !merged.is_null()).then(|| super::merge::read(&merged)).transpose()?;
+        let versions = super::merge::versions(&merged)?;
+        let adopted = if let Some(project) = &changed {
+            (value["current"]["id"] == merged["current"]["id"] && value["current"] != merged["current"])
+                .then(|| project.current.clone().restore(&self.agents))
+                .transpose()?
+        } else {
+            None
+        };
+        let archives = changed
+            .as_ref()
+            .map(|project| project.archives.iter().cloned().map(|t| t.restore(&self.agents)).collect::<Result<_, _>>())
+            .transpose()?;
+        host.store_project_conversations(&key, merged)?;
+        if let Some(mut thread) = adopted {
+            self.close();
+            self.composer = Default::default();
+            self.composer.text = std::mem::take(&mut thread.draft);
+            self.bind_saved_profile(&mut thread);
+            self.thread = thread;
+        } else if let Some(project) = &changed {
+            self.thread.id = std::cell::OnceCell::from(project.current.id.clone());
+        }
+        if let Some(archives) = archives {
+            self.archives = archives;
             self.history_revision = self.history_revision.wrapping_add(1);
         }
-        let versions = super::merge::versions(&merged)?;
-        host.store_project_conversations(&key, merged)?;
         self.project_binding.versions = versions;
         self.project_binding.stamp = Some(self.project_stamp());
         self.project_binding.failure = None;
@@ -121,7 +140,9 @@ impl<S: Default> Wingman<S> {
             self.project_loaded = false;
             self.project_binding = Binding { key: key.clone(), ..Default::default() };
             if let Some(recovered) = key.as_ref().and_then(|key| self.unsaved_projects.remove(key)) {
-                self.thread = recovered.thread;
+                let mut thread = recovered.thread;
+                self.bind_saved_profile(&mut thread);
+                self.thread = thread;
                 self.archives = recovered.archives;
                 self.composer = recovered.composer;
                 self.project_binding = recovered.binding;

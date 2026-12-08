@@ -1,47 +1,7 @@
-diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
---- a/crates/engine/src/lib.rs
-+++ b/crates/engine/src/lib.rs
-@@ -12,5 +12,6 @@
-+craft_ai_agents::wingman::bind!(deckcraft_project);
- pub mod cmd;
- pub mod compare;
- pub mod connect;
- pub mod drawtable;
- pub mod file_access;
-@@ -219,6 +220,8 @@
- pub struct DocState {
-+    project_chats: Option<Option<Arc<Value>>>,
-+    project_meta_revision: Option<(u64, u64)>,
-     pub doc: Arc<Presentation>,
-     pub selection: Selection,
-     pub history: History,
-     pub path: Option<String>,
-     pub revision: u64,
-@@ -261,6 +264,8 @@
-         DocState {
-+            project_chats: None,
-+            project_meta_revision: None,
-             saved_doc: doc.clone(),
-             doc,
-             selection: Selection::default(),
-             history: History { limit: 500, ..Default::default() },
-             path,
-diff --git a/crates/engine/src/cmd/edit.rs b/crates/engine/src/cmd/edit.rs
---- a/crates/engine/src/cmd/edit.rs
-+++ b/crates/engine/src/cmd/edit.rs
-@@ -53,6 +53,7 @@
-     st.doc = e.doc;
-+    st.preserve_project_chats();
-     st.selection = e.selection;
-     st.interaction = None;
-     // A later shape can get an undone copy's id: Duplicate starts over with the usual offset.
-     st.last_duplicate = None;
-     st.revision += 1;
 diff --git a/crates/engine/src/cmd/animation.rs b/crates/engine/src/cmd/animation.rs
-index 4aa52961734ac635960231b5e937c6abbcead5ef..7448d5da126c0d4a1563d7dfeccdae5059cea799 100644
 --- a/crates/engine/src/cmd/animation.rs
 +++ b/crates/engine/src/cmd/animation.rs
-@@ -37,7 +37,7 @@ pub fn specs() -> Vec<CommandSpec> {
+@@ -37,7 +37,7 @@
              "Timing",
              ["Animations", "Timing"],
              None,
@@ -50,7 +10,7 @@ index 4aa52961734ac635960231b5e937c6abbcead5ef..7448d5da126c0d4a1563d7dfeccdae50
              has_slide,
              timing
          ),
-@@ -403,7 +403,15 @@ fn timing(s: &mut Session, p: &Value) -> Result<Value> {
+@@ -403,7 +403,15 @@
      let delay = p.get("delay").and_then(Value::as_u64).map(|v| v.min(600_000) as u32);
      let repeat = p.get("repeat").and_then(Value::as_u64).map(|v| v.min(u32::MAX as u64) as u32);
      let rewind = bool_param(p, "rewind");
@@ -67,7 +27,7 @@ index 4aa52961734ac635960231b5e937c6abbcead5ef..7448d5da126c0d4a1563d7dfeccdae50
      let smooth_start = easing_fraction(p, "smoothStart", "animation.timing")?;
      let smooth_end = easing_fraction(p, "smoothEnd", "animation.timing")?;
      let bounce_end = easing_fraction(p, "bounceEnd", "animation.timing")?;
-@@ -744,6 +752,20 @@ mod tests {
+@@ -744,6 +752,20 @@
      }
  
      #[test]
@@ -88,11 +48,21 @@ index 4aa52961734ac635960231b5e937c6abbcead5ef..7448d5da126c0d4a1563d7dfeccdae50
      fn deleting_a_trigger_shape_clears_the_trigger() {
          let (mut s, [a, b, c, d]) = setup_triggers();
          let id = |v: u64| Some(deckcraft_model::ShapeId(v as u32));
+diff --git a/crates/engine/src/cmd/edit.rs b/crates/engine/src/cmd/edit.rs
+--- a/crates/engine/src/cmd/edit.rs
++++ b/crates/engine/src/cmd/edit.rs
+@@ -53,6 +53,7 @@
+     let Some(e) = from.pop() else { return ok() };
+     to.push(HistoryEntry { label: e.label.clone(), doc: st.doc.clone(), selection: st.selection.clone(), vertex_kind });
+     st.doc = e.doc;
++    st.preserve_project_chats();
+     st.selection = e.selection;
+     st.interaction = None;
+     // A later shape can get an undone copy's id: Duplicate starts over with the usual offset.
 diff --git a/crates/engine/src/cmd/transition.rs b/crates/engine/src/cmd/transition.rs
-index 6bd33956325ac0467a083d36d3d663a687645df8..b8f768d85a7de4b99c8e46a58efb97ffd91d8548 100644
 --- a/crates/engine/src/cmd/transition.rs
 +++ b/crates/engine/src/cmd/transition.rs
-@@ -26,7 +26,7 @@ pub fn specs() -> Vec<CommandSpec> {
+@@ -26,7 +26,7 @@
              "Timing",
              ["Transitions", "Timing"],
              None,
@@ -101,11 +71,130 @@ index 6bd33956325ac0467a083d36d3d663a687645df8..b8f768d85a7de4b99c8e46a58efb97ff
              has_slide,
              timing
          ),
+diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
+--- a/crates/engine/src/lib.rs
++++ b/crates/engine/src/lib.rs
+@@ -7,6 +7,7 @@
+ #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+ #![forbid(unsafe_code)]
+ 
++craft_ai_agents::wingman::bind!(deckcraft_project);
+ pub mod cmd;
+ pub mod compare;
+ pub mod connect;
+@@ -215,6 +216,8 @@
+ 
+ #[derive(Clone, Debug)]
+ pub struct DocState {
++    project_chats: Option<Option<Arc<Value>>>,
++    project_meta_revision: Option<(u64, u64)>,
+     pub doc: Arc<Presentation>,
+     pub selection: Selection,
+     pub history: History,
+@@ -258,6 +261,8 @@
+     pub fn new(doc: Presentation, path: Option<String>, title: String) -> Self {
+         let doc = Arc::new(doc);
+         DocState {
++            project_chats: None,
++            project_meta_revision: None,
+             saved_doc: doc.clone(),
+             doc,
+             selection: Selection::default(),
+diff --git a/crates/model/src/defaults.rs b/crates/model/src/defaults.rs
+--- a/crates/model/src/defaults.rs
++++ b/crates/model/src/defaults.rs
+@@ -496,6 +496,7 @@
+     let (master, next) = build_master(size, theme, 1);
+     let first_layout = master.layouts.first().map(|l| l.id).unwrap_or_default();
+     let mut p = Presentation {
++        extensions: Default::default(),
+         slide_size: size,
+         notes_size: Size::new(540.0, 720.0),
+         slides: vec![],
+diff --git a/crates/model/src/lib.rs b/crates/model/src/lib.rs
+--- a/crates/model/src/lib.rs
++++ b/crates/model/src/lib.rs
+@@ -986,6 +986,8 @@
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ #[serde(default, rename_all = "camelCase")]
+ pub struct Presentation {
++    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
++    pub extensions: std::collections::BTreeMap<String, Arc<serde_json::Value>>,
+     /// Slide size in points (default 16:9, 960 × 540). Read leniently: a missing, null or
+     /// non-numeric side becomes NaN for `deckcraft_format::repair` to replace, instead of the
+     /// whole file failing to open.
+diff --git a/crates/pptx/src/convert.rs b/crates/pptx/src/convert.rs
+--- a/crates/pptx/src/convert.rs
++++ b/crates/pptx/src/convert.rs
+@@ -2250,6 +2250,7 @@
+         header_footer.date_format = infer_date_format(&slides);
+     }
+     deckcraft_model::Presentation {
++        extensions: Default::default(),
+         slide_size: p.slide_size,
+         notes_size: p.notes_size,
+         slides,
+diff --git a/crates/pptx/src/lib.rs b/crates/pptx/src/lib.rs
+--- a/crates/pptx/src/lib.rs
++++ b/crates/pptx/src/lib.rs
+@@ -9,6 +9,7 @@
+ 
+ mod cfb;
+ mod convert;
++craft_ai_agents::wingman::bind!(deckcraft_pptx_project_data);
+ mod xml;
+ 
+ pub use craft_pptx::MAX_TAG_BYTES;
+@@ -647,6 +648,7 @@
+ pub fn import(bytes: &[u8]) -> Result<Presentation, PptxError> {
+     preflight_slides(bytes)?;
+     let mut pres = craft_pptx::import(bytes, &DeckDefaults).map(convert::pres_from_craft)?;
++    project_data::read(&mut pres)?;
+     post_import_timing(bytes, &mut pres);
+     Ok(pres)
+ }
+@@ -666,6 +668,7 @@
+     let (p, lost, warnings) = craft_pptx::import_report(bytes, &DeckDefaults)?;
+     missing.extend(lost);
+     let mut pres = convert::pres_from_craft(p);
++    project_data::read(&mut pres)?;
+     post_import_timing(bytes, &mut pres);
+     Ok((pres, missing, warnings))
+ }
+@@ -676,6 +679,7 @@
+ pub fn import_with_chart_budget(bytes: &[u8], points: usize) -> Result<Presentation, PptxError> {
+     preflight_slides(bytes)?;
+     let mut pres = craft_pptx::import_with_chart_budget(bytes, &DeckDefaults, points).map(convert::pres_from_craft)?;
++    project_data::read(&mut pres)?;
+     post_import_timing(bytes, &mut pres);
+     Ok(pres)
+ }
+@@ -1028,7 +1032,9 @@
+ /// Write a `.pptx` package.
+ pub fn export(p: &Presentation) -> Result<Vec<u8>, PptxError> {
+     check_table_caps(p)?;
+-    let bytes = craft_pptx::export(&convert::pres_to_craft(p), &DeckDefaults)?;
++    let mut model = convert::pres_to_craft(p);
++    project_data::write(p, &mut model)?;
++    let bytes = craft_pptx::export(&model, &DeckDefaults)?;
+     patch_exported_slides(p, bytes)
+ }
+ 
+@@ -1037,7 +1043,9 @@
+ pub fn export_as(p: &Presentation, ext: &str) -> Result<Vec<u8>, PptxError> {
+     check_table_caps(p)?;
+     let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+-    let bytes = craft_pptx::export_as(&convert::pres_to_craft(p), &DeckDefaults, &ext)?;
++    let mut model = convert::pres_to_craft(p);
++    project_data::write(p, &mut model)?;
++    let bytes = craft_pptx::export_as(&model, &DeckDefaults, &ext)?;
+     patch_exported_slides(p, bytes)
+ }
+ 
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
-index c0533cbf5aea346b2d7f5315b2cd46bae5336964..1ec8b33138a7ee080cfaf12eacf38a61946229a0 100644
 --- a/crates/ui-egui/src/app.rs
 +++ b/crates/ui-egui/src/app.rs
-@@ -114,6 +114,7 @@ impl SlideApp {
+@@ -114,6 +114,7 @@
                  &options.probe,
              );
              if let Some(dir) = resolved.dir {
@@ -113,7 +202,7 @@ index c0533cbf5aea346b2d7f5315b2cd46bae5336964..1ec8b33138a7ee080cfaf12eacf38a61
                  options.location = craft::settings::Location::Dir(dir.clone());
                  options.legacy = crate::settings::legacy(&dir);
              } else {
-@@ -139,6 +140,10 @@ impl SlideApp {
+@@ -139,6 +140,10 @@
          // PLAN: assumed OpeningJobs::new(Arc<dyn Jobs>, Wake) -> OpeningJobs (shell-w3)
          let opening_jobs = crate::opening::OpeningJobs::new(host.jobs_shared().clone(), wake);
          let mut app = Self {
@@ -124,7 +213,7 @@ index c0533cbf5aea346b2d7f5315b2cd46bae5336964..1ec8b33138a7ee080cfaf12eacf38a61
              host,
              control,
              control_roots: None,
-@@ -398,6 +403,7 @@ impl SlideApp {
+@@ -399,6 +404,7 @@
              #[cfg(not(target_arch = "wasm32"))]
              updates_ui::tick(self, ctx);
              self.take_file_answers();
@@ -132,7 +221,7 @@ index c0533cbf5aea346b2d7f5315b2cd46bae5336964..1ec8b33138a7ee080cfaf12eacf38a61
          }
          // AutoRecover writes the app's own folder, also while an agent's input is handled.
          deckcraft_engine::file_access::unconfined(|| self.autosave_if_due(ctx));
-@@ -452,6 +458,11 @@ impl SlideApp {
+@@ -453,6 +459,11 @@
          };
          let page_scope = if show_page { show::SHOW_SCOPE } else { craft::menu::ribbon::BackstageCommands::SCOPE };
          let editor = !show_page && self.backstage.is_none() && self.session.active().is_some();
@@ -144,7 +233,7 @@ index c0533cbf5aea346b2d7f5315b2cd46bae5336964..1ec8b33138a7ee080cfaf12eacf38a61
          AppShell::new(WindowKey::main())
              .title_bar(|_| None, |ui, cx, app| ribbon::title_bar(app, ui, cx))
              .top(Slot::new("ribbon").label("Ribbon").visible(editor).size(SlotSize::Content), |_| None, |ui, _, app| ribbon::show(app, ui))
-@@ -472,6 +482,7 @@ impl SlideApp {
+@@ -473,6 +484,7 @@
              .page_kind(page_kind)
              .body(|ui, _, app| {
                  if app.session.active().is_some() {
@@ -246,7 +335,7 @@ diff --git a/crates/ui-egui/src/dialogs/preferences.rs b/crates/ui-egui/src/dial
          #[cfg(not(target_arch = "wasm32"))]
          if let Some(agents) = self.agents.as_mut() {
              agents.reset();
-@@ -505,12 +516,15 @@
+@@ -507,12 +518,15 @@
          let value = if field == "language" {
              let code = value.as_str().and_then(crate::i18n::normalize_pref).ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
              json!(code)
@@ -263,7 +352,7 @@ diff --git a/crates/ui-egui/src/dialogs/preferences.rs b/crates/ui-egui/src/dial
          }
          // A setting set through automation applies live, as one changed in the window does.
          self.apply()
-@@ -527,7 +541,7 @@
+@@ -529,7 +543,7 @@
              state: PreferencesState::default(),
              saved: draft.clone(),
              applied: None,
@@ -273,10 +362,9 @@ diff --git a/crates/ui-egui/src/dialogs/preferences.rs b/crates/ui-egui/src/dial
              autocorrect: None,
              actions: Vec::new(),
 diff --git a/crates/ui-egui/src/dialogs/preferences_tests.rs b/crates/ui-egui/src/dialogs/preferences_tests.rs
-index 6a0f94d597ccc8d87e728e19f8101beb4a5cdbb0..096b8033968b9c5184c1e86c401df42fc6ffe494 100644
 --- a/crates/ui-egui/src/dialogs/preferences_tests.rs
 +++ b/crates/ui-egui/src/dialogs/preferences_tests.rs
-@@ -109,7 +109,7 @@ fn options_cancel_puts_the_appearance_and_scale_back() {
+@@ -109,7 +109,7 @@
          set(&mut h, "uiScale", json!(scale_edited));
          assert!((h.state().ui.ui_scale - scale_edited).abs() < f32::EPSILON, "scale applies with the dialog open");
          assert_ne!(h.state().ui.ui_scale, scale_before);
@@ -286,10 +374,9 @@ index 6a0f94d597ccc8d87e728e19f8101beb4a5cdbb0..096b8033968b9c5184c1e86c401df42f
          assert!((h.state().ui.ui_scale - scale_committed).abs() < f32::EPSILON, "the slider's Set commits across a second pass");
  
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index e1f64b8da4a884e9d55db65714cd1d2d3edb6d5a..9a2876a1bf91d3cb166dc9c6e6fbcf77cfa72b43 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
-@@ -54,6 +54,7 @@ pub mod theme;
+@@ -54,6 +54,7 @@
  pub mod thumb_source;
  pub mod toast;
  pub mod uifonts;
@@ -297,7 +384,7 @@ index e1f64b8da4a884e9d55db65714cd1d2d3edb6d5a..9a2876a1bf91d3cb166dc9c6e6fbcf77
  
  mod app;
  mod icon_sheet;
-@@ -140,6 +141,10 @@ struct InputTarget {
+@@ -140,6 +141,10 @@
  
  /// Presentation sessions and the transient state of their window.
  pub struct SlideApp {
@@ -309,10 +396,9 @@ index e1f64b8da4a884e9d55db65714cd1d2d3edb6d5a..9a2876a1bf91d3cb166dc9c6e6fbcf77
      pub(crate) host: craft::host::Host,
      control: Option<craft::automation::control::ControlChannel>,
 diff --git a/crates/ui-egui/src/ribbon.rs b/crates/ui-egui/src/ribbon.rs
-index 884254f55ebee33545e58b8c63ef5235c4fc7ca8..b3d669a718d2b2d3c3f60d15810056002b79f31d 100644
 --- a/crates/ui-egui/src/ribbon.rs
 +++ b/crates/ui-egui/src/ribbon.rs
-@@ -187,6 +187,21 @@ fn qat_menu(ui: &mut Ui, request: &RibbonMenuRequest, _cx: &mut BodyCx<'_>, item
+@@ -187,6 +187,21 @@
  
  /// Tab row and the ribbon card.
  pub fn show(app: &mut SlideApp, ui: &mut Ui) {
@@ -335,13 +421,15 @@ index 884254f55ebee33545e58b8c63ef5235c4fc7ca8..b3d669a718d2b2d3c3f60d1581005600
      if let TabKey::Tab(id) = current
          && app.ui.tab != id
 diff --git a/crates/ui-egui/src/settings.rs b/crates/ui-egui/src/settings.rs
-index e1bf2a4dcf185d1e32049a4758a843cc0abbf593..8c658c478a156dde71c2373003eaf1afc1367841 100644
 --- a/crates/ui-egui/src/settings.rs
 +++ b/crates/ui-egui/src/settings.rs
-@@ -97,6 +97,35 @@ mod tests {
-     }
+@@ -94,6 +94,35 @@
  
-     #[test]
+     fn options(dir: &Path) -> OpenOptions<DeckSettings> {
+         OpenOptions::new(Location::Dir(dir.to_path_buf())).legacy(legacy(dir))
++    }
++
++    #[test]
 +    fn interface_percent_survives_a_window_restart() -> TestResult {
 +        use egui_kittest::kittest::Queryable;
 +        let path = dir("interface-percent")?;
@@ -368,17 +456,13 @@ index e1bf2a4dcf185d1e32049a4758a843cc0abbf593..8c658c478a156dde71c2373003eaf1af
 +        drop(reopened);
 +        std::fs::remove_dir_all(path)?;
 +        Ok(())
-+    }
-+
-+    #[test]
-     fn out_of_range_values_are_brought_into_range() -> TestResult {
-         let recent: Vec<String> = (0..5000).map(|i| format!("/tmp/deck{i}.pptx")).collect();
-         let ui = serde_json::json!({
+     }
+ 
+     #[test]
 diff --git a/crates/ui-egui/src/state.rs b/crates/ui-egui/src/state.rs
-index 42e4f81a788e7156de8207098cc70b5b5d584a7e..8aecdc108fe0ef18b6fe048e8c35eebf29103b3c 100644
 --- a/crates/ui-egui/src/state.rs
 +++ b/crates/ui-egui/src/state.rs
-@@ -53,6 +53,7 @@ pub struct UiState {
+@@ -53,6 +53,7 @@
      pub brightness: Brightness,
      pub tab: String,
      pub ribbon_collapsed: bool,
@@ -386,7 +470,7 @@ index 42e4f81a788e7156de8207098cc70b5b5d584a7e..8aecdc108fe0ef18b6fe048e8c35eebf
      pub view: ViewMode,
      pub notes: bool,
      pub notes_height: f32,
-@@ -96,6 +97,7 @@ impl Default for UiState {
+@@ -96,6 +97,7 @@
              brightness: Brightness::Light,
              tab: "Home".into(),
              ribbon_collapsed: false,

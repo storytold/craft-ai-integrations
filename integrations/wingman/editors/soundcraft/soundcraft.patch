@@ -1,8 +1,7 @@
 diff --git a/apps/soundcraft-cli/src/args.rs b/apps/soundcraft-cli/src/args.rs
-index a9724b6e41c4f7062d26e10f7c8df0005f22fc0e..2bcbc200fb6870271774b0f3dde80600cbb5ea35 100644
 --- a/apps/soundcraft-cli/src/args.rs
 +++ b/apps/soundcraft-cli/src/args.rs
-@@ -52,6 +52,11 @@ pub(crate) enum Command {
+@@ -52,6 +52,11 @@
      Convert(ConvertArgs),
      Run(RunArgs),
      Script(ScriptArgs),
@@ -14,16 +13,16 @@ index a9724b6e41c4f7062d26e10f7c8df0005f22fc0e..2bcbc200fb6870271774b0f3dde80600
      Commands(CommandsArgs),
      Describe(DescribeArgs),
      App(AppArgs),
-@@ -61,6 +66,8 @@ pub(crate) enum Command {
+@@ -60,6 +65,8 @@
+     /// List the built-in plugins
      Plugins,
  }
- 
-+pub(crate) use crate::session::MuzAction;
 +
++pub(crate) use crate::session::MuzAction;
+ 
  /// Print an audio file's format as JSON, or a .scraft session's summary
  #[derive(Args)]
- pub(crate) struct InfoArgs {
-@@ -268,7 +275,9 @@ impl Command {
+@@ -268,7 +275,9 @@
                  Err(OutputError::ReplacesInput { output: "<OUT>", input: "<IN> file", path: a.output.clone() })
              }
              Self::Run(a) => a.engine.check_outputs(None),
@@ -34,7 +33,7 @@ index a9724b6e41c4f7062d26e10f7c8df0005f22fc0e..2bcbc200fb6870271774b0f3dde80600
              Self::Info(_)
              | Self::Convert(_)
              | Self::Commands(_)
-@@ -294,13 +303,15 @@ impl EngineArgs {
+@@ -294,13 +303,15 @@
          self.save.as_deref().map(|save| in_place_target(self.in_place, self.input.as_deref(), save))
      }
  
@@ -54,7 +53,7 @@ index a9724b6e41c4f7062d26e10f7c8df0005f22fc0e..2bcbc200fb6870271774b0f3dde80600
              }
          }
          let replaces_input = |path: &Path| self.input.as_ref().is_some_and(|input| same_file(input, path));
-@@ -361,8 +372,8 @@ pub(crate) enum OutputError {
+@@ -361,8 +372,8 @@
      ReplacesInput { output: &'static str, input: &'static str, path: PathBuf },
      #[error("--bounce {} is the --in session, which it would replace with audio: choose another file", .0.display())]
      BounceReplacesInput(PathBuf),
@@ -66,10 +65,9 @@ index a9724b6e41c4f7062d26e10f7c8df0005f22fc0e..2bcbc200fb6870271774b0f3dde80600
      SameOutputs(PathBuf),
  }
 diff --git a/apps/soundcraft-cli/src/lib.rs b/apps/soundcraft-cli/src/lib.rs
-index f3b2b977e419cc14badb5d443e34104a11ae084c..0153b75dfb93b0d9efc3cc0c236daf0ed49acdf4 100644
 --- a/apps/soundcraft-cli/src/lib.rs
 +++ b/apps/soundcraft-cli/src/lib.rs
-@@ -92,6 +92,7 @@ fn dispatch(command: Command, out: &mut dyn Write, err: &mut dyn Write) -> Resul
+@@ -92,6 +92,7 @@
          Command::Convert(a) => convert(&a, out)?,
          Command::Run(a) => run_cmds(&a, out, err)?,
          Command::Script(a) => script(&a, out, err)?,
@@ -78,37 +76,46 @@ index f3b2b977e419cc14badb5d443e34104a11ae084c..0153b75dfb93b0d9efc3cc0c236daf0e
          Command::Describe(a) => describe(&a, out)?,
          Command::App(a) => app(&a, out)?,
 diff --git a/apps/soundcraft-cli/src/session.rs b/apps/soundcraft-cli/src/session.rs
-index 8a80bd6b15a23d2c826579164e5d5387f53070fe..994524909f4d7bb0e5ac144df2cd2843abc9bf05 100644
 --- a/apps/soundcraft-cli/src/session.rs
 +++ b/apps/soundcraft-cli/src/session.rs
-@@ -5,6 +5,9 @@ use serde_json::{Value, json};
+@@ -4,6 +4,9 @@
+ use serde_json::{Value, json};
  use soundcraft_engine::Engine;
  use std::io::Write;
- 
++
 +craft_ai_agents::wingman::bind!(soundcraft_cli_score);
 +pub(crate) use score_cli::{MuzAction, run as muz};
-+
+ 
  /// One stderr line per media file a session refers to but could not load (the exit code is unchanged).
  pub(crate) fn warn_missing(err: &mut dyn Write, missing: &[String]) {
-     for m in missing {
-diff --git a/apps/soundcraft-cli/tests/it/cli.rs b/apps/soundcraft-cli/tests/it/cli.rs
-index 13a9cdc3bb6d778534343af47dbfac81f15d7572..310bb9b944fa4cd436d7b5c5c9a258f2cfa570fa 100644
---- a/apps/soundcraft-cli/tests/it/cli.rs
-+++ b/apps/soundcraft-cli/tests/it/cli.rs
-@@ -19,6 +19,8 @@ fn run(args: &[&str]) -> Output {
-     bin().args(args).output().unwrap()
+diff --git a/apps/soundcraft-cli/tests/it/behaviour.rs b/apps/soundcraft-cli/tests/it/behaviour.rs
+--- a/apps/soundcraft-cli/tests/it/behaviour.rs
++++ b/apps/soundcraft-cli/tests/it/behaviour.rs
+@@ -194,7 +194,7 @@
+     assert_fails(&invoke(&dir, &["convert", "nope.wav", "o.wav"]), &format!("nope.wav: {}", not_found()));
+     assert_fails(
+         &invoke(&dir, &["convert", "in.wav", "o.xyz"]),
+-        "o.xyz: cannot write `.xyz` files (supported: wav, wave, bwf, aif, aiff, aifc, flac)",
++        &format!("o.xyz: cannot write `.xyz` files (supported: {})", craft_audio::ENCODE_EXTENSIONS.join(", ")),
+     );
  }
  
-+craft_ai_agents::wingman::bind!(soundcraft_cli_score_test);
+diff --git a/apps/soundcraft-cli/tests/it/cli.rs b/apps/soundcraft-cli/tests/it/cli.rs
+--- a/apps/soundcraft-cli/tests/it/cli.rs
++++ b/apps/soundcraft-cli/tests/it/cli.rs
+@@ -18,6 +18,8 @@
+ fn run(args: &[&str]) -> Output {
+     bin().args(args).output().unwrap()
+ }
 +
++craft_ai_agents::wingman::bind!(soundcraft_cli_score_test);
+ 
  fn tmpdir(tag: &str) -> PathBuf {
      let dir = std::env::temp_dir().join(format!("sc-cli-roots-{tag}-{}", std::process::id()));
-     let _ = std::fs::remove_dir_all(&dir);
 diff --git a/apps/soundcraft-cli/tests/it/man_and_completions.rs b/apps/soundcraft-cli/tests/it/man_and_completions.rs
-index 8ed422f0a3240e96b4ef27d5a53a79149f2041e7..74680033c5bfe1687c4ea067a9ab90dab1a98aab 100644
 --- a/apps/soundcraft-cli/tests/it/man_and_completions.rs
 +++ b/apps/soundcraft-cli/tests/it/man_and_completions.rs
-@@ -45,7 +45,8 @@ fn the_example_writes_the_files_the_packages_install() {
+@@ -45,7 +45,8 @@
      let mut written: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
      written.sort();
      let completions = ["soundcraft-cli.bash", "_soundcraft-cli", "soundcraft-cli.fish", "soundcraft-cli.elv", "_soundcraft-cli.ps1"];
@@ -119,10 +126,9 @@ index 8ed422f0a3240e96b4ef27d5a53a79149f2041e7..74680033c5bfe1687c4ea067a9ab90da
      expected.push("soundcraft-cli.1".into());
      expected.extend(subcommands.iter().map(|s| format!("soundcraft-cli-{s}.1")));
 diff --git a/apps/soundcraft-cli/tests/it/run.rs b/apps/soundcraft-cli/tests/it/run.rs
-index 36f5fcf686c33248d4777ca636d66b17881e0bb2..de0d4b6876522ee28e7dd446bc996a622c6791d3 100644
 --- a/apps/soundcraft-cli/tests/it/run.rs
 +++ b/apps/soundcraft-cli/tests/it/run.rs
-@@ -70,7 +70,7 @@ fn top_level_help_lists_every_subcommand_on_stdout() {
+@@ -70,7 +70,7 @@
      let long = invoke(&["--help"]);
      let help = assert_help(&long);
      assert!(help.starts_with("soundcraft-cli: SoundCraft without a window\n\nUsage: soundcraft-cli <COMMAND>\n"), "{help}");
@@ -131,7 +137,7 @@ index 36f5fcf686c33248d4777ca636d66b17881e0bb2..de0d4b6876522ee28e7dd446bc996a62
          assert!(help.contains(&format!("\n  {sub} ")), "{sub}: {help}");
      }
      assert!(help.contains("-V, --version") && !help.contains("\n  version "), "{help}");
-@@ -94,7 +94,7 @@ fn version_flags_print_the_long_version_to_stdout() {
+@@ -94,7 +94,7 @@
  #[test]
  fn every_subcommand_prints_the_version() {
      let release = format!("{} ({} {})\n", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
@@ -141,10 +147,9 @@ index 36f5fcf686c33248d4777ca636d66b17881e0bb2..de0d4b6876522ee28e7dd446bc996a62
              let got = invoke(&[sub, spelling]);
              assert_eq!((got.code, got.stdout, got.stderr), (0, format!("soundcraft-cli-{sub} {release}"), String::new()), "{sub} {spelling}");
 diff --git a/apps/soundcraft/src/main.rs b/apps/soundcraft/src/main.rs
-index 7aa6b11ca596d3c7dc3a53e53af3f2c566bf7b28..94c468e47579a0eed278bb9e52b378dd6d8b5670 100644
 --- a/apps/soundcraft/src/main.rs
 +++ b/apps/soundcraft/src/main.rs
-@@ -77,7 +77,6 @@ impl eframe::App for App {
+@@ -77,7 +77,6 @@
          if let Some(r) = inner.filter(|_| !maximized) {
              self.0.ui.window_size = (r.size() * ctx.zoom_factor()).round().into();
          }
@@ -152,7 +157,7 @@ index 7aa6b11ca596d3c7dc3a53e53af3f2c566bf7b28..94c468e47579a0eed278bb9e52b378dd
          // Saved now rather than at exit: the recent list matters most after a crash.
          if self.0.take_recent_changed() {
              save_prefs(&self.2, &self.0.ui);
-@@ -427,10 +426,12 @@ fn main() -> eframe::Result {
+@@ -427,10 +426,12 @@
              // Nightly is updated by ArtCraft Launcher only, never from inside the app.
              app.set_startup_update_check(!launch_profile::current().is_nightly());
              app.set_system_fonts(env.system_fonts());
@@ -166,11 +171,132 @@ index 7aa6b11ca596d3c7dc3a53e53af3f2c566bf7b28..94c468e47579a0eed278bb9e52b378dd
              app.ui = prefs;
              // The Nightly window has no control server: no inherited port, no stable token file.
              if let Some(port) = control_port.filter(|_| !launch_profile::current().is_nightly()) {
+diff --git a/crates/engine/src/autosave.rs b/crates/engine/src/autosave.rs
+--- a/crates/engine/src/autosave.rs
++++ b/crates/engine/src/autosave.rs
+@@ -29,7 +29,7 @@
+ }
+ 
+ enum Job {
+-    Write(Arc<Session>, Option<String>, Option<Recording>),
++    Write(Arc<Session>, Option<String>, Option<Recording>, Arc<crate::project_data::ProjectData>),
+     /// Done with the session's folder: keep it for the next launch, or delete it.
+     Close(bool),
+     Flush(Sender<std::result::Result<(), String>>),
+@@ -51,7 +51,12 @@
+     /// Autosave `session`, opened from the session file `origin`, soon, with the plan of the
+     /// recording running in it.
+     pub fn write(&self, session: Arc<Session>, origin: Option<String>, recording: Option<Recording>) {
+-        self.send(Job::Write(session, origin, recording));
++        self.send(Job::Write(session, origin, recording, Arc::default()));
++    }
++
++    /// Capture the document and its opaque extensions in the same recovery job.
++    pub fn write_engine(&self, engine: &Engine, recording: Option<Recording>) {
++        self.send(Job::Write(engine.session_arc(), engine.path.clone(), recording, Arc::clone(&engine.project_data)));
+     }
+ 
+     /// Done with the open session's folder: keep it for the next launch, or delete it.
+@@ -100,7 +105,7 @@
+     /// The open session's folder.
+     folder: Option<Autosave>,
+     /// The newest session not written yet.
+-    pending: Option<(Arc<Session>, Option<String>, Option<Recording>)>,
++    pending: Option<(Arc<Session>, Option<String>, Option<Recording>, Arc<crate::project_data::ProjectData>)>,
+     last: Option<Instant>,
+     /// How the newest write into the open folder went, for `Flush`.
+     written: std::result::Result<(), String>,
+@@ -114,7 +119,7 @@
+                 (Some(_), last) => last.map_or(Duration::ZERO, |t| INTERVAL.saturating_sub(t.elapsed())),
+             };
+             match jobs.recv_timeout(wait) {
+-                Ok(Job::Write(session, origin, recording)) => self.pending = Some((session, origin, recording)),
++                Ok(Job::Write(session, origin, recording, data)) => self.pending = Some((session, origin, recording, data)),
+                 Ok(Job::Flush(reply)) => {
+                     self.write_pending();
+                     let _ = reply.send(self.written.clone());
+@@ -141,13 +146,16 @@
+     }
+ 
+     fn write_pending(&mut self) {
+-        let Some((session, origin, recording)) = self.pending.take() else { return };
++        let Some((session, origin, recording, data)) = self.pending.take() else { return };
+         self.last = Some(Instant::now());
+         let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+             if self.folder.is_none() {
+                 self.folder = Some(Autosave::create(&self.root, &session.name)?);
+             }
+-            self.folder.as_mut().map_or(Ok(()), |a| a.write(&session, origin.as_deref(), recording.as_ref()))
++            self.folder.as_mut().map_or(Ok(()), |a| {
++                a.data = data;
++                a.write(&session, origin.as_deref(), recording.as_ref())
++            })
+         }));
+         self.written = match written {
+             Ok(written) => written.map_err(|e| e.to_string()),
+@@ -167,6 +175,7 @@
+ /// An open session's autosave folder, locked while the session is open so a later launch can tell
+ /// it from one a crash left behind.
+ struct Autosave {
++    data: Arc<crate::project_data::ProjectData>,
+     dir: PathBuf,
+     lock: Option<std::fs::File>,
+     copies: BTreeMap<SourceId, (Weak<SourceAudio>, String)>,
+@@ -201,7 +210,7 @@
+         }
+         let lock = std::fs::File::create(dir.join(LOCK)).map_err(|err| io_error(&dir, err))?;
+         lock.try_lock().map_err(|err| EngineError::Io(format!("{}: {err}", dir.display())))?;
+-        Ok(Autosave { dir, lock: Some(lock), copies: BTreeMap::new(), next: 1, recording: false })
++        Ok(Autosave { data: Arc::default(), dir, lock: Some(lock), copies: BTreeMap::new(), next: 1, recording: false })
+     }
+ 
+     /// Write `session`, opened from the session file `origin`, and the plan of the `recording`
+@@ -242,7 +251,7 @@
+             written.insert(Arc::as_ptr(audio), name.clone());
+             copies.insert(src.id, (Arc::downgrade(audio), name));
+         }
+-        let text = s.to_json().map_err(|err| EngineError::Io(err.to_string()))?;
++        let text = self.data.write(&s)?;
+         // An autosave too large to recover is not written, nor its new copies: the last autosave
+         // stays as it was, and the failure is reported (#892).
+         crate::io::session_size("the autosave", text.len() as u64, true)?;
+@@ -352,6 +361,7 @@
+     }
+     e.replace_session(Session::default());
+     *e.session_mut() = s;
++    e.project_data = r.project_data;
+     e.path = left.origin.clone();
+     if let Some((plan, takes)) = unfinished {
+         crate::io::place_recording(e, &plan, takes);
+@@ -898,7 +908,7 @@
+             }
+             // The writer thread reports it as it reports any failed autosave.
+             let failure = Arc::new(Mutex::new(None));
+-            let pending = Some((e.session_arc(), None, None));
++            let pending = Some((e.session_arc(), None, None, Arc::clone(&e.project_data)));
+             let mut w = Writer { root: dir.0.join("Writer"), failure: Arc::clone(&failure), folder: None, pending, last: None, written: Ok(()) };
+             w.write_pending();
+             let reported = failure.lock().unwrap().take().unwrap_or_default();
+@@ -971,6 +981,7 @@
+         backdate(Path::new(&path));
+         record(&mut e, 0.5);
+         let mut a = Autosave::create(&root, "Song").unwrap();
++        a.data = Arc::new(crate::project_data::ProjectData::read(r#"{"extensions":{"wingman.conversations":{"draft":"recover me"}}}"#).unwrap());
+         a.write(e.session(), e.path.as_deref(), None).unwrap();
+         assert!(leftovers(&root).is_empty());
+         drop(a);
+@@ -978,6 +989,7 @@
+         assert_eq!((left.len(), left[0].name.as_str(), left[0].origin.as_deref()), (1, "Song", Some(path.as_str())));
+         let mut r = Engine::default();
+         recover(&mut r, &left[0]).unwrap();
++        assert_eq!(r.project_data.extensions["wingman.conversations"]["draft"], "recover me");
+         assert!(r.is_dirty());
+         r.execute("session.save", &json!({})).unwrap();
+         assert!(leftovers(&root).is_empty());
 diff --git a/crates/engine/src/cmd.rs b/crates/engine/src/cmd.rs
-index 3764b7ae33b665c36bcc1efd446f4b9ba5fc593e..dd32de869f6f944e76e291c0e6e9c5336637e8a8 100644
 --- a/crates/engine/src/cmd.rs
 +++ b/crates/engine/src/cmd.rs
-@@ -22,8 +22,11 @@ mod file;
+@@ -22,8 +22,11 @@
  mod health;
  mod instrument;
  mod midi;
@@ -182,7 +308,7 @@ index 3764b7ae33b665c36bcc1efd446f4b9ba5fc593e..dd32de869f6f944e76e291c0e6e9c533
  mod options;
  mod plugin_state;
  mod query;
-@@ -151,6 +154,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
+@@ -151,6 +154,7 @@
          v.extend(audiosuite::specs());
          v.extend(audio_midi::specs());
          v.extend(midi::specs());
@@ -190,21 +316,10 @@ index 3764b7ae33b665c36bcc1efd446f4b9ba5fc593e..dd32de869f6f944e76e291c0e6e9c533
          v.extend(view_more::specs());
          v.extend(track_more::specs());
          v.extend(clip_more::specs());
-diff --git a/crates/engine/src/cmd/plugin_state.rs b/crates/engine/src/cmd/plugin_state.rs
---- a/crates/engine/src/cmd/plugin_state.rs
-+++ b/crates/engine/src/cmd/plugin_state.rs
-@@ -67,4 +67,5 @@
-     match state {
--        Some(bytes) => ins.set_state_bytes(&bytes),
-+        Some(bytes) if !ins.set_state_bytes(&bytes) => return Err(bad(CMD, "plugin state exceeds 64 MiB")),
-+        Some(_) => (),
-         None => ins.state = None,
-     }
 diff --git a/crates/engine/src/cmd/audiosuite.rs b/crates/engine/src/cmd/audiosuite.rs
-index e99438d9ee39d0841f8645c69be84668fb5d0e64..2209c367d8d46b603ea4577028ece0afcf1b5494 100644
 --- a/crates/engine/src/cmd/audiosuite.rs
 +++ b/crates/engine/src/cmd/audiosuite.rs
-@@ -116,19 +116,22 @@ fn process(e: &mut Engine, p: &Value) -> Result<Value> {
+@@ -116,19 +116,22 @@
          if !clip.is_audio() {
              continue;
          }
@@ -236,7 +351,7 @@ index e99438d9ee39d0841f8645c69be84668fb5d0e64..2209c367d8d46b603ea4577028ece0af
          let srf = sr.as_f64() as f32;
          let out: Vec<Vec<f32>> = match name.as_str() {
              "normalize" => {
-@@ -174,7 +177,7 @@ fn process(e: &mut Engine, p: &Value) -> Result<Value> {
+@@ -174,7 +177,7 @@
          nc.stretch = 1.0;
          // Invert and Duplicate are phase/copy operations. The clip's gain stays a clip gain,
          // the same way its fades stay editable. Other processes bake a new file at unity gain.
@@ -245,10 +360,11 @@ index e99438d9ee39d0841f8645c69be84668fb5d0e64..2209c367d8d46b603ea4577028ece0af
              nc.gain_db = 0.0;
              nc.gain_env.clear();
          }
-@@ -288,6 +291,23 @@ mod tests {
+@@ -287,6 +290,23 @@
+         assert!((sample - 0.5).abs() < 1e-3, "duplicate keeps the file level and the clip gain, got {sample}");
      }
  
-     #[test]
++    #[test]
 +    fn offline_copy_keeps_live_effects_and_reverse_bakes_the_envelope_once() {
 +        let (mut e, id) = gained_clip();
 +        let track = e.session().tracks[0].id;
@@ -265,15 +381,13 @@ index e99438d9ee39d0841f8645c69be84668fb5d0e64..2209c367d8d46b603ea4577028ece0af
 +            assert!((a - b).abs() < 1e-5);
 +        }
 +    }
-+    #[test]
+     #[test]
      fn shortening_process_clamps_fades_to_the_new_length() {
          let (mut e, id) = gained_clip();
-         {
 diff --git a/crates/engine/src/cmd/file.rs b/crates/engine/src/cmd/file.rs
-index bdb579f578b192adfafb0c4ebfb2ad05613e817d..1467481740226ce16ff83cff3c097d1a1aec2c2c 100644
 --- a/crates/engine/src/cmd/file.rs
 +++ b/crates/engine/src/cmd/file.rs
-@@ -104,8 +104,8 @@ pub fn specs() -> Vec<CommandSpec> {
+@@ -104,8 +104,8 @@
                  crate::io::import_video_bytes(e, &path, bytes, at)
              }
          ),
@@ -284,11 +398,29 @@ index bdb579f578b192adfafb0c4ebfb2ad05613e817d..1467481740226ce16ff83cff3c097d1a
              let dir = str_param(p, "dir").ok_or_else(|| bad("file.bounce_stems", "`dir` required"))?.to_string();
              let r = range_param(e, "file.bounce_stems", p)?;
              let r = if r.is_empty() { soundcraft_time::Range::new(0, e.session().content_end().max(1)) } else { r };
+diff --git a/crates/engine/src/cmd/file/tests.rs b/crates/engine/src/cmd/file/tests.rs
+--- a/crates/engine/src/cmd/file/tests.rs
++++ b/crates/engine/src/cmd/file/tests.rs
+@@ -207,7 +207,14 @@
+     assert!(std::fs::create_dir_all(&dir).is_ok());
+     for name in ["mix.mp3", "mix.ogg", "mix.xyz"] {
+         let path = dir.join(name);
+-        let err = e.execute("file.bounce_mix", &json!({"path": path.to_string_lossy(), "start": 0, "end": 480})).map(|_| ()).unwrap_err();
++        let result = e.execute("file.bounce_mix", &json!({"path": path.to_string_lossy(), "start": 0, "end": 480}));
++        if name == "mix.mp3" && craft_audio::EncodeFormat::Mp3.is_built() {
++            result.unwrap();
++            let (info, _) = craft_audio::decode(&std::fs::read(&path).unwrap(), None).unwrap();
++            assert_eq!(info.codec, craft_audio::CodecId::Mp3);
++            continue;
++        }
++        let err = result.map(|_| ()).unwrap_err();
+         assert!(err.to_string().contains("supported: wav"), "{name}: {err}");
+         assert!(!path.exists(), "{name} must not be written");
+     }
 diff --git a/crates/engine/src/cmd/midi.rs b/crates/engine/src/cmd/midi.rs
-index b0a2faa0e6911e6fdd6a966fdf053cf8046263f9..295d85ce79de2c119cc59b5b7a0801954bae716b 100644
 --- a/crates/engine/src/cmd/midi.rs
 +++ b/crates/engine/src/cmd/midi.rs
-@@ -19,6 +19,15 @@ pub fn specs() -> Vec<CommandSpec> {
+@@ -19,6 +19,15 @@
              has_tracks,
              new_clip
          ),
@@ -304,16 +436,16 @@ index b0a2faa0e6911e6fdd6a966fdf053cf8046263f9..295d85ce79de2c119cc59b5b7a080195
          cmd!("midi.note_add", "Add Note", [], None, "{clip, pitch, start_ticks, length_ticks?: 480, velocity?: 100, channel?: 0}", always, note_add),
          cmd!("midi.note_edit", "Edit Note", [], None, "{clip, index, pitch?, start_ticks?, length_ticks?, velocity?}", always, note_edit),
          cmd!("midi.note_delete", "Delete Notes", [], None, "{clip, indices: [n]}", always, note_delete),
-@@ -61,6 +70,8 @@ fn new_clip(e: &mut Engine, p: &Value) -> Result<Value> {
+@@ -60,6 +69,8 @@
+     crate::edit::place_clip(s, t, Clip::midi(id, name, r.start, r.len(), Sequence::default()));
      Ok(json!({"clip": id, "start": r.start, "end": r.end}))
  }
- 
-+craft_ai_agents::wingman::bind!(soundcraft_midi_phrase);
 +
++craft_ai_agents::wingman::bind!(soundcraft_midi_phrase);
+ 
  fn note_add(e: &mut Engine, p: &Value) -> Result<Value> {
      let id = clip_id(p, "midi.note_add")?;
-     let n = Note {
-@@ -174,6 +185,7 @@ mod tests {
+@@ -174,6 +185,7 @@
          assert!(e.execute("midi.note_edit", &json!({"clip": clip, "index": 99})).is_err());
      }
  
@@ -321,10 +453,228 @@ index b0a2faa0e6911e6fdd6a966fdf053cf8046263f9..295d85ce79de2c119cc59b5b7a080195
      #[test]
      fn notes_move_left_past_zero_keeps_spacing() {
          let mut e = Engine::default();
+diff --git a/crates/engine/src/cmd/plugin_state.rs b/crates/engine/src/cmd/plugin_state.rs
+--- a/crates/engine/src/cmd/plugin_state.rs
++++ b/crates/engine/src/cmd/plugin_state.rs
+@@ -65,7 +65,8 @@
+     }
+     .ok_or_else(|| bad(CMD, "empty slot"))?;
+     match state {
+-        Some(bytes) => ins.set_state_bytes(&bytes),
++        Some(bytes) if !ins.set_state_bytes(&bytes) => return Err(bad(CMD, "plugin state exceeds 64 MiB")),
++        Some(_) => (),
+         None => ins.state = None,
+     }
+     Ok(json!({"bytes": n}))
+diff --git a/crates/engine/src/io.rs b/crates/engine/src/io.rs
+--- a/crates/engine/src/io.rs
++++ b/crates/engine/src/io.rs
+@@ -706,7 +706,7 @@
+ 
+ /// Write `session` to `path`; returns the session with updated media paths, the number of audio
+ /// files written and the final path.
+-fn write_session(session: &Session, path: &str, overwrite: bool) -> Result<(Session, usize, PathBuf)> {
++fn write_session(session: &Session, data: &crate::project_data::ProjectData, path: &str, overwrite: bool) -> Result<(Session, usize, PathBuf)> {
+     use std::collections::{HashMap, HashSet};
+     let p = session_file(path);
+     // Before any audio is written: a session saved outside the write root changes nothing.
+@@ -790,10 +790,15 @@
+     // audio to write, the text checked is the text saved.
+     let checked = if pending.is_empty() {
+         let label = p.display().to_string();
+-        let text = craft_scraft_format::write_session_named(&s, &label, session_limit()).map_err(|error| EngineError::Io(error.to_string()))?;
++        let text = data.write(&s)?;
++        session_size(&label, text.len() as u64, true)?;
+         Some(text)
+     } else {
+-        let size = craft_scraft_format::session_json_len(&s).map_err(|error| EngineError::Io(error.to_string()))?;
++        let size = if data.is_empty() {
++            craft_scraft_format::session_json_len(&s).map_err(|error| EngineError::Io(error.to_string()))?
++        } else {
++            data.write(&s)?.len() as u64
++        };
+         session_size(p.display(), size, true)?;
+         None
+     };
+@@ -817,7 +822,9 @@
+         Some(text) => text,
+         None => {
+             let label = p.display().to_string();
+-            craft_scraft_format::write_session_named(&s, &label, session_limit()).map_err(|error| EngineError::Io(error.to_string()))?
++            let text = data.write(&s)?;
++            session_size(&label, text.len() as u64, true)?;
++            text
+         }
+     };
+     make_dir(&dir)?;
+diff --git a/crates/engine/src/io/bundle.rs b/crates/engine/src/io/bundle.rs
+--- a/crates/engine/src/io/bundle.rs
++++ b/crates/engine/src/io/bundle.rs
+@@ -40,6 +40,7 @@
+         s.name = stem;
+     }
+     let (bytes, fresh) = session_bundle(&s)?;
++    let bytes = e.project_data.bundle(bytes, &fresh)?;
+     let file = format!("{}.{BUNDLE_EXTENSION}", sanitize_name(&fresh.name));
+     write_file(&file, &bytes)?;
+     let written = fresh.sources.iter().filter(|x| fresh.pool.get(x.id).is_some()).count();
+@@ -59,6 +60,7 @@
+         (super::session_bytes_text(name, bytes)?, std::collections::HashMap::new())
+     };
+     let mut s = Session::from_json(&text).map_err(|err| EngineError::Io(format!("{name}: {err}")))?;
++    let data = Arc::new(crate::project_data::ProjectData::read(&text)?);
+     let mut missing = Vec::new();
+     // Several sources may share one file (native sessions do): decode each path once and share the result.
+     let mut decoded: std::collections::HashMap<String, Option<Arc<SourceAudio>>> = std::collections::HashMap::new();
+@@ -91,6 +93,8 @@
+     missing.extend(s.videos.iter().map(|v| v.path.clone()));
+     let stem = Path::new(name).file_stem().and_then(OsStr::to_str).filter(|x| !x.is_empty()).unwrap_or("Untitled").to_string();
+     e.replace_session(s);
++    e.project_data = data;
++    e.mark_clean();
+     e.path = Some(format!("{}.{BUNDLE_EXTENSION}", sanitize_name(&stem)));
+     for m in &missing {
+         e.message(format!("missing media: {m}"));
+diff --git a/crates/engine/src/io/session.rs b/crates/engine/src/io/session.rs
+--- a/crates/engine/src/io/session.rs
++++ b/crates/engine/src/io/session.rs
+@@ -15,7 +15,7 @@
+     if cfg!(target_arch = "wasm32") {
+         return save_session_bundle(e, path);
+     }
+-    let (fresh, written, p) = write_session(e.session(), path, false)?;
++    let (fresh, written, p) = write_session(e.session(), &e.project_data, path, false)?;
+     // Keep the in-memory document in sync (paths, unsaved flags) without an undo step.
+     *e.session_mut() = fresh;
+     e.path = Some(p.to_string_lossy().into_owned());
+@@ -26,13 +26,13 @@
+ /// Write a copy of the session (and any audio it needs) without touching the open document —
+ /// used for autosave / crash recovery. Audio already written for a source is reused.
+ pub fn save_copy(e: &Engine, path: &str) -> Result<usize> {
+-    write_session(e.session(), path, true).map(|(_, n, _)| n)
++    write_session(e.session(), &e.project_data, path, true).map(|(_, n, _)| n)
+ }
+ 
+ /// File › Save Session Copy In: a normal session folder that does not rename, retarget or
+ /// clean the session that stays open.
+ pub fn save_session_copy(e: &Engine, path: &str) -> Result<usize> {
+-    write_session(e.session(), path, false).map(|(_, n, _)| n)
++    write_session(e.session(), &e.project_data, path, false).map(|(_, n, _)| n)
+ }
+ 
+ /// Open a `.scraft` session and decode its audio files (missing files are reported, not fatal).
+@@ -46,6 +46,7 @@
+ pub(crate) fn open_session_linked(e: &mut Engine, path: &Path, links: &Path) -> Result<Vec<String>> {
+     let text = read_session_text(path)?;
+     let mut s = Session::from_json(&text).map_err(|err| EngineError::Io(err.to_string()))?;
++    let data = Arc::new(crate::project_data::ProjectData::read(&text)?);
+     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+     let mut missing = Vec::new();
+     let mut files = DecodedFiles::new();
+@@ -60,6 +61,8 @@
+     missing.extend(relink_videos(&mut s, links));
+     s.folder = Some(dir);
+     e.replace_session(s);
++    e.project_data = data;
++    e.mark_clean();
+     // Save writes back to `e.path`, which is text: a session at a name that isn't valid Unicode
+     // opens as if never saved, rather than saving to a name with replacement characters.
+     e.path = path.to_str().map(str::to_owned);
 diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
 --- a/crates/engine/src/lib.rs
 +++ b/crates/engine/src/lib.rs
-@@ -486,6 +486,13 @@ impl Engine {
+@@ -19,6 +19,7 @@
+ pub mod inspect;
+ pub mod io;
+ pub mod no_input;
++craft_ai_agents::wingman::bind!(soundcraft_engine_project_data);
+ pub mod score;
+ 
+ use serde_json::{Value, json};
+@@ -199,6 +200,9 @@
+ /// Engine state: the document, history, clipboard and transport plumbing.
+ pub struct Engine {
+     doc: Arc<Session>,
++    pub(crate) project_data: Arc<project_data::ProjectData>,
++    saved_project_data: Arc<project_data::ProjectData>,
++    project_data_revision: u64,
+     undo: Vec<HistoryEntry>,
+     redo: Vec<HistoryEntry>,
+     pub history_limit: usize,
+@@ -241,7 +245,11 @@
+         install_panic_hook();
+         no_input::upgrade_legacy_inputs(&mut session);
+         let doc = Arc::new(session);
++        let project_data = Arc::new(project_data::ProjectData::default());
+         Engine {
++            saved_project_data: Arc::clone(&project_data),
++            project_data,
++            project_data_revision: 0,
+             saved: Arc::clone(&doc),
+             doc,
+             undo: Vec::new(),
+@@ -294,6 +302,32 @@
+         Arc::clone(&self.doc)
+     }
+ 
++    /// Non-executable project extensions, saved alongside the session and outside edit Undo.
++    pub fn project_extension(&self, name: &str) -> Option<&Value> {
++        self.project_data.extensions.get(name).map(AsRef::as_ref)
++    }
++
++    /// Includes opaque metadata changes without invalidating content-edit targets or audio caches.
++    pub fn autosave_revision(&self) -> (u64, u64) {
++        (self.revision, self.project_data_revision)
++    }
++
++    pub fn set_project_extension(&mut self, name: &str, value: Value) -> Result<()> {
++        if self.project_extension(name) == Some(&value) || (value.is_null() && self.project_extension(name).is_none()) {
++            return Ok(());
++        }
++        let mut data = (*self.project_data).clone();
++        if value.is_null() {
++            data.extensions.remove(name);
++        } else {
++            data.extensions.insert(name.to_owned(), Arc::new(value));
++        }
++        data.check_size()?;
++        self.project_data = if data == *self.saved_project_data { Arc::clone(&self.saved_project_data) } else { Arc::new(data) };
++        self.project_data_revision = self.project_data_revision.wrapping_add(1);
++        Ok(())
++    }
++
+     /// Mutable access (copy-on-write). Callers outside commands should prefer `execute`.
+     pub fn session_mut(&mut self) -> &mut Session {
+         self.revision = self.revision.wrapping_add(1);
+@@ -322,6 +356,9 @@
+         self.transport_requests.clear();
+         self.transport_requests.push(TransportRequest::ResetSession);
+         self.doc = Arc::new(s);
++        self.project_data = Arc::default();
++        self.project_data_revision = self.project_data_revision.wrapping_add(1);
++        self.saved_project_data = Arc::clone(&self.project_data);
+         self.saved = Arc::clone(&self.doc);
+         self.undo.clear();
+         self.redo.clear();
+@@ -333,6 +370,9 @@
+     /// Whether the document changed since it was opened or saved. Selecting, locating and zooming
+     /// don't count, and undoing back to the saved state makes it clean again.
+     pub fn is_dirty(&self) -> bool {
++        if !Arc::ptr_eq(&self.project_data, &self.saved_project_data) {
++            return true;
++        }
+         if !self.dirty {
+             return false;
+         }
+@@ -347,6 +387,7 @@
+     pub fn mark_clean(&mut self) {
+         self.dirty = false;
+         self.saved = Arc::clone(&self.doc);
++        self.saved_project_data = Arc::clone(&self.project_data);
+     }
+ 
+     pub fn can_undo(&self) -> bool {
+@@ -484,6 +525,13 @@
                  return Err(EngineError::Internal(id.to_string(), panic_message(&*p)));
              }
          };
@@ -339,10 +689,9 @@ diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
              // Only a change to the document ends a gesture, so Stop doesn't split the pass it ends.
              self.merge_key = None;
 diff --git a/crates/engine/tests/it/bounce.rs b/crates/engine/tests/it/bounce.rs
-index eed4ad0e76243138914f4e9d09a867363116ab40..cf96128712439db9be4820bce0b4cee84e5a983d 100644
 --- a/crates/engine/tests/it/bounce.rs
 +++ b/crates/engine/tests/it/bounce.rs
-@@ -67,6 +67,23 @@ fn scratch(name: &str) -> PathBuf {
+@@ -67,6 +67,23 @@
  }
  
  #[test]
@@ -367,10 +716,9 @@ index eed4ad0e76243138914f4e9d09a867363116ab40..cf96128712439db9be4820bce0b4cee8
      let mut e = soundcraft_engine::Engine::default();
      let sr = e.session().sample_rate.hz();
 diff --git a/crates/engine/tests/it/main.rs b/crates/engine/tests/it/main.rs
-index 806e38b006c3a8773554bebfc15c953280529caf..c275ed903c401ccbe7bf5fe1ef6f99db0f3dd1fe 100644
 --- a/crates/engine/tests/it/main.rs
 +++ b/crates/engine/tests/it/main.rs
-@@ -13,6 +13,7 @@ mod long_renders;
+@@ -13,6 +13,7 @@
  mod midi_offset;
  mod min_secs_with_timecode_counter;
  mod mix_required_params;
@@ -379,10 +727,9 @@ index 806e38b006c3a8773554bebfc15c953280529caf..c275ed903c401ccbe7bf5fe1ef6f99db
  mod processing_keeps_crossfades;
  mod random_edits;
 diff --git a/crates/ui-egui/locales/es/mod.rs b/crates/ui-egui/locales/es/mod.rs
-index 965a4174bc581808f6d95736e387bf1e6f72a734..2218b90cba0d47b6ee24f6bb37f04a71c103ae48 100644
 --- a/crates/ui-egui/locales/es/mod.rs
 +++ b/crates/ui-egui/locales/es/mod.rs
-@@ -1563,6 +1563,7 @@ pub(super) fn translate(source: &str) -> Option<&'static str> {
+@@ -1563,6 +1563,7 @@
          "Redo {l}" => "Rehacer {l}",
          "Reduce motion" => "Reducir el movimiento",
          "Reduce Visual Effects" => "Reducir los efectos visuales",
@@ -391,10 +738,9 @@ index 965a4174bc581808f6d95736e387bf1e6f72a734..2218b90cba0d47b6ee24f6bb37f04a71
          "Refresh devices" => "Actualizar dispositivos",
          "Refresh Report" => "Actualizar informe",
 diff --git a/crates/ui-egui/locales/fr/mod.rs b/crates/ui-egui/locales/fr/mod.rs
-index 0eaa061abf921403fb86242c298ab6abac78413e..5332745be399aafe171adc7bac700519d2f361d1 100644
 --- a/crates/ui-egui/locales/fr/mod.rs
 +++ b/crates/ui-egui/locales/fr/mod.rs
-@@ -951,6 +951,7 @@ pub(super) fn translate(source: &str) -> Option<&'static str> {
+@@ -951,6 +951,7 @@
          "Redo {l}" => "Rétablir {l}",
          "Reduce motion" => "Réduire les animations",
          "Reduce Visual Effects" => "Réduire les effets visuels",
@@ -403,10 +749,9 @@ index 0eaa061abf921403fb86242c298ab6abac78413e..5332745be399aafe171adc7bac700519
          "Refresh devices" => "Actualiser les périphériques",
          "Refresh Report" => "Actualiser le rapport",
 diff --git a/crates/ui-egui/locales/pt-BR/mod.rs b/crates/ui-egui/locales/pt-BR/mod.rs
-index 7ac8d1734a94dac89ed5467f0fcb65c0e02a0a26..9c0889c7df445bfbbfb8ffad20fcee237bf1f896 100644
 --- a/crates/ui-egui/locales/pt-BR/mod.rs
 +++ b/crates/ui-egui/locales/pt-BR/mod.rs
-@@ -133,6 +133,7 @@ pub(super) fn translate(source: &str) -> Option<&'static str> {
+@@ -133,6 +133,7 @@
          "Only During Playback" => "Apenas durante a reprodução",
          "Always" => "Sempre",
          "Reduce visual effects" => "Reduzir efeitos visuais",
@@ -415,10 +760,18 @@ index 7ac8d1734a94dac89ed5467f0fcb65c0e02a0a26..9c0889c7df445bfbbfb8ffad20fcee23
          "Length ratio" => "Proporção de duração",
          "Level" => "Nível",
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
-index 293affd205df6720441e4eb1f3f109e2757dab93..676dbe6ca1cda9a32f7304dbba5bcba342d718a2 100644
 --- a/crates/ui-egui/src/app.rs
 +++ b/crates/ui-egui/src/app.rs
-@@ -101,6 +101,7 @@ impl SoundApp {
+@@ -56,7 +56,7 @@
+             autosave_dir: None,
+             fallback_take_dir: None,
+             autosaver: None,
+-            autosaved_rev: 0,
++            autosaved_rev: (0, 0),
+             leftovers: Vec::new(),
+             panic_rev: 0,
+             preset_dir: None,
+@@ -101,6 +101,7 @@
              agent_input_roots: None,
              gesture_acks: VecDeque::new(),
              pending_shots: Vec::new(),
@@ -426,7 +779,7 @@ index 293affd205df6720441e4eb1f3f109e2757dab93..676dbe6ca1cda9a32f7304dbba5bcba3
              doc_epoch: 0,
              host_geometry: None,
              last_tick: None,
-@@ -182,6 +183,8 @@ impl SoundApp {
+@@ -182,6 +183,8 @@
      /// Each host iteration starts with `raw_input_hook`; its editor-poll admission prevents an
      /// empty queue on a discarded pass from ending a still-active plugin gesture.
      pub fn logic(&mut self, ctx: &egui::Context) {
@@ -435,7 +788,7 @@ index 293affd205df6720441e4eb1f3f109e2757dab93..676dbe6ca1cda9a32f7304dbba5bcba3
          let _language = crate::localization::enter(self.ui.language);
          self.ui.undo_levels = self.ui.undo_levels.clamp(1, 64);
          self.engine.set_history_limit(self.ui.undo_levels);
-@@ -386,7 +388,15 @@ impl SoundApp {
+@@ -386,7 +389,15 @@
          // With the Mix window in its own native window, the main window keeps Edit.
          match if self.ui.mix_separate { MainWindow::Edit } else { self.ui.window } {
              MainWindow::Edit => edit_window::show(self, ui),
@@ -453,10 +806,9 @@ index 293affd205df6720441e4eb1f3f109e2757dab93..676dbe6ca1cda9a32f7304dbba5bcba3
          if self.ui.mix_separate {
              mix_window::show_separate(self, &ctx);
 diff --git a/crates/ui-egui/src/app/files.rs b/crates/ui-egui/src/app/files.rs
-index 1e13a602ae81c775d9fd909203b2196816e5ba57..d6c478d9cf9fa100ab8a8e01047e232853dea649 100644
 --- a/crates/ui-egui/src/app/files.rs
 +++ b/crates/ui-egui/src/app/files.rs
-@@ -6,6 +6,7 @@ impl SoundApp {
+@@ -6,6 +6,7 @@
      /// one's pixels, so every replacement path bumps the epoch.
      pub(crate) fn document_replaced(&mut self) {
          self.doc_epoch = self.doc_epoch.wrapping_add(1);
@@ -464,11 +816,47 @@ index 1e13a602ae81c775d9fd909203b2196816e5ba57..d6c478d9cf9fa100ab8a8e01047e2328
          // Note indices and gestures belong to the old session's clips (#443); every document
          // replacement (run, Recover, a session the browser read) goes through here.
          self.midi = midi_editor::MidiEditorState::default();
+@@ -40,10 +41,10 @@
+         if let Some(e) = self.autosaver.as_ref().and_then(soundcraft_engine::autosave::Autosaver::failure) {
+             self.ui.status = crate::localized_format!("Autosave failed: {e}", e = e);
+         }
+-        if self.autosave_dir.is_none() || self.engine.revision == self.autosaved_rev {
++        if self.autosave_dir.is_none() || self.engine.autosave_revision() == self.autosaved_rev {
+             return;
+         }
+-        self.autosaved_rev = self.engine.revision;
++        self.autosaved_rev = self.engine.autosave_revision();
+         if !self.engine.is_dirty() {
+             self.release_autosave(false);
+         } else if let Some(root) = self.autosave_dir.clone() {
+@@ -53,9 +54,9 @@
+ 
+     /// Hand the session to the autosaver for its folder under `root`.
+     pub(super) fn queue_autosave(&mut self, root: std::path::PathBuf) {
+-        self.autosaved_rev = self.engine.revision;
++        self.autosaved_rev = self.engine.autosave_revision();
+         let w = self.autosaver.get_or_insert_with(|| soundcraft_engine::autosave::Autosaver::new(root));
+-        w.write(self.engine.session_arc(), self.engine.path.clone(), self.take_plan.clone());
++        w.write_engine(&self.engine, self.take_plan.clone());
+     }
+ 
+     /// Write the session to its own folder under `root` and wait for it; false when that failed.
+diff --git a/crates/ui-egui/src/app/playback.rs b/crates/ui-egui/src/app/playback.rs
+--- a/crates/ui-egui/src/app/playback.rs
++++ b/crates/ui-egui/src/app/playback.rs
+@@ -251,7 +251,7 @@
+         // The audio thread writes down what was played up to the stop; the clips wait for that.
+         let plan = self.take_plan.take();
+         self.punch = None;
+-        self.autosaved_rev = 0;
++        self.autosaved_rev = (0, 0);
+         // The recorder can already be gone (tests run headless): the plan still names the takes,
+         // so place what it holds; with neither, there is nothing to place.
+         let (takes, problem) = match (&mut self.recorder, &plan) {
 diff --git a/crates/ui-egui/src/dialogs.rs b/crates/ui-egui/src/dialogs.rs
-index c7eba3ec58cce4592d38a00f7207451e9f1c8193..0e9dd654e08a049b7dd5a85b47aa407062efeb63 100644
 --- a/crates/ui-egui/src/dialogs.rs
 +++ b/crates/ui-egui/src/dialogs.rs
-@@ -351,7 +351,13 @@ pub fn bounce_path(path: &str, format: EncodeFormat) -> std::path::PathBuf {
+@@ -351,7 +351,13 @@
  fn bounce_file_row(app: &mut SoundApp, ui: &mut egui::Ui, path: &mut String, format: &mut EncodeFormat) {
      ui.horizontal(|ui| {
          ui.label(crate::localization::text("File"));
@@ -483,7 +871,7 @@ index c7eba3ec58cce4592d38a00f7207451e9f1c8193..0e9dd654e08a049b7dd5a85b47aa4070
          if let Some(pick) = &app.services.pick_save
              && ui.button(crate::localization::text("Browse…")).clicked()
              && let Some(p) = pick("file.bounce_mix", std::path::Path::new(path.as_str()))
-@@ -584,21 +590,35 @@ pub fn show(app: &mut SoundApp, ctx: &egui::Context) {
+@@ -584,21 +590,35 @@
                  }
                  Dialog::Bounce { path, format, bit_depth, normalize, dither } => {
                      bounce_file_row(app, ui, path, format);
@@ -497,11 +885,6 @@ index c7eba3ec58cce4592d38a00f7207451e9f1c8193..0e9dd654e08a049b7dd5a85b47aa4070
 -                        egui::ComboBox::from_label(crate::localization::text("Format")).selected_text(format.container().name()).show_ui(ui, |ui| {
 -                            for &f in EncodeFormat::ALL {
 -                                ui.selectable_value(format, f, f.container().name());
--                            }
--                        });
--                        egui::ComboBox::from_label(crate::localization::text("Bit Depth")).selected_text(format!("{bit_depth}-bit")).show_ui(ui, |ui| {
--                            for b in ["16", "24", "32f"] {
--                                ui.selectable_value(bit_depth, b.to_string(), crate::localized_format!("{b}-bit", b = b));
 +                        egui::ComboBox::from_label(crate::localization::text("Format")).selected_text(label(*format)).show_ui(ui, |ui| {
 +                            for f in [EncodeFormat::Wav, EncodeFormat::Aiff, EncodeFormat::Flac, EncodeFormat::Mp3, EncodeFormat::Aac] {
 +                                if f.is_built() {
@@ -509,6 +892,11 @@ index c7eba3ec58cce4592d38a00f7207451e9f1c8193..0e9dd654e08a049b7dd5a85b47aa4070
 +                                }
                              }
                          });
+-                        egui::ComboBox::from_label(crate::localization::text("Bit Depth")).selected_text(format!("{bit_depth}-bit")).show_ui(ui, |ui| {
+-                            for b in ["16", "24", "32f"] {
+-                                ui.selectable_value(bit_depth, b.to_string(), crate::localized_format!("{b}-bit", b = b));
+-                            }
+-                        });
 +                        if *format != before {
 +                            *path = bounce_path(path, *format).to_string_lossy().into_owned();
 +                        }
@@ -528,7 +916,7 @@ index c7eba3ec58cce4592d38a00f7207451e9f1c8193..0e9dd654e08a049b7dd5a85b47aa4070
                          crate::widgets::checkbox(ui, dither, crate::localization::text("Dither (TPDF)"))
                              .on_hover_text(crate::localization::text("Adds ±1 LSB triangular dither when writing 16- or 24-bit files. Leave it off when the master chain already dithers."));
                      });
-@@ -609,9 +629,12 @@ pub fn show(app: &mut SoundApp, ctx: &egui::Context) {
+@@ -609,9 +629,12 @@
                      );
                      if buttons(ui, "Bounce", enter) {
                          let p = bounce_path(path, *format);
@@ -545,10 +933,9 @@ index c7eba3ec58cce4592d38a00f7207451e9f1c8193..0e9dd654e08a049b7dd5a85b47aa4070
                  }
                  Dialog::RenameTrack { id, name } => {
 diff --git a/crates/ui-egui/src/edit_window.rs b/crates/ui-egui/src/edit_window.rs
-index 676b9a5264dd5facdea757b1eeea4a41b10eea40..d996b52496dbc98bc15b0fbb9e47ca72d1bd9acf 100644
 --- a/crates/ui-egui/src/edit_window.rs
 +++ b/crates/ui-egui/src/edit_window.rs
-@@ -67,7 +67,16 @@ use universe::universe;
+@@ -67,7 +67,16 @@
  pub fn show(app: &mut SoundApp, ui: &mut Ui) {
      let t = Tokens::current();
      drive_drag(app, ui.ctx());
@@ -567,13 +954,14 @@ index 676b9a5264dd5facdea757b1eeea4a41b10eea40..d996b52496dbc98bc15b0fbb9e47ca72
      egui::Panel::bottom("lower_dock_tabs").exact_size(22.0).frame(egui::Frame::NONE.fill(t.panel_bg2)).show(ui, |ui| dock_tabs(app, ui));
      if app.ui.show_universe {
 diff --git a/crates/ui-egui/src/edit_window/tests.rs b/crates/ui-egui/src/edit_window/tests.rs
-index a726adeced62584b8dc52a6ae6cf73d70db851bc..e52942808a7dade0ac823759cea76851ab4fdbf0 100644
 --- a/crates/ui-egui/src/edit_window/tests.rs
 +++ b/crates/ui-egui/src/edit_window/tests.rs
-@@ -298,6 +298,22 @@ fn harness_with(engine: soundcraft_engine::Engine) -> Harness<'static, SoundApp>
+@@ -296,6 +296,22 @@
+     h.input_mut().max_texture_side = Some(8192);
+     h.run_steps(4);
      h
- }
- 
++}
++
 +#[test]
 +fn wingman_tile_opens_chat_in_edit_and_mix() {
 +    let mut h = harness_with(soundcraft_engine::demo::demo_engine());
@@ -588,16 +976,13 @@ index a726adeced62584b8dc52a6ae6cf73d70db851bc..e52942808a7dade0ac823759cea76851
 +        assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Close Wingman").is_none());
 +        assert!(h.get_by_label("Wingman").is_focused());
 +    }
-+}
-+
+ }
+ 
  #[test]
- fn a_file_time_stamp_at_the_end_of_the_range_draws() {
-     let mut engine = soundcraft_engine::demo::demo_engine();
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index 4af27de5bb60838fe558c89ba99abc30143e9020..a1ab5b4028c845043bf269b8f44602175f24f5f7 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
-@@ -42,6 +42,7 @@ pub mod updates_ui;
+@@ -42,6 +42,7 @@
  pub mod video_track;
  pub mod waveform;
  pub mod widgets;
@@ -605,7 +990,7 @@ index 4af27de5bb60838fe558c89ba99abc30143e9020..a1ab5b4028c845043bf269b8f4460217
  
  use serde_json::{Value, json};
  use soundcraft_engine::{Engine, TransportRequest};
-@@ -146,6 +147,7 @@ pub struct UiState {
+@@ -146,6 +147,7 @@
      pub show_playback_engine: bool,
      /// Setup › Preferences. The selected page is kept per machine; the search and staged values
      /// live in [`preferences::PreferencesState`] and are discarded when the window closes.
@@ -613,7 +998,7 @@ index 4af27de5bb60838fe558c89ba99abc30143e9020..a1ab5b4028c845043bf269b8f4460217
      pub show_preferences: bool,
      pub preferences_page: preferences::PreferencesPage,
      pub preferences_window_pos: Option<[f32; 2]>,
-@@ -226,6 +228,7 @@ impl Default for UiState {
+@@ -226,6 +228,7 @@
              show_workspace: false,
              show_configurations: false,
              show_playback_engine: false,
@@ -621,7 +1006,16 @@ index 4af27de5bb60838fe558c89ba99abc30143e9020..a1ab5b4028c845043bf269b8f4460217
              show_preferences: false,
              preferences_page: preferences::PreferencesPage::default(),
              preferences_window_pos: None,
-@@ -446,6 +449,7 @@ pub struct SoundApp {
+@@ -359,7 +362,7 @@
+     /// Writes the open session's autosaves in the background, once there is something to write.
+     autosaver: Option<soundcraft_engine::autosave::Autosaver>,
+     /// The document revision last handed to the autosaver (0 once that autosave is stale).
+-    autosaved_rev: u64,
++    autosaved_rev: (u64, u64),
+     /// Unsaved work that earlier runs left in the autosave folder, offered for recovery.
+     pub leftovers: Vec<soundcraft_engine::autosave::Leftover>,
+     /// The document revision last autosaved after a caught panic.
+@@ -446,6 +449,7 @@
      gesture_acks: VecDeque<control::GestureAck>,
      pending_shots: Vec<control::PendingShot>,
      /// Session identity for screenshot/request binding; changes when the open session is replaced.
@@ -630,10 +1024,9 @@ index 4af27de5bb60838fe558c89ba99abc30143e9020..a1ab5b4028c845043bf269b8f4460217
      /// Fresh viewport geometry from the host's raw input, including hidden logic-only ticks.
      host_geometry: Option<control::CaptureGeometry>,
 diff --git a/crates/ui-egui/src/menus.rs b/crates/ui-egui/src/menus.rs
-index 9ca956d5c65e1f558af6ccbfa10bf91a1a6277b1..e733f22c360cba05c41aab91375f9b2dc2f54617 100644
 --- a/crates/ui-egui/src/menus.rs
 +++ b/crates/ui-egui/src/menus.rs
-@@ -80,6 +80,7 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
+@@ -80,6 +80,7 @@
      ("ui.set", "Set UI State", "", None),
      ("ui.language", "Language", "", None),
      ("ui.theme", "Appearance", "", None),
@@ -641,7 +1034,7 @@ index 9ca956d5c65e1f558af6ccbfa10bf91a1a6277b1..e733f22c360cba05c41aab91375f9b2d
      ("ui.reduce_visual_effects", "Reduce Visual Effects", "", None),
      ("ui.undo_levels", "Levels of Undo", "", None),
      ("ui.sends_default", "Sends Default to", "", None),
-@@ -558,6 +559,7 @@ fn agent_settings(_: &mut SoundApp, _: &Value) -> Result<Value, String> {
+@@ -558,6 +559,7 @@
  /// Menu items that open a SoundCraft window when clicked (programmatic calls still run the command).
  const MENU_WINDOWS: &[(&str, &str)] = &[
      ("Setup > Appearance", "window.ui_customization"),
@@ -649,10 +1042,11 @@ index 9ca956d5c65e1f558af6ccbfa10bf91a1a6277b1..e733f22c360cba05c41aab91375f9b2d
      ("File > Import > Session Data...", "file.import_aaf"),
      ("Setup > Hardware...", "window.playback_engine"),
      ("Setup > Playback Engine...", "window.playback_engine"),
-@@ -867,6 +869,16 @@ pub fn run_ui_command(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<
+@@ -866,6 +868,16 @@
+             };
              app.ui.theme = mode;
              json!({"mode": mode.id()})
-         }
++        }
 +        "ui.scale" => {
 +            if let Some(value) = p.get("percent") {
 +                let Some(percent) = value.as_u64().and_then(|n| u16::try_from(n).ok()).filter(|n| crate::preferences::SCALE_PERCENT.contains(n))
@@ -662,15 +1056,13 @@ index 9ca956d5c65e1f558af6ccbfa10bf91a1a6277b1..e733f22c360cba05c41aab91375f9b2d
 +                app.ui.ui_scale = f32::from(percent) / 100.0;
 +            }
 +            json!({"percent": (app.ui.ui_scale * 100.0).round() as u16})
-+        }
+         }
          "ui.reduce_visual_effects" => {
              let Some(mode) = p.get("mode").and_then(Value::as_str) else {
-                 return Some(Ok(json!({"mode": app.ui.reduce_visual_effects.id()})));
 diff --git a/crates/ui-egui/src/panels/extra_windows.rs b/crates/ui-egui/src/panels/extra_windows.rs
-index 24d41d454cd109ec853113902a67d4e24e03967c..ede998732dc3d59291f6d279a483cf8ea2a63ed9 100644
 --- a/crates/ui-egui/src/panels/extra_windows.rs
 +++ b/crates/ui-egui/src/panels/extra_windows.rs
-@@ -15,7 +15,6 @@ pub struct ExtraState {
+@@ -15,7 +15,6 @@
      pub show_renderer: bool,
      pub show_ui_customization: bool,
      pub auto_update_config: bool,
@@ -678,7 +1070,7 @@ index 24d41d454cd109ec853113902a67d4e24e03967c..ede998732dc3d59291f6d279a483cf8e
      pub tooltips: bool,
      last_auto_update: f64,
      applied: Option<(f32, bool)>,
-@@ -23,15 +22,7 @@ pub struct ExtraState {
+@@ -23,15 +22,7 @@
  
  impl Default for ExtraState {
      fn default() -> Self {
@@ -695,7 +1087,7 @@ index 24d41d454cd109ec853113902a67d4e24e03967c..ede998732dc3d59291f6d279a483cf8e
      }
  }
  
-@@ -69,7 +60,8 @@ fn apply_customization(app: &mut SoundApp, ctx: &egui::Context) {
+@@ -69,7 +60,8 @@
          crate::preferences::ReduceVisualEffects::Playback => app.is_playing(),
          crate::preferences::ReduceVisualEffects::Always => true,
      };
@@ -705,7 +1097,7 @@ index 24d41d454cd109ec853113902a67d4e24e03967c..ede998732dc3d59291f6d279a483cf8e
      // Rescaling mid-drag would move the Interface scale slider out from under the pointer.
      if app.extra.applied == Some(want) || ctx.input(|i| i.pointer.any_down()) {
          return;
-@@ -175,12 +167,7 @@ fn ui_customization(app: &mut SoundApp, ctx: &egui::Context) {
+@@ -175,12 +167,7 @@
              // Each control carries its own visible label, which is also its accessible name. A
              // label in a neighbouring grid cell is only painted text: a screen reader (and the
              // kittest accessibility check) would see an unnamed slider, checkbox or combo box.
@@ -719,7 +1111,7 @@ index 24d41d454cd109ec853113902a67d4e24e03967c..ede998732dc3d59291f6d279a483cf8e
              let mut chosen_effects = None;
              egui::ComboBox::from_label(crate::localization::text("Reduce visual effects"))
                  .selected_text(crate::localization::text(app.ui.reduce_visual_effects.label()))
-@@ -224,7 +211,7 @@ fn ui_customization(app: &mut SoundApp, ctx: &egui::Context) {
+@@ -224,7 +211,7 @@
              crate::widgets::checkbox(ui, &mut app.extra.auto_update_config, crate::localization::text("Auto-update configuration"));
              ui.add_space(4.0);
              if ui.button(crate::localization::text("Reset")).clicked() {
@@ -731,12 +1123,15 @@ index 24d41d454cd109ec853113902a67d4e24e03967c..ede998732dc3d59291f6d279a483cf8e
 diff --git a/crates/ui-egui/src/panels/windows.rs b/crates/ui-egui/src/panels/windows.rs
 --- a/crates/ui-egui/src/panels/windows.rs
 +++ b/crates/ui-egui/src/panels/windows.rs
-@@ -446,3 +446,5 @@
+@@ -445,6 +445,8 @@
+     st.show_preferences = app.ui.show_preferences;
+     st.preferences_page = app.ui.preferences_page;
      st.preferences_window_pos = app.ui.preferences_window_pos;
 +    st.ui_scale = app.ui.ui_scale;
 +    st.show_wingman_pane = app.ui.show_wingman_pane;
      st.reduce_visual_effects = app.ui.reduce_visual_effects;
      st.undo_levels = app.ui.undo_levels.clamp(1, 64);
+     st.sends_default = app.ui.sends_default;
 diff --git a/crates/ui-egui/src/preferences.rs b/crates/ui-egui/src/preferences.rs
 --- a/crates/ui-egui/src/preferences.rs
 +++ b/crates/ui-egui/src/preferences.rs
@@ -896,10 +1291,9 @@ diff --git a/crates/ui-egui/src/preferences.rs b/crates/ui-egui/src/preferences.
      }
  
 diff --git a/crates/ui-egui/tests/it/appearance.rs b/crates/ui-egui/tests/it/appearance.rs
-index 4c762be6b716d6f877f4a8ca29ba79441cd2e105..732d49119cdf8aaf2bd323e60b8a3fc24dfe0f1a 100644
 --- a/crates/ui-egui/tests/it/appearance.rs
 +++ b/crates/ui-egui/tests/it/appearance.rs
-@@ -41,11 +41,11 @@ fn interface_scale_slider_follows_the_pointer() {
+@@ -41,11 +41,11 @@
      let mut scales = vec![];
      for i in 1..=20 {
          frame(&mut h, start.lerp(end, i as f32 / 20.0), None);

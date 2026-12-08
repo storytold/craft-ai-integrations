@@ -14,7 +14,7 @@ workspace = true
 default = ["panel"]
 panel = [
     "dep:pulldown-cmark", "dep:ratex-parser", "dep:ratex-layout", "dep:ratex-types", "dep:ratex-font", "dep:egui",
-    "dep:egui_extras", "dep:serde", "dep:base64", "dep:image", "dep:sha2", "dep:futures-util",
+    "dep:egui_extras", "dep:base64", "dep:image", "dep:sha2", "dep:futures-util",
     "dep:http", "dep:url", "dep:open", "dep:reqwest", "dep:rmcp", "dep:sse-stream", "dep:tokio",
     "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys",
 ]
@@ -29,7 +29,7 @@ ratex-types = { optional = true, version = "=0.1.14" }
 ratex-font = { optional = true, version = "=0.1.14" }
 egui = { optional = true, workspace = true, features = ["default_fonts"] }
 egui_extras = { optional = true, version = "0.37", default-features = false, features = ["image"] }
-serde = { optional = true, workspace = true, features = ["derive"] }
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 base64 = { optional = true, version = "0.22" }
 image = { optional = true, version = "0.25", default-features = false, features = ["png"] }

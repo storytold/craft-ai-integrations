@@ -59,7 +59,7 @@ When updating it, retain the optional `Clip::muz_source` field, its validation
 in `clip.rs`, and the `MuzSource` export in `lib.rs`. Cleared source is written as
 explicit `null` so opaque-preservation writers do not restore it.
 
-The current editor branch retains authored Muz source and opaque extensions through
-stock saves, bundles and recovery copies too; retaining data does not require the
-agent runtime. Older builds without that preservation support may still discard
-source on resave, so retain the original `.muz` when exchanging with them.
+With the companion included, ordinary saves, bundles and recovery copies retain
+authored Muz source and opaque extensions even when the Wingman pane is disabled.
+Stock builds without this preservation support may discard source on resave, so
+retain the original `.muz` when exchanging with them.
