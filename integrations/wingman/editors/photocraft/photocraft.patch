@@ -1,3 +1,40 @@
+diff --git a/crates/engine-core/src/doc_state.rs b/crates/engine-core/src/doc_state.rs
+--- a/crates/engine-core/src/doc_state.rs
++++ b/crates/engine-core/src/doc_state.rs
+@@ -1,6 +1,7 @@
+ use super::{Arc, Document, History, LayerId, LayerTarget, channel_cmds, float_cmds, history_cmds, symmetry_cmds};
++craft_ai_agents::wingman::bind!(photocraft_project);
+ 
+ /// Per-document editing state. Plain data: the session holds each in a `Tracked`, whose revision moves with every
+ /// write, view state included.
+ #[derive(Clone, Debug, craft_ui_macros::PlainData)]
+ pub struct DocState {
+@@ -7,5 +8,7 @@
++    project_chats: Option<Option<Arc<String>>>,
++    project_meta_revision: Option<(u64, u64)>,
+     inputs: DocStateInputs,
+     selected_cache: SelectedOrder,
+     pub history: History,
+     /// Anchor of range selection (the last plainly or command-clicked layer).
+     pub layer_anchor: Option<LayerId>,
+@@ -161,6 +164,8 @@
+         Self {
++            project_chats: None,
++            project_meta_revision: None,
+             inputs: DocStateInputs { doc, active_layer, selected_layers: active_layer.into_iter().collect() },
+             selected_cache: SelectedOrder::default(),
+             history,
+             layer_anchor: active_layer,
+             path,
+@@ -346,6 +349,7 @@
+     pub(crate) fn bump_revision(&mut self, keep_clean: bool) {
++        let project_changed = self.preserve_project_chats();
+         self.revision += 1;
+         self.record_unknown_damage();
+-        if keep_clean {
++        if keep_clean && !project_changed {
+             self.saved_revision = self.revision;
+         }
 diff --git a/apps/photocraft/src/main.rs b/apps/photocraft/src/main.rs
 index baf7973e7160a160a5bdc72bae189e8a18f9494b..44047f53d3857cb988e7bea2c8c999ad9ae02084 100644
 --- a/apps/photocraft/src/main.rs
@@ -434,13 +471,12 @@ diff --git a/crates/engine-core/src/cmd/selection_cmds.rs b/crates/engine-core/s
 index a919e5f360d49b1ddcfb4b6826987bb32cee6214..3aea54b30eca5c76eae8b005f49c66d195dd3025 100644
 --- a/crates/engine-core/src/cmd/selection_cmds.rs
 +++ b/crates/engine-core/src/cmd/selection_cmds.rs
-@@ -12,7 +12,9 @@ use serde_json::{Value, json};
+@@ -12,7 +12,8 @@ use serde_json::{Value, json};
  use crate::commands::CommandSpec;
  use crate::{EngineError, Result, Session};
  
 +craft_ai_agents::wingman::bind!(photocraft_marquee);
  mod modify_window;
-+pub(crate) use marquee_boxes::on_canvas;
  
  #[cfg(test)]
  mod color_range_performance;

@@ -1,4 +1,4 @@
-use super::{AgentKey, Approval, Host, Mode, ToolRounds, Wingman, provider};
+use super::{Approval, Host, Mode, ToolRounds, Wingman, provider};
 use crate::Labels;
 use egui::{Align, Button, Layout, ScrollArea, Ui};
 pub(super) fn option<T: PartialEq>(ui: &mut Ui, selected: &mut T, value: T, label: impl Into<egui::WidgetText>) -> egui::Response {
@@ -56,6 +56,13 @@ impl<S: Default> Wingman<S> {
     }
 
     pub fn show_localized(&mut self, ui: &mut Ui, app: &mut impl Host<S>, l: impl Labels) -> bool {
+        self.sync_project(app);
+        let close = self.show_project(ui, app, l);
+        self.sync_project(app);
+        close
+    }
+
+    fn show_project(&mut self, ui: &mut Ui, app: &mut impl Host<S>, l: impl Labels) -> bool {
         #[cfg(target_arch = "wasm32")]
         provider::set_browser_app(app.app_name());
         self.ensure_catalog();
@@ -64,6 +71,16 @@ impl<S: Default> Wingman<S> {
         if self.header(ui, l) {
             self.close();
             return true;
+        }
+        if let Some(error) = &self.project_binding.failure {
+            ui.colored_label(ui.visuals().error_fg_color, l.tr("Chat history is not saved:"));
+            ui.label(error);
+            if self.project_binding.can_retry() && ui.button(l.tr("Retry saving chats")).clicked() {
+                self.retry_project_save();
+            }
+        }
+        if self.project_binding.key().is_some() {
+            ui.weak(l.tr(app.project_storage_notice()));
         }
         #[cfg(target_arch = "wasm32")]
         if let Some(editor) = &mut self.config_editor {
@@ -79,13 +96,19 @@ impl<S: Default> Wingman<S> {
         ui.separator();
         let display_focus = self.transcript_controls(ui, l);
         let composing = self.turn.is_none();
-        if !self.agents.is_empty() {
+        {
             let available = ui.available_height();
             // Keep Send fixed while focus moves between the draft and its suggestions.
             if composing {
                 egui::Panel::bottom("wingman_send").frame(egui::Frame::NONE).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        if ui.add_enabled(self.discovery.is_none() && !self.composer.text.trim().is_empty(), Button::new(l.tr("Send"))).clicked() {
+                        if ui
+                            .add_enabled(
+                                !self.agents.is_empty() && self.discovery.is_none() && !self.composer.text.trim().is_empty(),
+                                Button::new(l.tr("Send")),
+                            )
+                            .clicked()
+                        {
                             self.send(app, ui.ctx());
                         }
                         ui.weak(l.tr("Shift+Enter for a new line"));
@@ -116,7 +139,6 @@ impl<S: Default> Wingman<S> {
         if self.agents.is_empty() {
             ui.separator();
             ui.label(l.tr("Choose a provider and model in wingman.json, then reload. For discovery-only servers, choose Find models."));
-            return false;
         }
         ui.separator();
         ScrollArea::vertical().id_salt("wingman_transcript").stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
@@ -124,6 +146,13 @@ impl<S: Default> Wingman<S> {
             if self.thread.log.is_empty() {
                 ui.label(l.tr("What would you like to do with this document?"));
                 ui.weak(l.tr("Type @ to attach context or / for panel commands."));
+            }
+            if !self.thread.earlier.is_empty() && ui.button(l.tr("Show earlier messages")).clicked() {
+                let from = self.thread.earlier.len().saturating_sub(40);
+                let earlier = self.thread.earlier.split_off(from);
+                for line in earlier.into_iter().rev() {
+                    self.thread.log.push_front(line);
+                }
             }
             for line in &mut self.thread.log {
                 if line.speaker == "Thinking" && !self.show_thinking {
@@ -175,20 +204,44 @@ impl<S: Default> Wingman<S> {
 
     fn thread_menu(&mut self, ui: &mut Ui, l: impl Labels) {
         let mut restore = None;
-        let current = self.agents.get(self.selected).map(AgentKey::from);
+        let mut remove = None;
         ui.menu_button(l.tr("Threads"), |ui| {
             let mut listed = false;
-            for (i, thread) in self.archives.iter().enumerate().filter(|(_, t)| t.owner == current) {
-                listed = true;
-                if ui.button(&thread.title).clicked() {
-                    restore = Some(i);
+            ScrollArea::vertical().id_salt("wingman_project_threads").max_height(240.0).show(ui, |ui| {
+                for (i, thread) in self.archives.iter().enumerate() {
+                    listed = true;
+                    ui.horizontal(|ui| {
+                        if ui.button(&thread.title).clicked() {
+                            restore = Some(i);
+                            ui.close();
+                        }
+                        if let Some(profile) = &thread.profile {
+                            ui.weak(&profile.name).on_hover_text(format!("{} · {}", profile.provider, profile.model));
+                        }
+                        if ui.small_button(l.tr("Delete")).on_hover_text(l.tr("Delete this conversation from the project")).clicked() {
+                            remove = Some(i);
+                            ui.close();
+                        }
+                    });
+                }
+            });
+            if !listed {
+                ui.weak(l.tr("No earlier threads for this project."));
+            }
+            ui.separator();
+            ui.weak(l.tr("Chats are included when you save this project. Shared files include their chat history."));
+            ui.menu_button(l.tr("Delete project chats…"), |ui| {
+                ui.label(l.tr("Delete the current chat, drafts and all earlier chats? Save the project to make this permanent."));
+                if ui.button(l.tr("Delete all chats")).clicked() {
+                    self.delete_project_chats();
                     ui.close();
                 }
-            }
-            if !listed {
-                ui.weak(l.tr("No earlier threads for this agent."));
-            }
+            });
         });
+        if let Some(i) = remove {
+            self.archives.remove(i);
+            self.history_revision = self.history_revision.wrapping_add(1);
+        }
         if let Some(thread) = restore.and_then(|i| self.archives.remove(i)) {
             self.restore_thread(thread);
         }

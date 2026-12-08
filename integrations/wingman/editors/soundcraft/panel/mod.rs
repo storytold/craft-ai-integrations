@@ -68,11 +68,35 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
     }
 }
 
+pub(crate) fn sync(app: &mut SoundApp) {
+    let mut chat = std::mem::take(&mut app.wingman.chat);
+    if !app.ui.show_wingman_pane {
+        chat.close();
+    }
+    chat.sync_project(app);
+    app.wingman.chat = chat;
+}
+
 const PAGE: usize = 40;
 
 impl Host for SoundApp {
     fn app_name(&self) -> &'static str {
         "SoundCraft"
+    }
+    fn project_key(&self) -> Option<String> {
+        Some(self.doc_epoch.to_string())
+    }
+    fn load_project_conversations(&self, key: &str) -> Result<Option<Value>, String> {
+        if key != self.doc_epoch.to_string() {
+            return Err("The session is no longer open.".into());
+        }
+        Ok(self.engine.project_extension(craft_ai_agents::wingman::project::KEY).cloned())
+    }
+    fn store_project_conversations(&mut self, key: &str, value: Value) -> Result<(), String> {
+        if key != self.doc_epoch.to_string() {
+            return Err("The session is no longer open.".into());
+        }
+        self.engine.set_project_extension(craft_ai_agents::wingman::project::KEY, value).map_err(|e| e.to_string())
     }
     fn initial_scope(&self) -> (String, String) {
         (self.target(), self.doc_epoch.to_string())

@@ -1,5 +1,7 @@
 # Wingman
 
+Native DesignCraft projects retain chats, drafts, earlier threads and context summaries. Use **Threads** to resume or delete them, then save. Sharing a project shares its chat text and tool receipts; rendered and interchange exports may omit them. Credentials, provider configuration, approvals and preview pixels are not automatically embedded. Reopening never runs an action.
+
 [Command index](wingman-commands.md) · [Capability map](wingman-parity.md)
 
 Enable **Show Wingman pane** in **Preferences → Interface**, then select the **Wingman** tile beside the window controls. It stays visible while the rest of the bar scrolls. You can configure a model and chat from Home; opening a layout also makes its document tools available. Drag the pane’s left edge to resize it.
@@ -18,4 +20,4 @@ In **Design tools**, search the native catalog by menu label or command, then in
 
 **Open JSON** opens this profile’s `wingman.json`. Configure a chat-completions endpoint, then reload the models or choose **Find models**. Chat only sends no tools. Read only allows inspections; Read / write adds document edits. Read / write / MCP also makes explicitly connected external tools available. **Ask every time** is the initial approval policy. External actions do not become document Undo steps.
 
-Type `@` for this editor’s context choices or `/help` for references. Use the arrow keys to select a suggestion, Tab to accept it, or Escape to dismiss it. In the composer, Ctrl+O toggles tool detail and Ctrl+T toggles reasoning. Use `/compact` to summarize earlier exchanges. **New chat** archives the current conversation for this session.
+Type `@` for this editor’s context choices or `/help` for references. Use the arrow keys to select a suggestion, Tab to accept it, or Escape to dismiss it. In the composer, Ctrl+O toggles tool detail and Ctrl+T toggles reasoning. Use `/compact` to summarize earlier exchanges. **New chat** archives the current conversation in the project.

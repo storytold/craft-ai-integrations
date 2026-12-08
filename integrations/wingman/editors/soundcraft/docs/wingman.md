@@ -1,5 +1,7 @@
 # Wingman in SoundCraft
 
+Native sessions, bundles and recovery snapshots retain chats, drafts, earlier threads and context summaries. Use **Threads** to resume or delete them, then save. Sharing a project shares its chat text and tool receipts; audio exports omit them. Credentials, provider configuration, approvals and preview pixels are not automatically embedded. Reopening never runs an action.
+
 [Command index](wingman-commands.md) · [Capability map](wingman-parity.md)
 
 Enable **Preferences → Display → Show Wingman pane**, then select the **Wingman** tile at the right of the Edit toolbar or Mix ribbon. The chat docks on the right; drag its left edge to resize it. **Open JSON** opens the current desktop profile’s configuration.
@@ -46,7 +48,7 @@ The conductor edits tempo and meter; the timeline supports named tracks, playlis
 
 **Open JSON** opens this profile’s `wingman.json`. Configure a chat-completions endpoint, then reload the models or choose **Find models**. Chat only sends no tools. Read only allows inspections; Read / write adds document edits. Read / write / MCP also makes explicitly connected external tools available. **Ask every time** is the initial approval policy. External actions do not become document Undo steps.
 
-Type `@` for this editor’s context choices or `/help` for references. Use the arrow keys to select a suggestion, Tab to accept it, or Escape to dismiss it. In the composer, Ctrl+O toggles tool detail and Ctrl+T toggles reasoning. Use `/compact` to summarize earlier exchanges. **New chat** archives the current conversation for this session.
+Type `@` for this editor’s context choices or `/help` for references. Use the arrow keys to select a suggestion, Tab to accept it, or Escape to dismiss it. In the composer, Ctrl+O toggles tool detail and Ctrl+T toggles reasoning. Use `/compact` to summarize earlier exchanges. **New chat** archives the current conversation in the project.
 
 ## Updating Wingman and the session format
 
@@ -54,8 +56,10 @@ The native SoundCraft tools, example and profile live together in
 [`integrations/wingman/editors/soundcraft`](../). Only the enabled build uses
 the adjacent [Muz-aware session format](../session-format).
 When updating it, retain the optional `Clip::muz_source` field, its validation
-in `clip.rs`, and the `MuzSource` export in `lib.rs`. Ordinary clips omit the field.
+in `clip.rs`, and the `MuzSource` export in `lib.rs`. Cleared source is written as
+explicit `null` so opaque-preservation writers do not restore it.
 
-Keep the original `.muz` separately when exchanging a session with stock builds:
-they play the MIDI but discard editable Muz source when resaving. Enabling Wingman
-again cannot recover source already discarded by another reader.
+The current editor branch retains authored Muz source and opaque extensions through
+stock saves, bundles and recovery copies too; retaining data does not require the
+agent runtime. Older builds without that preservation support may still discard
+source on resave, so retain the original `.muz` when exchanging with them.

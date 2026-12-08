@@ -14,10 +14,17 @@ fn main() -> io::Result<()> {
     }
     for (key, name, file) in [
         ("gridcraft_index", "wingman_commands", "gridcraft/index/mod.rs"),
+        ("gridcraft_project", "project_chats", "gridcraft/engine/project.rs"),
+        ("deckcraft_project", "project_chats", "deckcraft/engine/project.rs"),
+        ("designcraft_project", "project_chats", "designcraft/engine/project.rs"),
+        ("filmcraft_project", "project_chats", "filmcraft/engine/project.rs"),
+        ("pdfcraft_project", "project_chats", "pdfcraft/engine/project.rs"),
+        ("wordcraft_project", "project_chats", "wordcraft/engine/project.rs"),
         ("gridcraft_transfer", "range_transfer", "gridcraft/engine/range_transfer.rs"),
         ("gridcraft_comments", "comment_column", "gridcraft/engine/comment_column.rs"),
         ("gridcraft_dependencies", "dependency_walk", "gridcraft/engine/dependency_walk.rs"),
         ("photocraft_hue", "hue_range", "photocraft/engine/hue_range.rs"),
+        ("photocraft_project", "project_chats", "photocraft/engine/project.rs"),
         ("photocraft_sample", "regions", "photocraft/engine/regions.rs"),
         ("photocraft_marquee", "marquee_boxes", "photocraft/engine/marquee_boxes.rs"),
         ("soundcraft_muz", "muz", "soundcraft/engine/muz/mod.rs"),

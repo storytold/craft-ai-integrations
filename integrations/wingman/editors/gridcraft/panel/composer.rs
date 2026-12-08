@@ -134,7 +134,7 @@ fn sheet_at(text: &str, pos: usize, app: &SheetApp) -> Option<Completion> {
         return None;
     }
     let d = app.session.active()?;
-    Some(Completion { span: start..text.len() - rest.len(), prefix: prefix.to_lowercase(), context: Some((d.uid, d.revision)) })
+    Some(Completion { span: start..text.len() - rest.len(), prefix: prefix.to_lowercase(), context: Some((d.uid, d.project_content_revision())) })
 }
 
 pub(super) fn options(q: &Completion, app: &SheetApp) -> Vec<String> {

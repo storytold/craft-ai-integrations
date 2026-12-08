@@ -12,6 +12,11 @@ mod writing;
 pub(crate) use writing::Writing;
 
 impl WordApp {
+    pub(crate) fn sync_wingman_project(&mut self) {
+        let mut chat = std::mem::take(&mut self.wingman);
+        chat.sync_project(self);
+        self.wingman = chat;
+    }
     pub(crate) fn wingman_tile(&mut self, ui: &mut egui::Ui, band: egui::Rect, compact: bool) {
         craft_ai_agents::wingman::dock::centered_tile(ui, band, &mut self.wingman_open, &mut self.wingman, tl!("Wingman").as_ref(), compact);
     }
@@ -258,6 +263,18 @@ fn block_page(blocks: &Blocks, start: usize, count: usize, query: Option<&regex:
 }
 
 impl Host for WordApp {
+    fn project_storage_notice(&self) -> &'static str {
+        "Save as DOCX or native JSON to retain chats. Text, Markdown and other exports may omit them. Sharing the document shares its chats."
+    }
+    fn project_key(&self) -> Option<String> {
+        self.has_document().then(|| self.session.document_id().to_string())
+    }
+    fn load_project_conversations(&self, key: &str) -> Result<Option<Value>, String> {
+        self.session.project_conversations(key)
+    }
+    fn store_project_conversations(&mut self, key: &str, value: Value) -> Result<(), String> {
+        self.session.set_project_conversations(key, value)
+    }
     fn app_name(&self) -> &'static str {
         "WordCraft"
     }
@@ -289,7 +306,7 @@ impl Host for WordApp {
         format!(
             "{}:{}:{:?}:{:?}:{:?}:{:?}:{:?}:{}",
             self.session.document_id(),
-            self.session.rev(),
+            self.session.project_content_revision(),
             self.session.sel,
             self.session.also_selected,
             self.session.member,

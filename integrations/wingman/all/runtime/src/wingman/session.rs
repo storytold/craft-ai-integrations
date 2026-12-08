@@ -210,6 +210,12 @@ impl<S: Default> Wingman<S> {
             return Err("Unknown command. Use /help.".into());
         }
         let agent = self.agents.get(self.selected).ok_or("Choose an agent or open wingman.json to configure one.")?.clone();
+        if self.thread.profile.as_ref().is_some_and(|profile| *profile != super::project::Profile::from(&agent)) {
+            return Err(
+                "This conversation belongs to a different model profile. Configure that profile or start a new chat before sending to another model."
+                    .into(),
+            );
+        }
         if self.thread.owner.as_ref().is_some_and(|k| k != &AgentKey::from(&agent)) {
             return Err("Start a new chat before changing providers.".into());
         }
@@ -226,6 +232,7 @@ impl<S: Default> Wingman<S> {
         let mut turn = Turn::new(host, agent, self.mode, self.approval, content, manual)?;
         self.request(&mut turn, host, ctx)?;
         self.thread.owner = Some(AgentKey::from(&turn.agent));
+        self.thread.profile = Some(super::project::Profile::from(&turn.agent));
         if self.thread.title.is_empty() {
             self.thread.title = text.lines().next().unwrap_or("Chat").chars().take(56).collect();
         }

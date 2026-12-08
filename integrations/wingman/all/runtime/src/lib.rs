@@ -9,6 +9,7 @@ pub mod commands;
 pub mod dock;
 #[cfg(feature = "panel")]
 pub mod markdown;
+pub mod project_data;
 pub use craft_wingman_hosts::bind;
 pub use craft_wingman_source::host;
 #[cfg(feature = "panel")]
@@ -18,7 +19,7 @@ pub use wingman::mcp;
 #[cfg(feature = "panel")]
 pub use wingman::{
     Completion, Composer, Host, Mode, Preview, Suggestions, Tool, Wingman, assistant_parts, compact, dock_owns_focus, markdown_code_ranges,
-    math_preview, mermaid, message_math, message_parts, pixels, provider, reference_tokens, set_config_dir, snap,
+    math_preview, mermaid, message_math, message_parts, pixels, project, provider, reference_tokens, set_config_dir, snap,
 };
 
 /// Translation supplied by a host rendering Wingman controls in its own interface.

@@ -1,3 +1,36 @@
+diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
+--- a/crates/engine/src/lib.rs
++++ b/crates/engine/src/lib.rs
+@@ -14,5 +14,6 @@
++craft_ai_agents::wingman::bind!(filmcraft_project);
+ pub mod aaf_omf;
+ pub mod autosave;
+ pub mod captions;
+ pub mod clip_ops;
+ pub mod color;
+@@ -529,6 +530,7 @@
+ pub struct Session {
++    project_chats: Option<crate::project_chats::Data>,
+     pub project: Arc<Project>,
+     /// Runtime identity of the opened project, stable across edits/undo and renewed on replacement.
+     pub project_instance: Arc<()>,
+     pub history: History,
+     pub revision: u64,
+@@ -698,6 +700,7 @@
+             project: Arc::new(Project::new("Untitled")),
++            project_chats: None,
+             project_instance: Arc::new(()),
+             history: History { limit: 200, ..Default::default() },
+             revision: 1,
+             document_epoch: 0,
+             saved_revision: 1,
+@@ -1365,5 +1368,6 @@
+     fn bump(&mut self) {
++        self.preserve_project_chats();
+         self.revision += 1;
+         self.events.push(Event::ProjectChanged { revision: self.revision });
+     }
+ 
 diff --git a/crates/engine/src/settings/prefs.rs b/crates/engine/src/settings/prefs.rs
 index abfbd9305abff3ebc7c15a30b221f05b23a1579b..454e4ac510ffd4e00083171cc7e66d8915b696d5 100644
 --- a/crates/engine/src/settings/prefs.rs

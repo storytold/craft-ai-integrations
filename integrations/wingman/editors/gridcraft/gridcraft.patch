@@ -63,7 +63,8 @@ diff --git a/crates/engine/src/chart_svg.rs b/crates/engine/src/chart_svg.rs
 diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
 --- a/crates/engine/src/lib.rs
 +++ b/crates/engine/src/lib.rs
-@@ -12,3 +12,7 @@
+@@ -12,3 +12,8 @@
++craft_ai_agents::wingman::bind!(gridcraft_project);
  pub mod chart_data;
  mod chart_svg;
 +#[cfg(target_arch = "wasm32")]
@@ -71,6 +72,24 @@ diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
 +    chart_svg::prims_svg_within(prims, width as f32, height as f32, "", chart_svg::MAX_PAGE_SVG_BYTES)
 +}
  mod clip_html;
+@@ -192,6 +197,8 @@
+ pub struct DocState {
++    project_chats: Option<Option<Arc<serde_json::Value>>>,
++    project_meta_revision: Option<(u64, u64)>,
+     pub wb: Arc<Workbook>,
+     pub calc: Calc,
+     pub selection: Selection,
+     pub undo: Vec<HistoryEntry>,
+     pub redo: Vec<HistoryEntry>,
+@@ -357,6 +364,8 @@
+         DocState {
++            project_chats: None,
++            project_meta_revision: None,
+             saved: wb.clone(),
+             wb,
+             calc,
+             selection: sel,
+             undo: vec![],
 diff --git a/crates/engine/src/cmd/data.rs b/crates/engine/src/cmd/data.rs
 index b53db3d35388ba802e15568deb8b6fc75534718a..f47ae71c71c056ee9d2bbaffcc3fb3a5b0441cf3 100644
 --- a/crates/engine/src/cmd/data.rs
@@ -219,6 +238,22 @@ index ac797f71cf61cab96605552e6c28eba19e200ecb..d1605030678bb9f60b8238c48eb15e6a
                  has_clipboard,
                  paste_special
              )
+@@ -210,6 +231,7 @@
+     super::extra::keep_watch_list(&now, &mut d.wb);
+     super::extra::keep_page_breaks(d, &now);
++    d.preserve_project_chats();
+     d.calc.rebuild(&d.wb);
+     d.revision += 1;
+     Ok(json!({"undone": label}))
+ }
+@@ -236,6 +258,7 @@
+     super::extra::keep_watch_list(&now, &mut d.wb);
+     super::extra::keep_page_breaks(d, &now);
++    d.preserve_project_chats();
+     d.calc.rebuild(&d.wb);
+     d.revision += 1;
+     Ok(json!({"redone": label}))
+ }
 diff --git a/crates/engine/src/cmd/edit/cell.rs b/crates/engine/src/cmd/edit/cell.rs
 index ccea351588ef16d6f9b0d1eab382843ab06a033a..b9668ff29abf1d7d2a8520ac5d2de343651f103a 100644
 --- a/crates/engine/src/cmd/edit/cell.rs

@@ -426,11 +426,12 @@ index 293affd205df6720441e4eb1f3f109e2757dab93..676dbe6ca1cda9a32f7304dbba5bcba3
              doc_epoch: 0,
              host_geometry: None,
              last_tick: None,
-@@ -182,6 +183,7 @@ impl SoundApp {
+@@ -182,6 +183,8 @@ impl SoundApp {
      /// Each host iteration starts with `raw_input_hook`; its editor-poll admission prevents an
      /// empty queue on a discarded pass from ending a still-active plugin gesture.
      pub fn logic(&mut self, ctx: &egui::Context) {
 +        self.wingman.hide_if_disabled(self.ui.show_wingman_pane);
++        crate::wingman::sync(self);
          let _language = crate::localization::enter(self.ui.language);
          self.ui.undo_levels = self.ui.undo_levels.clamp(1, 64);
          self.engine.set_history_limit(self.ui.undo_levels);

@@ -13,6 +13,7 @@ pub mod mermaid;
 pub mod message_math;
 mod message_view;
 mod panel;
+pub mod project;
 pub use composer::{Completion, Composer};
 pub use display::dock_owns_focus;
 pub mod pixels;
@@ -35,6 +36,19 @@ pub use transcript::{assistant_parts, message_parts};
 /// desktop control is implicitly granted by implementing this interface.
 pub trait Host<S: Default = ()>: Sized {
     fn app_name(&self) -> &'static str;
+    /// Stable identity of an open project, independent of its name, selection or edit revision.
+    fn project_key(&self) -> Option<String> {
+        None
+    }
+    fn project_storage_notice(&self) -> &'static str {
+        "Save in this editor's native project format to retain conversations. Sharing the project also shares its chats."
+    }
+    fn load_project_conversations(&self, _key: &str) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+    fn store_project_conversations(&mut self, _key: &str, _value: Value) -> Result<(), String> {
+        Err("This document cannot store conversations.".into())
+    }
     /// Include document identity, revision and selection so previously offered actions
     /// cannot silently land on a different target while awaiting a model or approval.
     fn target(&self) -> String;
@@ -326,13 +340,16 @@ impl From<&Agent> for AgentKey {
 
 #[derive(Default)]
 struct Thread {
+    revision: u64,
     retained_tokens: std::cell::OnceCell<usize>,
     summary: String,
     history: VecDeque<Vec<Value>>,
     log: VecDeque<Line>,
+    earlier: VecDeque<Line>,
     title: String,
     draft: String,
     owner: Option<AgentKey>,
+    profile: Option<project::Profile>,
 }
 struct Line {
     view: message_view::MessageView,
@@ -349,6 +366,9 @@ struct ToolDetail {
 }
 
 impl Thread {
+    fn has_content(&self) -> bool {
+        !self.log.is_empty() || !self.earlier.is_empty() || !self.history.is_empty() || !self.summary.is_empty() || !self.draft.is_empty()
+    }
     fn line(&mut self, speaker: &'static str, text: impl Into<String>) {
         self.line_with_view(speaker, text.into(), Default::default());
     }
@@ -369,6 +389,7 @@ impl Thread {
     }
 
     fn record(&mut self, line: Line) {
+        self.revision = self.revision.wrapping_add(1);
         self.log.push_back(line);
         while self.log.len() > 160
             || (self.log.len() > 1
@@ -383,7 +404,9 @@ impl Thread {
                     .sum::<usize>()
                     > 512 * 1024)
         {
-            self.log.pop_front();
+            if let Some(line) = self.log.pop_front() {
+                self.earlier.push_back(line);
+            }
         }
     }
 }
@@ -474,6 +497,9 @@ impl<S> Turn<S> {
 pub struct Wingman<S: Default = ()> {
     loaded: bool,
     offline_fixture: bool,
+    project_loaded: bool,
+    project_binding: project::Binding,
+    history_revision: u64,
     #[cfg(target_arch = "wasm32")]
     settings_revision: u64,
     mode: Mode,
@@ -547,15 +573,19 @@ impl<S: Default> Wingman<S> {
         self.thread.assistant_line("Assistant (partial)", &turn.thinking, &turn.partial, false, turn.live_views);
     }
     fn fresh(&mut self) {
+        self.history_revision = self.history_revision.wrapping_add(1);
         self.close();
         self.thread.draft = std::mem::take(&mut self.composer.text);
-        if !self.thread.log.is_empty() || !self.thread.draft.is_empty() {
+        if self.thread.has_content() {
             if self.thread.title.is_empty() {
                 self.thread.title = self.thread.draft.trim().lines().next().unwrap_or("Draft").chars().take(56).collect();
             }
             self.thread.owner = self.thread.owner.take().or_else(|| self.agents.get(self.selected).map(AgentKey::from));
+            if self.thread.profile.is_none() {
+                self.thread.profile =
+                    self.agents.iter().find(|a| self.thread.owner.as_ref() == Some(&AgentKey::from(*a))).map(project::Profile::from);
+            }
             self.archives.push_front(std::mem::take(&mut self.thread));
-            self.archives.truncate(8);
         }
         self.thread = Thread::default();
         self.composer = Composer::default();
@@ -565,17 +595,27 @@ impl<S: Default> Wingman<S> {
     fn restore_thread(&mut self, mut thread: Thread) {
         self.fresh();
         self.composer.text = std::mem::take(&mut thread.draft);
+        self.bind_saved_profile(&mut thread);
         self.thread = thread;
     }
     fn catalog(&mut self, agents: Vec<Agent>) {
         let old = self.agents.get(self.selected).map(AgentKey::from);
         let i = old.as_ref().and_then(|k| agents.iter().position(|a| AgentKey::from(a) == *k)).unwrap_or(0);
-        if old != agents.get(i).map(AgentKey::from) {
+        if old != agents.get(i).map(AgentKey::from) && !(old.is_none() && self.project_loaded) {
             self.fresh();
             self.mode = Mode::initial(agents.get(i));
         }
         self.agents = agents;
         self.selected = i;
+        if old.is_none() && self.project_loaded {
+            let mut thread = std::mem::take(&mut self.thread);
+            self.bind_saved_profile(&mut thread);
+            self.thread = thread;
+            for thread in &mut self.archives {
+                thread.owner =
+                    thread.profile.as_ref().and_then(|p| self.agents.iter().find(|a| project::Profile::from(*a) == *p)).map(AgentKey::from);
+            }
+        }
     }
     fn ensure_catalog(&mut self) {
         if self.offline_fixture {

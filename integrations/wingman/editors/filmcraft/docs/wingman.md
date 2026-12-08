@@ -1,5 +1,7 @@
 # Wingman in FilmCraft
 
+`.fcproj` files and recovery snapshots retain chats, drafts, earlier threads and context summaries. Use **Threads** to resume or delete them, then save. Sharing a project shares its chat text and tool receipts; video/audio exports omit them. Credentials, provider configuration, approvals and preview pixels are not automatically embedded. Reopening never runs an action.
+
 [Command index](wingman-commands.md) · [Capability map](wingman-parity.md)
 
 Enable **Settings → General → Show Wingman pane**, then select **Wingman** at the right of the header. Drag the pane’s left edge to resize it. **Open JSON** edits this browser’s configuration on the web, or opens the current profile’s file on desktop.
@@ -18,4 +20,4 @@ Edits appear in normal Undo history. A vision-capable model can request the curr
 
 **Open JSON** opens this profile’s `wingman.json`. Configure a chat-completions endpoint, then reload the models or choose **Find models**. Chat only sends no tools. Read only allows inspections; Read / write adds document edits. Read / write / MCP also makes explicitly connected external tools available. **Ask every time** is the initial approval policy. External actions do not become document Undo steps.
 
-Type `@` for this editor’s context choices or `/help` for references. Use the arrow keys to select a suggestion, Tab to accept it, or Escape to dismiss it. In the composer, Ctrl+O toggles tool detail and Ctrl+T toggles reasoning. Use `/compact` to summarize earlier exchanges. **New chat** archives the current conversation for this session.
+Type `@` for this editor’s context choices or `/help` for references. Use the arrow keys to select a suggestion, Tab to accept it, or Escape to dismiss it. In the composer, Ctrl+O toggles tool detail and Ctrl+T toggles reasoning. Use `/compact` to summarize earlier exchanges. **New chat** archives the current conversation in the project.

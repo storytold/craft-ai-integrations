@@ -18,6 +18,9 @@ struct PdfHost<'a> {
 
 impl PdfCraftApp {
     pub(crate) fn wingman_pane(&mut self, ui: &mut egui::Ui) {
+        let mut chat = std::mem::take(&mut self.wingman);
+        chat.sync_project(&mut PdfHost { app: self, ctx: ui.ctx().clone() });
+        self.wingman = chat;
         if !self.show_wingman || self.full_screen_document() || self.hidden_interface().window_ui {
             if self.wingman_open {
                 self.wingman.close();
@@ -154,6 +157,18 @@ const TOOLS: &[(Action, &str)] = &[
 ];
 
 impl Host for PdfHost<'_> {
+    fn project_storage_notice(&self) -> &'static str {
+        "Chats are saved in editable PDFs, not signed/read-only originals. Sharing the PDF shares its chats. Redaction and privacy cleanup remove saved chats."
+    }
+    fn project_key(&self) -> Option<String> {
+        self.app.active_ids().and_then(|(_, id)| self.app.session.get(id)).map(|d| d.project_conversation_key())
+    }
+    fn load_project_conversations(&self, key: &str) -> Result<Option<Value>, String> {
+        self.app.session.project_conversations(key)
+    }
+    fn store_project_conversations(&mut self, key: &str, value: Value) -> Result<(), String> {
+        self.app.session.set_project_conversations(key, value)
+    }
     fn app_name(&self) -> &'static str {
         "PdfCraft"
     }
@@ -202,7 +217,7 @@ impl Host for PdfHost<'_> {
         format!(
             "{}:{}:{}:{:?}:{:?}:{:?}:{}",
             id.0,
-            doc.edit_generation(),
+            doc.project_content_generation(),
             view.current(),
             view.selected.items,
             view.session.text.selection,

@@ -53,6 +53,7 @@ impl Thread {
 
     pub fn remember(&mut self, messages: Vec<Value>) {
         if !messages.is_empty() {
+            self.revision = self.revision.wrapping_add(1);
             // Only count the new messages, never walk earlier tool receipts on repaint.
             let used = self.retained() + cost(&messages);
             self.history.push_back(messages);

@@ -11,6 +11,11 @@ mod picture;
 pub(crate) use picture::Picture;
 
 impl SlideApp {
+    pub(crate) fn sync_wingman_project(&mut self) {
+        let mut chat = std::mem::take(&mut self.wingman);
+        chat.sync_project(self);
+        self.wingman = chat;
+    }
     pub(crate) fn wingman_tile(&mut self, ui: &mut egui::Ui, band: egui::Rect, compact: bool) {
         craft_ai_agents::wingman::dock::centered_tile(ui, band, &mut self.wingman_open, &mut self.wingman, "Wingman", compact);
     }
@@ -37,8 +42,21 @@ impl SlideApp {
 }
 
 impl Host for SlideApp {
+    fn project_storage_notice(&self) -> &'static str {
+        "Save as .deckcraft or PPTX to retain chats. Rendered exports omit them. Sharing the presentation shares its chats."
+    }
     fn app_name(&self) -> &'static str {
         "DeckCraft"
+    }
+
+    fn project_key(&self) -> Option<String> {
+        self.session.active().map(|d| d.uid.to_string())
+    }
+    fn load_project_conversations(&self, key: &str) -> Result<Option<Value>, String> {
+        self.session.project_conversations(key)
+    }
+    fn store_project_conversations(&mut self, key: &str, value: Value) -> Result<(), String> {
+        self.session.set_project_conversations(key, value)
     }
 
     fn supports_visual(&self) -> bool {
@@ -65,7 +83,9 @@ impl Host for SlideApp {
     }
 
     fn target(&self) -> String {
-        self.session.active().map_or_else(String::new, |d| format!("{}:{}:{:?}:{}", d.uid, d.revision, d.selection, self.wingman_picture.revision()))
+        self.session
+            .active()
+            .map_or_else(String::new, |d| format!("{}:{}:{:?}:{}", d.uid, d.project_content_revision(), d.selection, self.wingman_picture.revision()))
     }
 
     fn tools(&self) -> Vec<Tool> {

@@ -1,3 +1,59 @@
+diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
+--- a/crates/engine/src/lib.rs
++++ b/crates/engine/src/lib.rs
+@@ -10,5 +10,6 @@
++craft_ai_agents::wingman::bind!(designcraft_project);
+ pub mod asset_io;
+ #[cfg(not(target_arch = "wasm32"))]
+ pub mod atomic;
+ pub mod autosize;
+ pub mod cmd;
+@@ -93,6 +94,8 @@
+ pub struct DocState {
++    project_chats: Option<Option<Arc<Value>>>,
++    project_meta_revision: Option<(u64, u64)>,
+     pub doc: Arc<Document>,
+     pub selection: Selection,
+     pub history: History,
+     pub path: Option<String>,
+     /// Names the document state for caches keyed `(uid, revision)` (see
+@@ -167,6 +170,8 @@
+         DocState {
++            project_chats: None,
++            project_meta_revision: None,
+             saved_doc: doc.clone(),
+             doc,
+             selection: Selection::default(),
+             history: History { limit: 1000, ..Default::default() },
+             path,
+@@ -196,6 +201,8 @@
+         DocState {
++            project_chats: self.project_chats.clone(),
++            project_meta_revision: self.project_meta_revision,
+             doc: self.doc.clone(),
+             selection: self.selection.clone(),
+             history: History { limit: self.history.limit, ..Default::default() },
+             path: self.path.clone(),
+             revision: self.revision,
+diff --git a/crates/engine/src/cmd/edit.rs b/crates/engine/src/cmd/edit.rs
+--- a/crates/engine/src/cmd/edit.rs
++++ b/crates/engine/src/cmd/edit.rs
+@@ -286,6 +286,7 @@
+                 st.history.redo.push(HistoryEntry { label: label.clone(), doc: st.doc.clone(), selection: st.selection.clone() });
+                 st.doc = doc;
++                st.preserve_project_chats();
+                 st.selection = e.selection.clone();
+                 st.bump_revision();
+                 (st.uid, label, e)
+             };
+@@ -308,6 +309,7 @@
+                 st.history.undo.push(HistoryEntry { label: label.clone(), doc: st.doc.clone(), selection: st.selection.clone() });
+                 st.doc = doc;
++                st.preserve_project_chats();
+                 st.selection = e.selection.clone();
+                 st.bump_revision();
+                 (st.uid, label, e)
+             };
 diff --git a/apps/designcraft/src/main.rs b/apps/designcraft/src/main.rs
 index b71927e95f83976ffcdca8b1d9c45b14da8ebb58..2c3313944dbb6ee96392279f5b90d2011cb41d38 100644
 --- a/apps/designcraft/src/main.rs

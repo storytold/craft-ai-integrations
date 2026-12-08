@@ -60,6 +60,9 @@ pub(crate) fn follow_document(app: &mut FilmcraftApp) {
     } else if app.wingman.open && (!app.session.prefs.general.show_wingman_pane || app.ui.fullscreen_program) {
         app.wingman.toggle();
     }
+    let mut chat = std::mem::take(&mut app.wingman.chat);
+    chat.sync_project(app);
+    app.wingman.chat = chat;
 }
 
 pub(crate) fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, body: egui::Rect) -> egui::Rect {
@@ -118,6 +121,15 @@ impl FilmcraftApp {
 }
 
 impl Host for FilmcraftApp {
+    fn project_key(&self) -> Option<String> {
+        Some(self.session.project_conversation_key())
+    }
+    fn load_project_conversations(&self, key: &str) -> Result<Option<Value>, String> {
+        self.session.project_conversations(key)
+    }
+    fn store_project_conversations(&mut self, key: &str, value: Value) -> Result<(), String> {
+        self.session.set_project_conversations(key, value)
+    }
     fn supports_visual(&self) -> bool {
         self.wingman_frame().is_some()
     }
@@ -170,7 +182,7 @@ impl Host for FilmcraftApp {
         format!(
             "{}:{}:{:?}:{}:{still_frame:?}",
             self.session.document_epoch,
-            self.session.revision,
+            self.session.project_content_revision(),
             self.session.state.active_sequence,
             hash.finish()
         )

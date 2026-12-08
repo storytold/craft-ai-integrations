@@ -54,6 +54,18 @@ pub(super) struct WorkbookTurn {
     visual: Option<vision::Pending>,
 }
 impl Host<WorkbookTurn> for SheetApp {
+    fn project_storage_notice(&self) -> &'static str {
+        "Save as XLSX/XLSM or native JSON to retain chats. CSV and other exports omit them. Sharing the workbook shares its chats."
+    }
+    fn project_key(&self) -> Option<String> {
+        self.session.active().map(|d| d.uid.to_string())
+    }
+    fn load_project_conversations(&self, key: &str) -> Result<Option<Value>, String> {
+        self.session.project_conversations(key)
+    }
+    fn store_project_conversations(&mut self, key: &str, value: Value) -> Result<(), String> {
+        self.session.set_project_conversations(key, value)
+    }
     fn app_name(&self) -> &'static str {
         "GridCraft"
     }

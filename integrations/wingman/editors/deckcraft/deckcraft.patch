@@ -1,3 +1,42 @@
+diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
+--- a/crates/engine/src/lib.rs
++++ b/crates/engine/src/lib.rs
+@@ -12,5 +12,6 @@
++craft_ai_agents::wingman::bind!(deckcraft_project);
+ pub mod cmd;
+ pub mod compare;
+ pub mod connect;
+ pub mod drawtable;
+ pub mod file_access;
+@@ -219,6 +220,8 @@
+ pub struct DocState {
++    project_chats: Option<Option<Arc<Value>>>,
++    project_meta_revision: Option<(u64, u64)>,
+     pub doc: Arc<Presentation>,
+     pub selection: Selection,
+     pub history: History,
+     pub path: Option<String>,
+     pub revision: u64,
+@@ -261,6 +264,8 @@
+         DocState {
++            project_chats: None,
++            project_meta_revision: None,
+             saved_doc: doc.clone(),
+             doc,
+             selection: Selection::default(),
+             history: History { limit: 500, ..Default::default() },
+             path,
+diff --git a/crates/engine/src/cmd/edit.rs b/crates/engine/src/cmd/edit.rs
+--- a/crates/engine/src/cmd/edit.rs
++++ b/crates/engine/src/cmd/edit.rs
+@@ -53,6 +53,7 @@
+     st.doc = e.doc;
++    st.preserve_project_chats();
+     st.selection = e.selection;
+     st.interaction = None;
+     // A later shape can get an undone copy's id: Duplicate starts over with the usual offset.
+     st.last_duplicate = None;
+     st.revision += 1;
 diff --git a/crates/engine/src/cmd/animation.rs b/crates/engine/src/cmd/animation.rs
 index 4aa52961734ac635960231b5e937c6abbcead5ef..7448d5da126c0d4a1563d7dfeccdae5059cea799 100644
 --- a/crates/engine/src/cmd/animation.rs
@@ -93,10 +132,11 @@ index c0533cbf5aea346b2d7f5315b2cd46bae5336964..1ec8b33138a7ee080cfaf12eacf38a61
          }
          // AutoRecover writes the app's own folder, also while an agent's input is handled.
          deckcraft_engine::file_access::unconfined(|| self.autosave_if_due(ctx));
-@@ -452,6 +458,10 @@ impl SlideApp {
+@@ -452,6 +458,11 @@ impl SlideApp {
          };
          let page_scope = if show_page { show::SHOW_SCOPE } else { craft::menu::ribbon::BackstageCommands::SCOPE };
          let editor = !show_page && self.backstage.is_none() && self.session.active().is_some();
++        self.sync_wingman_project();
 +        if self.wingman_open && (!self.ui.show_wingman || show_page || self.session.active().is_none()) {
 +            self.wingman.close();
 +            self.wingman_open = false;

@@ -56,7 +56,7 @@ impl ToolDetail {
 impl<S: Default> Wingman<S> {
     fn reset_disclosures(&mut self) {
         for thread in std::iter::once(&mut self.thread).chain(&mut self.archives) {
-            for detail in thread.log.iter_mut().filter_map(|line| line.detail.as_mut()) {
+            for detail in thread.log.iter_mut().chain(&mut thread.earlier).filter_map(|line| line.detail.as_mut()) {
                 detail.expanded = None;
             }
         }

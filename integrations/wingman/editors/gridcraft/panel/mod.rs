@@ -67,7 +67,7 @@ impl Target {
             && self.object == app.selected_object
             && app.session.active().is_some_and(|d| {
                 self.doc == d.uid
-                    && self.revision == d.revision
+                    && self.revision == d.project_content_revision()
                     && d.wb.active().is_some_and(|s| self.sheet == s.uid.get())
                     && self.selection == d.selection
             })
@@ -80,7 +80,7 @@ impl Target {
             window: app.session.active_window()?,
             doc: d.uid,
             sheet: d.wb.active()?.uid.get(),
-            revision: d.revision,
+            revision: d.project_content_revision(),
             selection: d.selection.clone(),
             object: app.selected_object,
         })

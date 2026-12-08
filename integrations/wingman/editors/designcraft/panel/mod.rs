@@ -30,6 +30,9 @@ pub(super) fn launcher(app: &DesignApp, ui: &mut egui::Ui) -> Option<(egui::Id, 
 }
 
 pub(super) fn close_if_unavailable(app: &mut DesignApp) {
+    let mut chat = std::mem::take(&mut app.wingman);
+    chat.sync_project(app);
+    app.wingman = chat;
     if app.wingman_open && !app.ui.show_wingman_pane {
         app.wingman_open = false;
         app.wingman.close();
@@ -229,6 +232,15 @@ fn frame_page<'a>(items: impl ExactSizeIterator<Item = &'a std::sync::Arc<design
 }
 
 impl Host for DesignApp {
+    fn project_key(&self) -> Option<String> {
+        self.session.active().map(|d| d.identity_epoch.to_string())
+    }
+    fn load_project_conversations(&self, key: &str) -> Result<Option<Value>, String> {
+        self.session.project_conversations(key)
+    }
+    fn store_project_conversations(&mut self, key: &str, value: Value) -> Result<(), String> {
+        self.session.set_project_conversations(key, value)
+    }
     fn supports_visual(&self) -> bool {
         self.canvas_rect.is_some() && self.session.active().is_some_and(|d| !d.editing_parents)
     }
@@ -279,7 +291,7 @@ impl Host for DesignApp {
                     next.asset.0.hash(&mut h);
                 }
                 self.view().map(|v| (v.origin.x.to_bits(), v.origin.y.to_bits(), v.zoom.to_bits())).hash(&mut h);
-                format!("{}:{}:{}:{}:{}", d.identity_epoch, d.uid, d.revision, d.active_layer.0, h.finish())
+                format!("{}:{}:{}:{}:{}", d.identity_epoch, d.uid, d.project_content_revision(), d.active_layer.0, h.finish())
             },
         )
     }

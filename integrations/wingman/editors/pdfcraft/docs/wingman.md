@@ -1,5 +1,7 @@
 # Wingman
 
+Editable PDFs retain chats, drafts, earlier threads and context summaries on save, including recovery. Use **Threads** to resume or delete them. Sharing the PDF shares its chat text and tool receipts. Signed/read-only originals cannot acquire chat metadata; use an editable unsigned copy. Redaction and privacy cleanup remove stored chats. Credentials, provider configuration, approvals and preview pixels are not automatically embedded. Reopening never runs an action.
+
 [Command index](wingman-commands.md) · [Capability map](wingman-parity.md)
 
 Enable **Show Wingman pane** in Preferences → General, then select the labeled **Wingman** tile at the right of the mode toolbar. You can configure a model and chat from Home; opening a PDF makes its page and editing tools available. Drag the pane’s left edge to resize it.
@@ -18,4 +20,4 @@ Configure an endpoint with **Open JSON**. Desktop stores `wingman.json` in the c
 
 **Open JSON** opens this profile’s `wingman.json`. Configure a chat-completions endpoint, then reload the models or choose **Find models**. Chat only sends no tools. Read only allows inspections; Read / write adds document edits. Read / write / MCP also makes explicitly connected external tools available. **Ask every time** is the initial approval policy. External actions do not become document Undo steps.
 
-Type `@` for this editor’s context choices or `/help` for references. Use the arrow keys to select a suggestion, Tab to accept it, or Escape to dismiss it. In the composer, Ctrl+O toggles tool detail and Ctrl+T toggles reasoning. Use `/compact` to summarize earlier exchanges. **New chat** archives the current conversation for this session.
+Type `@` for this editor’s context choices or `/help` for references. Use the arrow keys to select a suggestion, Tab to accept it, or Escape to dismiss it. In the composer, Ctrl+O toggles tool detail and Ctrl+T toggles reasoning. Use `/compact` to summarize earlier exchanges. **New chat** archives the current conversation in the project.

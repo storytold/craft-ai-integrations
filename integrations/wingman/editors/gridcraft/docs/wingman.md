@@ -1,5 +1,7 @@
 # Wingman
 
+XLSX/XLSM and native JSON workbooks retain chats, drafts, earlier threads and context summaries. Use **Threads** to resume or delete them, then save. Sharing a workbook shares its chat text and tool receipts; CSV and other exports omit them. Credentials, provider configuration, approvals and preview pixels are not automatically embedded. Reopening never runs an action.
+
 GridCraft owns the workbook tools, macro editor, approval targets and undo history. Provider transport, external-tool connections and conversation compaction use the desktop `craft-wingman` runtime.
 
 Wingman is off by default. Enable **File → Options → Features → Show Wingman pane**, then choose **Wingman** at the far right of the desktop ribbon or in command search. The tile stays in place when the ribbon groups scroll and becomes a compact button when the ribbon collapses. Drag the panel's left edge to resize it. Each workbook window has its own threads and permissions. Opening the panel does not contact a model.
@@ -45,7 +47,7 @@ The **Context** ring shows an estimate against the input budget, after reserving
 
 **Context limit** sets the token budget for this model in the panel. Automatic uses the configured window, capped by any smaller window reported by **Find models**. An endpoint that reports no limit and has no configured window shows **Local estimate**, not a claim about model capacity. The selector includes the exact served window even when it falls between presets. The input budget reserves room for the reply. Changing it affects conversation compaction, not server settings. For a permanent choice, set the provider's `context_window` or the model's `max_tokens` in `available_models`; `max_output_tokens` is a separate reply limit.
 
-Wingman summarizes earlier exchanges when the estimated request needs more room. The same model receives a separate text-only request, without tools. Its handoff and recent complete exchanges are used for the next answer; the current request stays intact. The panel keeps a separate in-memory scrollback of up to 160 entries, trimming older entries above 512 KiB. A rejected context gets one smaller retry. Use `/compact` to summarize early. Stopping a summary or losing the connection leaves the original context in place.
+Wingman summarizes earlier exchanges when the estimated request needs more room. The same model receives a separate text-only request, without tools. Its handoff and recent complete exchanges are used for the next answer; the current request stays intact. The transcript initially renders recent messages; **Show earlier messages** reveals retained scrollback. Project conversation data is limited to 16 MiB, with a visible error if older threads need removing. A rejected context gets one smaller retry. Use `/compact` to summarize early. Stopping a summary or losing the connection leaves the original context in place.
 
 While composing, **Ctrl+O** expands or collapses tool receipts, including summary details. **Ctrl+T** shows or hides thinking returned by the provider. Both change the display only; neither changes reasoning effort or repeats an action.
 
@@ -112,7 +114,7 @@ With the worksheet open, `@editor` refers to that sheet; in the native Macro Edi
 
 References capture workbook data when you send. The selected endpoint receives the message, those references, and any subsequent workbook-tool results. **Deny** refuses the proposed edit and ends the turn, including any queued calls. **Stop** cancels a reply in progress. Neither undoes an earlier approved edit. If the sheet, selection or workbook revision changes before a tool runs, Wingman stops rather than operating on a new target. Changes go through GridCraft's own commands and undo history.
 
-Enter sends; Shift+Enter adds a line. `/mode chat|read|write|mcp` changes access; `/settings` opens JSON; `/help` lists commands. `/new` starts a conversation and keeps the previous one under **Threads** for that agent. `/clear` discards the current conversation. Threads are held in memory, not in the spreadsheet. The desktop control command `view.wingman` toggles the dock or accepts `{"on":true}` / `{"on":false}`.
+Enter sends; Shift+Enter adds a line. `/mode chat|read|write|mcp` changes access; `/settings` opens JSON; `/help` lists commands. `/new` starts a conversation and keeps the previous one under **Threads**, labeled by agent. Saved XLSX/XLSM and JSON workbooks retain these conversations. **Delete project chats…** removes them from the next save. The desktop control command `view.wingman` toggles the dock or accepts `{"on":true}` / `{"on":false}`.
 
 To reuse the comment extraction in another run, open a native macro for editing and ask Wingman to add the same column transfer as a step. Approving the draft does not move anything; the command reads the sheet's then-current comments when you run the saved macro.
 

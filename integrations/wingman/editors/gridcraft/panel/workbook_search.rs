@@ -225,7 +225,7 @@ pub(super) fn grep_slice(d: &DocState, p: &Json, matcher: &mut Option<Matcher>) 
     };
     let limit = p.get("limit").map_or(Some(20), Json::as_u64).filter(|v| (1..=50).contains(v)).ok_or("limit must be 1–50")? as usize;
     let mut hasher = DefaultHasher::new();
-    (d.uid, d.revision, target, range, which, pattern, sensitive, literal).hash(&mut hasher);
+    (d.uid, d.project_content_revision(), target, range, which, pattern, sensitive, literal).hash(&mut hasher);
     let tag = hasher.finish();
     let first = CellRef::new(range.start.row, 0);
     let mut pos = match p.get("cursor") {

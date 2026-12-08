@@ -16,7 +16,8 @@ const CHECK: &str = "muz.check";
 const AUDITION_INSTRUMENT: &str = "subtractive_synth";
 pub const MAX_MUZ_SOURCE_BYTES: usize = MuzSource::MAX_BYTES;
 const MAX_STORED_PER_APPLY: usize = 4 * 1024 * 1024;
-const SOURCE_COMPATIBILITY: &str = "Stock SoundCraft builds play the MIDI but discard editable Muz source when resaving. Keep a separate .muz copy.";
+const SOURCE_COMPATIBILITY: &str =
+    "The session retains editable Muz source alongside its MIDI. Older builds without project-data preservation may discard source when resaving.";
 
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![

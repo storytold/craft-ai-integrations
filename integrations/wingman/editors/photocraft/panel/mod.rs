@@ -26,7 +26,9 @@ pub(super) fn available(app: &PhotocraftApp) -> bool {
 }
 
 fn visible_image(app: &PhotocraftApp) -> bool {
-    app.session.active().is_some() && app.jobs.focus.is_none() && (app.ui.chrome.home != Some(app.session.documents().len()) || !app.jobs.opens.is_empty())
+    app.session.active().is_some()
+        && app.jobs.focus.is_none()
+        && (app.ui.chrome.home != Some(app.session.documents().len()) || !app.jobs.opens.is_empty())
 }
 
 pub(crate) fn has_visible_selection(app: &PhotocraftApp) -> bool {
@@ -41,6 +43,9 @@ pub(super) fn toggle(app: &mut PhotocraftApp) {
 }
 
 pub(super) fn close_if_unavailable(app: &mut PhotocraftApp, panels_hidden: bool) {
+    let mut chat = std::mem::take(&mut app.wingman);
+    chat.sync_project(app);
+    app.wingman = chat;
     app.wingman_snippet.clear_stale(app.session.active_generation());
     if app.wingman_open && (panels_hidden || !available(app)) {
         toggle(app);
@@ -275,7 +280,14 @@ fn actions() -> Vec<Action> {
             json!({"brightness":{"type":"integer","minimum":-150,"maximum":150},"contrast":{"type":"integer","minimum":-50,"maximum":100}}),
             &["brightness", "contrast"],
         ),
-        action("desaturate", "image.adjustments.desaturate", "Color", "Desaturate the selected pixels through the native adjustment.", json!({}), &[]),
+        action(
+            "desaturate",
+            "image.adjustments.desaturate",
+            "Color",
+            "Desaturate the selected pixels through the native adjustment.",
+            json!({}),
+            &[],
+        ),
         action(
             "remap_hue_range",
             "image.adjustments.remapHueRange",
@@ -297,6 +309,18 @@ fn layer_info(l: &photocraft_doc::Layer) -> Value {
 }
 
 impl Host for PhotocraftApp {
+    fn project_storage_notice(&self) -> &'static str {
+        "Save as .pcraft to retain chats. Ordinary image exports do not include them. Sharing the project shares its chats."
+    }
+    fn project_key(&self) -> Option<String> {
+        self.session.active().map(|d| d.doc.id.0.to_string())
+    }
+    fn load_project_conversations(&self, key: &str) -> Result<Option<Value>, String> {
+        self.session.project_conversations(key)
+    }
+    fn store_project_conversations(&mut self, key: &str, value: Value) -> Result<(), String> {
+        self.session.set_project_conversations(key, value)
+    }
     fn supports_visual(&self) -> bool {
         visible_image(self)
     }
@@ -357,19 +381,27 @@ impl Host for PhotocraftApp {
                 match &d.symmetry {
                     Some(photocraft_engine::symmetry_cmds::PaintingSymmetry::Path(p)) => {
                         p.source.hash(&mut hash);
+                        p.layer.hash(&mut hash);
                         for segment in &p.segments {
                             for point in segment {
                                 point.map(f64::to_bits).hash(&mut hash);
                             }
                         }
                     }
-                    Some(photocraft_engine::symmetry_cmds::PaintingSymmetry::Preset(p)) => {
-                        (p.mode.id(), p.center.map(f64::to_bits), p.rotation.to_bits()).hash(&mut hash);
+                    Some(photocraft_engine::symmetry_cmds::PaintingSymmetry::Preset(p, bound)) => {
+                        (p.mode.id(), p.center.map(f64::to_bits), p.rotation.to_bits(), p.axes, bound).hash(&mut hash);
                     }
                     None => {}
                 }
                 d.selected_layers().hash(&mut hash);
-                format!("{}:{}:{}:{}:{}", d.doc.id.0, self.session.active_generation(), d.revision, d.active_layer.map(|l| l.0).unwrap_or(0), hash.finish())
+                format!(
+                    "{}:{}:{}:{}:{}",
+                    d.doc.id.0,
+                    self.session.active_generation(),
+                    d.project_content_revision(),
+                    d.active_layer.map(|l| l.0).unwrap_or(0),
+                    hash.finish()
+                )
             },
         )
     }

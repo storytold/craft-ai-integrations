@@ -1,3 +1,178 @@
+diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
+--- a/crates/engine/src/lib.rs
++++ b/crates/engine/src/lib.rs
+@@ -14,5 +14,6 @@
++craft_ai_agents::wingman::bind!(pdfcraft_project);
+ pub mod actions;
+ pub mod autotag;
+ mod bates_files;
+ pub use bates_files::{BATES_AFFIX_CHARS, BATES_MAX_BYTES, BATES_MAX_DIGITS, BATES_MAX_FILES, BatesError, BatesFormat, BatesSpan};
+ mod bookmarks;
+diff --git a/crates/engine/src/document.rs b/crates/engine/src/document.rs
+--- a/crates/engine/src/document.rs
++++ b/crates/engine/src/document.rs
+@@ -17,6 +17,8 @@
+ pub struct Document {
++    pub(crate) project_chats: Option<crate::project_chats::Data>,
++    pub(crate) project_chat_epoch: u64,
+     pub id: DocId,
+     pub name: String,
+     pub path: Option<String>,
+     /// The working file: what Save writes.
+     pub bytes: Arc<Vec<u8>>,
+@@ -757,1 +757,1 @@
+-        self.editor.as_ref().map(|e| pdfcraft_redact::sanitize::scan(&e.cos)).unwrap_or_default()
++        self.project_hidden_info(&pdfcraft_redact::sanitize::HIDDEN, self.editor.as_ref().map(|e| pdfcraft_redact::sanitize::scan(&e.cos)).unwrap_or_default())
+@@ -763,1 +763,1 @@
+-        self.editor.as_ref().map(|e| pdfcraft_redact::sanitize::scan_only(&e.cos, which)).unwrap_or_default()
++        self.project_hidden_info(which, self.editor.as_ref().map(|e| pdfcraft_redact::sanitize::scan_only(&e.cos, which)).unwrap_or_default())
+diff --git a/crates/engine/src/open.rs b/crates/engine/src/open.rs
+--- a/crates/engine/src/open.rs
++++ b/crates/engine/src/open.rs
+@@ -379,6 +379,8 @@
+         Document {
++            project_chats: None,
++            project_chat_epoch: 0,
+             id: DocId(0),
+             name,
+             path,
+             bytes,
+             display,
+diff --git a/crates/engine/src/session/editing.rs b/crates/engine/src/session/editing.rs
+--- a/crates/engine/src/session/editing.rs
++++ b/crates/engine/src/session/editing.rs
+@@ -50,3 +50,6 @@
+     let result = guard(|| run_edit(next, edit, cx))
+         .unwrap_or_else(|m| Err(EditError::Invalid(format!("{} failed unexpectedly ({m}); the document was not changed", edit.label()))));
++    if result.is_ok() {
++        crate::project_chats::scrub_cos(next, edit);
++    }
+     let refusal = cx.js.as_mut().and_then(|runner| runner.refused.take());
+@@ -208,1 +208,2 @@
+         let next = editor.cos.clone();
++        let next = if crate::project_chats::scrubs_conversations(&edit) { doc.project_chat_cos(&next)?.into_owned() } else { next };
+@@ -220,1 +220,1 @@
+-        Ok(Some(BegunEdit { edit, next, cx, scope, is_xfa, signed, generation: doc.generation }))
++        Ok(Some(BegunEdit { edit, next, cx, scope, is_xfa, signed, generation: doc.project_content_generation() }))
+@@ -234,1 +234,1 @@
+-        if doc.generation != generation {
++        if doc.project_content_generation() != generation {
+@@ -432,3 +433,8 @@
+         doc.generation += 1;
++        if crate::project_chats::scrubs_conversations(&edit) {
++            doc.project_chats = Some(crate::project_chats::Data::cleared());
++            doc.project_chat_epoch = doc.project_chat_epoch.wrapping_add(1);
++            doc.info.warnings.push("Saved Wingman conversations were removed with private document information.".into());
++        }
+         doc.edit_notices = notices;
+         // Only this edit's exits are skipped on the next focus loss: one an earlier change ran is
+@@ -532,3 +532,3 @@
+-        doc.dirty = doc.editor.as_ref().is_some_and(|e| e.unsaved_file || e.cos.is_modified() || !Arc::ptr_eq(e.cos.bytes(), &e.saved));
++        doc.dirty = doc.project_chats_dirty() || doc.editor.as_ref().is_some_and(|e| e.unsaved_file || e.cos.is_modified() || !Arc::ptr_eq(e.cos.bytes(), &e.saved));
+     }
+ 
+diff --git a/crates/engine/src/edit/run.rs b/crates/engine/src/edit/run.rs
+--- a/crates/engine/src/edit/run.rs
++++ b/crates/engine/src/edit/run.rs
+@@ -1140,3 +1140,3 @@
+         Edit::RemoveHidden { which } => {
+-            pdfcraft_redact::sanitize::remove_hidden(doc, which)?;
++            crate::project_chats::remove_hidden(doc, which)?;
+         }
+diff --git a/crates/engine/src/optimizer.rs b/crates/engine/src/optimizer.rs
+--- a/crates/engine/src/optimizer.rs
++++ b/crates/engine/src/optimizer.rs
+@@ -76,3 +76,3 @@
+         Ok(OptimizeJob {
+-            cos: editor.cos.clone(),
++            cos: doc.project_chat_cos(&editor.cos)?.into_owned(),
+             settings: settings.clone(),
+@@ -101,3 +101,3 @@
+-        let discarded = if discard.is_empty() {
++        let mut discarded = if discard.is_empty() {
+             Vec::new()
+         } else {
+@@ -123,1 +123,2 @@
++        crate::project_chats::discard_conversations(&mut cos, &discard, &mut discarded);
+         let report = optimize::optimize_with_progress(&mut cos, &settings, &mut |s| {
+diff --git a/crates/engine/src/session/save.rs b/crates/engine/src/session/save.rs
+--- a/crates/engine/src/session/save.rs
++++ b/crates/engine/src/session/save.rs
+@@ -18,3 +18,3 @@
+-        if !editor.cos.is_modified() && on_saved && (!editor.cos.reconstructed() || doc.is_signed()) {
++        if !doc.project_chats_dirty() && !editor.cos.is_modified() && on_saved && (!editor.cos.reconstructed() || doc.is_signed()) {
+             return Ok(editor.saved.clone());
+         }
+@@ -29,3 +29,5 @@
+         let cos = writable(&editor.cos)?;
++        let cos = doc.project_chat_cos(&cos)?;
++        let rewrite = rewrite || cos.full_save_required();
+         guard(|| {
+             if on_saved || rewrite {
+@@ -49,3 +50,4 @@
+         let cos = writable(&editor.cos)?;
++        let cos = doc.project_chat_cos(&cos)?;
+         guard(|| write_full(&cos, &opts)).map_err(EditError::Write)?.map(Arc::new).map_err(|e| EditError::Write(e.to_string()))
+     }
+@@ -104,3 +106,4 @@
+-        doc.dirty = false;
++        doc.project_chats_saved()?;
++        doc.dirty = doc.project_chats_dirty();
+         doc.generation += 1;
+         let refreshed = if renumbered { Self::refresh_renumbered(doc) } else { Self::refresh(doc) };
+@@ -156,4 +159,6 @@
+         editor.undo.clear();
+         editor.redo.clear();
++        doc.project_chats = None;
++        doc.project_chat_epoch = doc.project_chat_epoch.wrapping_add(1);
+         Self::adopt_keys(doc);
+         Self::sync_dirty(doc);
+@@ -184,3 +189,4 @@
+         let (name, path, generation) = (doc.name.clone(), doc.path.clone(), doc.generation);
++        let chat_epoch = doc.project_chat_epoch.wrapping_add(1);
+         let password = doc.editor.as_ref().and_then(|e| e.keys.reopen.clone()).or_else(|| doc.password.clone());
+         let new_id = self.open(name, path, bytes, password.as_deref())?;
+@@ -190,3 +196,4 @@
+         doc.id = id;
++        doc.project_chat_epoch = chat_epoch;
+         // How the document is shown is the reader's, not the file's: reading colours and hidden
+         // comments stay as they were (#3443). `open` built the renderer with the defaults.
+@@ -215,3 +222,5 @@
+-        let bytes = match d.editor.as_ref().filter(|e| pdfcraft_forms::has_password_values(&e.cos) || pdfcraft_xfa::has_password_values(&e.cos)) {
++        let bytes = if d.project_chats.is_some() {
++            self.save_bytes(id).ok()?
++        } else { match d.editor.as_ref().filter(|e| pdfcraft_forms::has_password_values(&e.cos) || pdfcraft_xfa::has_password_values(&e.cos)) {
+             Some(e) => {
+                 match writable(&e.cos).and_then(|c| write_incremental(&c, &SaveOptions::default()).map_err(|e| EditError::Write(e.to_string()))) {
+@@ -226,3 +231,3 @@
+             None => d.bytes.clone(),
+-        };
++        }};
+         Some(RecoverySnapshot {
+@@ -367,3 +367,5 @@
+         // A typed Password-field value is not signed into the file (#3926), as it isn't saved.
+-        let cos = drawn_for_first_signature(writable(&editor.cos)?);
++        let cos = writable(&editor.cos)?;
++        let cos = d.project_chat_cos(&cos)?;
++        let cos = drawn_for_first_signature(cos);
+         Ok(Arc::new(pdfcraft_sign::sign(&cos, id, &opts)?))
+@@ -386,3 +386,5 @@
+-        let cos = drawn_for_first_signature(writable(&editor.cos)?);
++        let cos = writable(&editor.cos)?;
++        let cos = d.project_chat_cos(&cos)?;
++        let cos = drawn_for_first_signature(cos);
+         let signed = Arc::new(pdfcraft_sign::sign_with_timestamp(&cos, id, &opts, tsa)?);
+         // Checked like a save before anyone writes it (#2166).
+@@ -400,3 +400,4 @@
+         let cos = writable(&editor.cos)?;
++        let cos = d.project_chat_cos(&cos)?;
+         let stamped = Arc::new(pdfcraft_sign::timestamp_document(&cos, tsa, &date)?);
+         self.check_save(doc, &stamped)?;
+@@ -412,3 +412,4 @@
+         let cos = writable(&editor.cos)?;
++        let cos = d.project_chat_cos(&cos)?;
+         let embedded = Arc::new(pdfcraft_sign::dss::embed(&cos, evidence)?);
+         self.check_save(doc, &embedded)?;
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
 index de008fc004b71b66859f54032d2681f638dd3e1e..7fe31e92432362c3b585fb5ac3eed277f8e74f0b 100644
 --- a/crates/ui-egui/src/app.rs

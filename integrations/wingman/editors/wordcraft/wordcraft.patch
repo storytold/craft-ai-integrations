@@ -1,3 +1,72 @@
+diff --git a/crates/engine/src/session.rs b/crates/engine/src/session.rs
+--- a/crates/engine/src/session.rs
++++ b/crates/engine/src/session.rs
+@@ -15,6 +15,7 @@
+ mod documents;
++craft_ai_agents::wingman::bind!(wordcraft_project);
+ mod views;
+ pub use documents::{DocInfo, DocState};
+ use documents::{document_id_mark, next_document_id, untitled_name};
+ pub use views::WindowView;
+ mod history;
+@@ -48,6 +49,7 @@
+ pub struct Session {
++    project_chats: std::collections::BTreeMap<u64, project_chats::Data>,
+     pub doc: Document,
+     pub sel: Selection,
+     pub view: ViewState,
+     /// Formatting picked with a collapsed caret, applied to the next typed text.
+     pub pending: Option<CharProps>,
+diff --git a/crates/engine/src/session/lifecycle.rs b/crates/engine/src/session/lifecycle.rs
+--- a/crates/engine/src/session/lifecycle.rs
++++ b/crates/engine/src/session/lifecycle.rs
+@@ -94,6 +94,7 @@
+         Session {
++            project_chats: Default::default(),
+             doc,
+             sel,
+             view,
+             pending,
+             pending_at,
+diff --git a/crates/engine/src/session/documents.rs b/crates/engine/src/session/documents.rs
+--- a/crates/engine/src/session/documents.rs
++++ b/crates/engine/src/session/documents.rs
+@@ -259,6 +259,7 @@
+             // Shared by every open document.
++            project_chats: _,
+             // Names the document it belongs to, so it never applies to another one.
+             review_target: _,
+             user_dict_path: _,
+             default_user_dict_path: _,
+             clipboard: _,
+diff --git a/crates/engine/src/session/query.rs b/crates/engine/src/session/query.rs
+--- a/crates/engine/src/session/query.rs
++++ b/crates/engine/src/session/query.rs
+@@ -101,5 +101,6 @@
+     pub fn touch(&mut self) {
++        self.preserve_project_chats();
+         self.rev = self.rev.wrapping_add(1);
+         self.dirty = true;
+     }
+ 
+diff --git a/crates/engine/src/session/snapshot.rs b/crates/engine/src/session/snapshot.rs
+--- a/crates/engine/src/session/snapshot.rs
++++ b/crates/engine/src/session/snapshot.rs
+@@ -74,4 +74,5 @@
+         let Session {
++            project_chats: _,
+             doc,
+             sel,
+             view: _,
+@@ -255,6 +255,7 @@
++        let project_changed = self.preserve_project_chats();
+         self.touch();
+-        self.dirty = dirty;
++        self.dirty = dirty || project_changed;
+     }
+ 
+     /// Make the selection valid for the current document.
+     pub fn clamp_selection(&mut self) {
 diff --git a/apps/wordcraft/src/main.rs b/apps/wordcraft/src/main.rs
 index 7b1a6cf1894ea917237e2f0d932fd4a0986036a1..036ea159d416543a0597793a2ce1424021ade899 100644
 --- a/apps/wordcraft/src/main.rs
@@ -270,10 +339,11 @@ diff --git a/crates/ui-egui/src/app/frame.rs b/crates/ui-egui/src/app/frame.rs
 index 57dc7aae233c978026c47018e1044fcdbf4d6cc9..b45040602ccff7155b1fafa3a373017a0b39ec76 100644
 --- a/crates/ui-egui/src/app/frame.rs
 +++ b/crates/ui-egui/src/app/frame.rs
-@@ -76,6 +76,10 @@ impl WordApp {
+@@ -76,6 +76,11 @@ impl WordApp {
      /// shell's regions; a window another command swapped in mid-draw returns none.
      pub(super) fn paint_window(&mut self, ui: &mut egui::Ui) -> ShellRegions {
          crate::announce::expose(self, ui.ctx());
++        self.sync_wingman_project();
 +        if self.wingman_open && (!self.ui.show_wingman || !self.has_document()) {
 +            self.wingman.close();
 +            self.wingman_open = false;

@@ -113,7 +113,8 @@ pub struct Clip {
     /// Length (samples, > 0).
     pub length: Samples,
     pub content: ClipContent,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // Explicit null prevents opaque-preservation writers from restoring cleared source.
+    #[serde(default)]
     pub muz_source: Option<std::sync::Arc<MuzSource>>,
     /// Static clip gain in dB.
     #[serde(default)]
@@ -391,6 +392,19 @@ pub(crate) fn db_to_gain(db: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_muz_source_is_explicitly_cleared_without_losing_playable_content() {
+        let mut clip = Clip::midi(ClipId(1), "Piano", 0, 48_000, Default::default());
+        let content = clip.content.clone();
+        clip.muz_source = Some(MuzSource { voice: String::new(), source: "rejected source".into() }.into());
+        clip.sanitize();
+        let saved = serde_json::to_value(&clip).unwrap();
+        assert_eq!(saved.get("muz_source"), Some(&serde_json::Value::Null));
+        let reopened: Clip = serde_json::from_value(saved).unwrap();
+        assert!(reopened.muz_source.is_none());
+        assert_eq!(reopened.content, content);
+    }
 
     #[test]
     fn fade_shapes_hit_endpoints() {

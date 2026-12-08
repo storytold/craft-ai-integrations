@@ -167,6 +167,9 @@ pub(crate) fn ribbon_tile(app: &mut SheetApp, ui: &mut Ui, band: Rect, compact: 
 }
 
 pub(crate) fn show(app: &mut SheetApp, ui: &mut Ui) {
+    let mut chat = std::mem::take(&mut app.wingman.runtime);
+    chat.sync_project(app);
+    app.wingman.runtime = chat;
     if !app.ui.show_wingman_pane || !app.wingman.open {
         return;
     }
