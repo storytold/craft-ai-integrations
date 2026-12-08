@@ -32,7 +32,8 @@ pub fn ribbon_id(ui: &Ui) -> Option<Id> {
     ui.data(|d| d.get_temp(key))
 }
 
-fn tile(ui: &mut Ui, open: &mut bool, chat: &mut Wingman, label: &str, compact: bool) -> Response {
+/// The same launcher in a host-managed flow, such as a title bar's trailing controls.
+pub fn inline_tile(ui: &mut Ui, open: &mut bool, chat: &mut Wingman, label: &str, compact: bool) -> Response {
     let button = ribbon_tile(ui, open, label, compact);
     if button.clicked() && !*open {
         chat.close();
@@ -43,7 +44,7 @@ fn tile(ui: &mut Ui, open: &mut bool, chat: &mut Wingman, label: &str, compact: 
 /// A centered launcher in a band already reserved by the host.
 pub fn centered_tile(ui: &mut Ui, band: Rect, open: &mut bool, chat: &mut Wingman, label: &str, compact: bool) {
     let mut child = ui.new_child(UiBuilder::new().id_salt("wingman-ribbon").max_rect(band).layout(Layout::top_down(Align::Center)));
-    let button = tile(&mut child, open, chat, label, compact);
+    let button = inline_tile(&mut child, open, chat, label, compact);
     let key = launcher_key(ui);
     ui.data_mut(|d| d.insert_temp(key, button.id));
 }
@@ -57,7 +58,7 @@ pub fn trailing_tile(ui: &mut Ui, band: Rect, open: &mut bool, chat: &mut Wingma
     let mut child = ui.new_child(
         UiBuilder::new().id_salt("wingman-ribbon").max_rect(band.shrink2(egui::vec2(2., 1.))).layout(Layout::right_to_left(Align::Center)),
     );
-    let button = tile(&mut child, open, chat, label, compact);
+    let button = inline_tile(&mut child, open, chat, label, compact);
     let remaining = Rect::from_min_max(band.min, egui::pos2(button.rect.left() - 6., band.bottom()));
     Some((button, remaining))
 }

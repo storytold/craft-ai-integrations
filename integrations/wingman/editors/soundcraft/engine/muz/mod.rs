@@ -16,6 +16,7 @@ const CHECK: &str = "muz.check";
 const AUDITION_INSTRUMENT: &str = "subtractive_synth";
 pub const MAX_MUZ_SOURCE_BYTES: usize = MuzSource::MAX_BYTES;
 const MAX_STORED_PER_APPLY: usize = 4 * 1024 * 1024;
+const SOURCE_COMPATIBILITY: &str = "Stock SoundCraft builds play the MIDI but discard editable Muz source when resaving. Keep a separate .muz copy.";
 
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
@@ -201,7 +202,7 @@ fn apply(e: &mut Engine, p: &Value) -> Result<Value> {
         applied.push(json!({"track":id,"clip":cid,"voice":voice.name,"score_preset":voice.preset,
             "instrument":AUDITION_INSTRUMENT,"native_voicing":audition.name,"instrument_policy":"created"}));
     }
-    Ok(json!({"clips":applied,"revision":e.revision}))
+    Ok(json!({"clips":applied,"revision":e.revision,"source_compatibility":SOURCE_COMPATIBILITY}))
 }
 
 fn update(e: &mut Engine, p: &Value, src: &str, score: &Score) -> Result<Value> {
@@ -247,5 +248,5 @@ fn update(e: &mut Engine, p: &Value, src: &str, score: &Score) -> Result<Value> 
     c.length = length;
     c.muz_source = Some(source_record(&voice.name, src).into());
     Ok(json!({"clips":[{"track":id,"clip":cid,"voice":voice.name,"score_preset":voice.preset,
-        "instrument":instrument,"instrument_policy":"preserved"}],"revision":e.revision}))
+        "instrument":instrument,"instrument_policy":"preserved"}],"revision":e.revision,"source_compatibility":SOURCE_COMPATIBILITY}))
 }

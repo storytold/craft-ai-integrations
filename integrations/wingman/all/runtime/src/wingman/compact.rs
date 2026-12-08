@@ -111,7 +111,7 @@ fn append_record(s: &mut String, message: &Value) {
 #[derive(Default)]
 struct Prefix {
     batches: usize,
-    // 1..wire_end contains only *complete* assistant/tool exchanges; keep the current user verbatim.
+    // Keep the current user verbatim; archive host receipts and complete assistant/tool exchanges.
     wire_end: usize,
     archive: String,
 }
@@ -198,7 +198,7 @@ impl Work {
         }
         while (used > target || (force && prefix.archive.is_empty())) && prefix.wire_end < wire.len() {
             let start = prefix.wire_end;
-            if wire[start]["role"] != "assistant" {
+            if !matches!(wire[start]["role"].as_str(), Some("assistant" | "user")) {
                 break;
             }
             if start == 1 {
@@ -382,6 +382,24 @@ mod tests {
         assert_eq!(wire.len(), 1);
         assert_eq!(wire[0]["role"], "user");
         assert!(Work::plan(&thread, &wire, 600, 512, false, false).is_err());
+    }
+
+    #[test]
+    fn a_confirmed_preview_does_not_block_later_compaction() {
+        let mut thread = Thread::default();
+        let user = json!({"role":"user","content":"Inspect the selection, then format it."});
+        let mut wire = vec![
+            user.clone(),
+            json!({"role":"user","content":"Approved preview delivery confirmed: attached"}),
+            json!({"role":"assistant","tool_calls":[{"id":"format"}]}),
+            json!({"role":"tool","tool_call_id":"format","content":"applied ".repeat(600)}),
+        ];
+        let mut work = Work::plan(&thread, &wire, 64, 512, false, false).unwrap().unwrap();
+        assert!(work.prefix.archive.contains("delivery confirmed") && work.prefix.archive.contains("applied"));
+        work.summary = "Selection preview delivered; formatting applied.".into();
+        work.apply(&mut thread, &mut wire);
+        assert_eq!(wire, vec![user]);
+        assert!(thread.summary.contains("delivered"));
     }
 
     #[test]

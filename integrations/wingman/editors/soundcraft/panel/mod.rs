@@ -339,4 +339,16 @@ mod tests {
         assert_eq!(app.engine.session().track(id).unwrap().name, original);
         assert!(app.call("session.open", &json!({})).is_err());
     }
+
+    #[test]
+    fn recalling_a_layout_keeps_live_scale_and_wingman_preference() {
+        let mut app = SoundApp::new(soundcraft_engine::demo::demo_engine(), None, crate::Services::default());
+        let saved = serde_json::to_value(&app.ui).unwrap();
+        app.ui.ui_scale = 1.5;
+        app.ui.show_wingman_pane = true;
+        let scale = app.ui.ui_scale;
+        crate::windows::recall_configuration(&mut app, &saved).unwrap();
+        assert_eq!(app.ui.ui_scale, scale);
+        assert!(app.ui.show_wingman_pane);
+    }
 }

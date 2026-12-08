@@ -34,76 +34,58 @@ diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
 index 3ba1c2ea39bfec96b9916804b63dcd2af02a055a..2b30101878a7753953be59d5331ca17f56f43b04 100644
 --- a/crates/ui-egui/src/app.rs
 +++ b/crates/ui-egui/src/app.rs
-@@ -33,6 +33,7 @@ impl FilmcraftApp {
-         let ime_document_epoch = session.document_epoch;
-         let ime_active_sequence = session.state.active_sequence;
+@@ -41,4 +41,5 @@ impl FilmcraftApp {
          Self {
-+            wingman: wingman::Pane::new(session.prefs_path.as_deref()),
++            wingman: wingman::Pane::new(session.prefs_path.as_deref(), ctx),
              session,
              script_practice: None,
-             ui: UiState { language, ..UiState::default() },
-@@ -343,6 +344,7 @@ impl FilmcraftApp {
+             fired: Vec::new(),
+@@ -378,6 +379,7 @@ impl FilmcraftApp {
          self.logic_background(ctx, now);
          self.logic_session_events();
-         self.logic_command_inbox(ctx);
 +        crate::wingman::follow_document(self);
          self.advance_playback(ctx);
+         // Help's example plays in its private monitor while that shows in Source.
          if panels::script::with_example_monitor(self, |preview| preview.advance_source_playback(ctx)).is_none() {
              self.advance_source_playback(ctx);
 diff --git a/crates/ui-egui/src/app/frame.rs b/crates/ui-egui/src/app/frame.rs
 index fddf4644af3c09a171d81de74b54895a13de6bc8..4f6f6e826c8d14055420d01be1e8d056b10182dd 100644
 --- a/crates/ui-egui/src/app/frame.rs
 +++ b/crates/ui-egui/src/app/frame.rs
-@@ -66,10 +66,19 @@ impl FilmcraftApp {
-         }
-         let status_h = if self.ui.show_status_bar { 20.0 } else { 0.0 };
-         let body = egui::Rect::from_min_max(egui::pos2(full.min.x + 1.0, header.max.y + 1.0), egui::pos2(full.max.x - 1.0, full.max.y - status_h - 2.0));
--        match self.ui.mode {
--            state::Mode::Edit => self.dock_area(ui, body),
--            state::Mode::Import => panels::import_mode::show(self, ui, body),
--            state::Mode::Export => panels::export_mode::show(self, ui, body),
-+        let body = crate::wingman::show(self, ui, body);
-+        {
-+            let mut workspace = self.wingman.open.then(|| {
-+                let mut view = ui.new_child(egui::UiBuilder::new().id_salt("wingman-workspace").max_rect(body));
-+                view.shrink_clip_rect(body);
-+                view
-+            });
-+            let ui = workspace.as_mut().unwrap_or(ui);
-+            match self.ui.mode {
-+                state::Mode::Edit => self.dock_area(ui, body),
-+                state::Mode::Import => panels::import_mode::show(self, ui, body),
-+                state::Mode::Export => panels::export_mode::show(self, ui, body),
-+            }
-         }
-         // the Timeline has had its chance to place a file drop this frame; anything left stays a bin import
-         self.pending_timeline_drop = None;
+@@ -140,3 +140,10 @@
+                 let rect = ui.max_rect();
++                let rect = crate::wingman::show(app, ui, rect);
++                let mut workspace = app.wingman.open.then(|| {
++                    let mut view = ui.new_child(egui::UiBuilder::new().id_salt("wingman-workspace").max_rect(rect));
++                    view.shrink_clip_rect(rect);
++                    view
++                });
++                let ui = workspace.as_mut().unwrap_or(ui);
+                 // The files the OS dropped that no panel's own target took wait for the next
+                 // input pass (`handle_drops`) with the files of the dock's windows.
 diff --git a/crates/ui-egui/src/app/keys.rs b/crates/ui-egui/src/app/keys.rs
 index 80edda9815557898f4bff06d7c6af79bd661e7d9..2cf48b4ed61fffa556d3d4fdd6cb81d32793b3ec 100644
 --- a/crates/ui-egui/src/app/keys.rs
 +++ b/crates/ui-egui/src/app/keys.rs
-@@ -25,6 +25,9 @@ impl FilmcraftApp {
-         if self.ui.clip_dialog.is_some() {
-             return;
-         }
-+        if self.wingman.composer_focused(ctx) {
+@@ -33,4 +33,7 @@
+     fn run_fired(&mut self, ctx: &egui::Context, mut fired: Fired) {
++        if fired.source == FireSource::Key && self.wingman.composer_focused(ctx) {
 +            return;
 +        }
-         if self.ui.focused == PanelKind::Script
-             && panels::script::has_text_paste_undo(self)
-             && ctx.text_edit_focused()
+         // The framework's Edit ▸ Delete (bound to Delete and Backspace) is the app's Clear; the engine has no
+         // `edit.delete`. Its Select All (`edit.select_all`, Cmd+A when a focused component takes no edit) is the app's
+         // `edit.selectAll`, which the panel in focus routes (`menus::invoke`).
 diff --git a/crates/ui-egui/src/header.rs b/crates/ui-egui/src/header.rs
 index f9d732f514521b49f9242526b8d1ffd893f9646b..e5e4abe75f7aae79616ea5e98a6e665f713bd523 100644
 --- a/crates/ui-egui/src/header.rs
 +++ b/crates/ui-egui/src/header.rs
-@@ -21,6 +21,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
-     let p = ui.painter().clone();
-     p.rect_filled(rect, 0.0, t.header_bg);
-     p.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, Color32::BLACK));
-+    let rect = crate::wingman::header(app, ui, rect);
-     let drag = ui.interact(rect, egui::Id::unique("header-drag"), Sense::click_and_drag());
-     if drag.drag_started_by(egui::PointerButton::Primary) {
-         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+@@ -115,5 +115,6 @@
+             let app: &mut FilmcraftApp = &mut guard;
+             let ctx = ui.ctx().clone();
++            crate::wingman::header(app, ui);
+             // Community: a labelled Discord button, always one click away.
+             let discord = Button::new("Discord")
+                 .icon(IconId::new("chat"))
 diff --git a/crates/ui-egui/src/i18n/bs.tsv b/crates/ui-egui/src/i18n/bs.tsv
 index d36784ccee1c204e4bdde61e0d6da5bda590f8f1..f859535059f360d2d7c1aad553c07e5c4ee58609 100644
 --- a/crates/ui-egui/src/i18n/bs.tsv
@@ -300,19 +282,14 @@ diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
 index 65912ba7b8778cb1aabf8c572cb265ab263a7051..29d643a8da5a854b0e32c7b808761b0c7312bbba 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
-@@ -52,6 +52,7 @@ pub mod dock;
- mod dock_ui;
+@@ -52,4 +52,5 @@
  pub mod exit_hook;
- mod legacy_dropdown;
 +craft_ai_agents::wingman::bind!(filmcraft);
  /// Thumbnail textures kept before the least recently used are freed (each is up to 320 px wide).
  const MAX_THUMB_TEXTURES: usize = 512;
  
-@@ -212,6 +213,7 @@ struct NativeTimelineDrop {
- }
- 
+@@ -212,3 +213,4 @@
  pub struct FilmcraftApp {
 +    wingman: wingman::Pane,
      pub session: Session,
      pub(crate) script_practice: Option<panels::script::Practice>,
-     pub ui: UiState,

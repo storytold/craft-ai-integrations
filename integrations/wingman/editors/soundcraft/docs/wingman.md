@@ -55,3 +55,7 @@ The native SoundCraft tools, example and profile live together in
 the adjacent [Muz-aware session format](../session-format).
 When updating it, retain the optional `Clip::muz_source` field, its validation
 in `clip.rs`, and the `MuzSource` export in `lib.rs`. Ordinary clips omit the field.
+
+Keep the original `.muz` separately when exchanging a session with stock builds:
+they play the MIDI but discard editable Muz source when resaving. Enabling Wingman
+again cannot recover source already discarded by another reader.

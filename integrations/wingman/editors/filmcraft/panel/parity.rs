@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 fn ribbon_opens_chat_and_regains_focus_after_close() {
     use egui_kittest::{Harness, kittest::Queryable};
 
-    let mut app = FilmcraftApp::new(filmcraft_engine::Session::default());
-    app.session.prefs.general.show_wingman_pane = true;
     let mut h = Harness::builder().with_size(egui::vec2(1400., 900.)).build_eframe(move |cc| {
         crate::framework::install_headless(&cc.egui_ctx);
+        let mut app = FilmcraftApp::new(filmcraft_engine::Session::default(), &cc.egui_ctx);
+        app.session.prefs.general.show_wingman_pane = true;
         app
     });
     h.run_steps(4);
@@ -23,7 +23,7 @@ fn ribbon_opens_chat_and_regains_focus_after_close() {
 
 #[test]
 fn command_index_matches_the_advertised_host_contract() {
-    let host = FilmcraftApp::new(filmcraft_engine::Session::default());
+    let host = FilmcraftApp::new(filmcraft_engine::Session::default(), &egui::Context::default());
     let tools = host.tools();
     let names: BTreeSet<_> = tools.iter().map(Tool::name).collect();
     assert_eq!(tools.len(), names.len(), "duplicate Wingman tool");

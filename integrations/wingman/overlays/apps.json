@@ -17,7 +17,7 @@
       "base": "d69e50cb1d2922ed787e5daa0e26cc4c21cd503a",
       "feature": "bcfe123b2fcb0ef75fe559ac10f057ed42f8f602",
       "sha256": "8f265d1a34a15694ce5c77cd7afcdaa95887c08ec88f316c5aa466845496e0bb",
-      "integration_sha256": "4bf644411588de16705041e884ae2e49767e6b4e472c4aa03bbe869aace852fa"
+      "integration_sha256": "debce19b3e1847136ad13587ceee05a09d1a6cb983ef619aac5995eaa4ef997f"
     },
     "gridcraft": {
       "base": "44e40fd606f821a810d902dae104b74cb99406e0",
@@ -35,13 +35,13 @@
       "base": "eb20381039d5db9dd15b0c31481570b66be6eb69",
       "feature": "8fa86d055b9bd2fcd5e4bea8c9a7e5f9c2713239",
       "sha256": "4507617c629d349fbf560be37f1188e48b4ee91ca585c8c31401902ac4a1c40e",
-      "integration_sha256": "9bfce2080067e080ef2c822f38f2471095fba1396ec35b22bef23f41cb933014"
+      "integration_sha256": "c81c9ef6d56decd7107c08af264c62b74c5d2f9f8a09c578701dcbadfc2dfb0c"
     },
     "soundcraft": {
       "base": "bebeea7bf9a167f884734209b27eb93403320be3",
       "feature": "7cf30c244ab0a6582142e8db47786ed66fa2024f",
       "sha256": "7f47f1ae1a85d879a61aa63c57d1e00123a34056e49e1a0e3c31a9dfc7ebc043",
-      "integration_sha256": "4ca11867addd5b46ec65d360e8ca30cd05b6eb2a02256f24c6549def619b83ad"
+      "integration_sha256": "8d4f36f74e5cdf71bedbfb726a8dfe05d9803d2e132ed8b67c49bcb32ded004b"
     },
     "wordcraft": {
       "base": "c658b7a3bab2cc7eca452772ea9c31be9322897b",

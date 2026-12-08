@@ -156,7 +156,7 @@ index 7aa6b11ca596d3c7dc3a53e53af3f2c566bf7b28..94c468e47579a0eed278bb9e52b378dd
              // Nightly is updated by ArtCraft Launcher only, never from inside the app.
              app.set_startup_update_check(!launch_profile::current().is_nightly());
              app.set_system_fonts(env.system_fonts());
-+            if let Some(dir) = env.config_dir.as_ref() {
++            if let Some(dir) = env.config_dir.as_ref().filter(|_| env.prefs_enabled()) {
 +                app.set_wingman_config_dir(dir.clone());
 +            }
              app.autosave_dir = env.config_dir.as_ref().map(|d| d.join("Autosave"));
@@ -727,6 +727,15 @@ index 24d41d454cd109ec853113902a67d4e24e03967c..ede998732dc3d59291f6d279a483cf8e
                  let _ = app.run("ui.reduce_visual_effects", json!({"mode": "never"}));
                  let _ = app.run("ui.theme", json!({"mode": crate::theme::ThemeMode::default().id()}));
              }
+diff --git a/crates/ui-egui/src/panels/windows.rs b/crates/ui-egui/src/panels/windows.rs
+--- a/crates/ui-egui/src/panels/windows.rs
++++ b/crates/ui-egui/src/panels/windows.rs
+@@ -446,3 +446,5 @@
+     st.preferences_window_pos = app.ui.preferences_window_pos;
++    st.ui_scale = app.ui.ui_scale;
++    st.show_wingman_pane = app.ui.show_wingman_pane;
+     st.reduce_visual_effects = app.ui.reduce_visual_effects;
+     st.undo_levels = app.ui.undo_levels.clamp(1, 64);
 diff --git a/crates/ui-egui/src/preferences.rs b/crates/ui-egui/src/preferences.rs
 --- a/crates/ui-egui/src/preferences.rs
 +++ b/crates/ui-egui/src/preferences.rs

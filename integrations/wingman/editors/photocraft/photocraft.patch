@@ -486,36 +486,6 @@ index b929191da472d224e71907ced4c95aacc80cd20f..8f82a8b5a0d237919cbd28ec3b5e0428
      } else {
          crate::filters::apply_filter_to_surface_in(&f.command, &params, cur, canvas, None, extent, ctx)?
      };
-diff --git a/crates/engine-core/src/cmd/table/core/select_menu.rs b/crates/engine-core/src/cmd/table/core/select_menu.rs
-index d83f42b72ed17e9bd00b3d7e2ed22971d92d8a76..cdf81d228eeb13a58b4fbdf8c3245c55b3872cbe 100644
---- a/crates/engine-core/src/cmd/table/core/select_menu.rs
-+++ b/crates/engine-core/src/cmd/table/core/select_menu.rs
-@@ -92,24 +92,6 @@ pub fn specs() -> Vec<CommandSpec> {
-                     };
-                     // Sparse Add/Subtract keeps untouched pixels outside the canvas. Only pixels
-                     // inside the document count when deciding whether a selection remains.
--                    let has_on_canvas_pixels = (combined.default_bytes().first().copied().unwrap_or(0) != 0 && {
--                        let canvas_tiles = u64::from(area.width().div_ceil(TILE_SIZE as u32)) * u64::from(area.height().div_ceil(TILE_SIZE as u32));
--                        let stored = combined.tiles().filter(|(coord, _)| !coord.rect().intersect(&area).is_empty()).count() as u64;
--                        stored < canvas_tiles
--                    }) || combined.tiles().any(|(coord, tile)| {
--                        let tile_rect = coord.rect();
--                        let overlap = tile_rect.intersect(&area);
--                        if overlap.is_empty() {
--                            return false;
--                        }
--                        let x0 = (overlap.x0 - tile_rect.x0) as usize;
--                        let x1 = (overlap.x1 - tile_rect.x0) as usize;
--                        (overlap.y0 - tile_rect.y0..overlap.y1 - tile_rect.y0).any(|y| {
--                            let row_start = y as usize * TILE_SIZE as usize;
--                            let start = row_start + x0;
--                            tile.bytes().get(start..row_start + x1).is_some_and(|row| row.iter().any(|&v| v != 0))
--                        })
--                    });
--                    doc.selection = has_on_canvas_pixels.then_some(combined);
-+                    doc.selection = selection_cmds::on_canvas(combined, area);
-                     Ok(())
-                 })?;
 diff --git a/crates/engine-core/src/cmd/table/model/layer_menu.rs b/crates/engine-core/src/cmd/table/model/layer_menu.rs
 index 97475f3c2b622032a77686d506dd1b3f51f1e6e9..4a8941b437c238aa0b65eef8d8f1561dd292774f 100644
 --- a/crates/engine-core/src/cmd/table/model/layer_menu.rs

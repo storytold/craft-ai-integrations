@@ -17,14 +17,15 @@ pub(crate) struct Pane {
     pub(crate) open: bool,
     launcher: Option<egui::Id>,
     document: Option<(u64, bool)>,
+    dialogs: craft::ui::shell::WindowDialogs,
 }
 
 impl Pane {
-    pub(crate) fn new(prefs_path: Option<&std::path::Path>) -> Self {
+    pub(crate) fn new(prefs_path: Option<&std::path::Path>, ctx: &egui::Context) -> Self {
         if let Some(dir) = prefs_path.and_then(std::path::Path::parent) {
             craft_ai_agents::wingman::set_config_dir(dir.to_owned());
         }
-        Self::default()
+        Self { dialogs: crate::panels::dialogs::host(ctx), ..Self::default() }
     }
 
     pub(crate) fn composer_focused(&self, ctx: &egui::Context) -> bool {
@@ -39,16 +40,13 @@ impl Pane {
     }
 }
 
-pub(crate) fn header(app: &mut FilmcraftApp, ui: &mut egui::Ui, band: egui::Rect) -> egui::Rect {
+pub(crate) fn header(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
     if !app.session.prefs.general.show_wingman_pane {
-        return band;
+        return;
     }
-    let Some((response, remaining)) = dock::trailing_tile(ui, band, &mut app.wingman.open, &mut app.wingman.chat, tl!("Wingman"), true) else {
-        return band;
-    };
+    let response = dock::inline_tile(ui, &mut app.wingman.open, &mut app.wingman.chat, tl!("Wingman"), true);
     app.wingman.launcher = Some(response.id);
     app.auto.add("header.wingman", response.rect, "Wingman");
-    remaining
 }
 
 /// Cleanup cannot depend on painting a pane: fullscreen and hidden windows also receive document changes.
@@ -89,10 +87,10 @@ fn ensure_can_edit(app: &FilmcraftApp) -> Result<(), String> {
         || app.ui.clip_dialog.is_some()
         // These project editors own modal input but keep drafts outside app.dialog.
         || app.ui.marker_properties.is_some()
-        || app.ui.custom_label_color.is_some()
-        || app.ui.palette_manager.is_some()
+        || app.wingman.dialogs.with(|host| !host.is_empty())
         || app.native_dialog_open()
-        || app.overwrite_prompt.is_some()
+        || app.save_prompt.is_some()
+        || app.history_prompt.is_some()
     {
         Err("Pause playback and finish the open dialog before editing".into())
     } else {
@@ -367,7 +365,7 @@ mod tests {
 
     #[test]
     fn ripple_and_link_switches_invalidate_pending_edits() {
-        let mut app = FilmcraftApp::new(filmcraft_engine::Session::default());
+        let mut app = FilmcraftApp::new(filmcraft_engine::Session::default(), &egui::Context::default());
         let before = app.target();
         app.session.state.linked_selection = !app.session.state.linked_selection;
         let after = app.target();
@@ -380,7 +378,7 @@ mod tests {
     fn sequence_creation_and_inspection_do_not_require_an_editable_timeline() {
         let mut session = filmcraft_engine::Session::default();
         session.state.active_sequence = None;
-        let mut app = FilmcraftApp::new(session);
+        let mut app = FilmcraftApp::new(session, &egui::Context::default());
         assert!(app.call("find_effect", &json!({})).unwrap()["total"].as_u64().unwrap() > 0);
         app.call("edit_film_command", &json!({"id":"file.newSequence","parameters":{"name":"Rough cut"}})).unwrap();
         app.playback.playing = true;
@@ -393,7 +391,7 @@ mod tests {
         let mut session = filmcraft_engine::Session::default();
         let seq = std::sync::Arc::make_mut(&mut session.project).new_sequence("Cut", Default::default(), 1, 1, None);
         session.state.active_sequence = Some(seq);
-        let mut app = FilmcraftApp::new(session);
+        let mut app = FilmcraftApp::new(session, &egui::Context::default());
         let previous = app.target();
         app.call("add_marker", &json!({"frame":25,"name":"Cutaway"})).unwrap();
         let q = app.session.active_sequence().unwrap();
@@ -406,13 +404,14 @@ mod tests {
 
     #[test]
     fn project_color_modal_blocks_pending_writes_but_keeps_reads_available() {
-        let mut app = FilmcraftApp::new(filmcraft_engine::Session::default());
+        let ctx = egui::Context::default();
+        let mut app = FilmcraftApp::new(filmcraft_engine::Session::default(), &ctx);
         let edit = json!({"id":"file.newSequence","parameters":{"name":"Cut"}});
-        crate::panels::palette_manager::open(&mut app);
+        crate::panels::palette_manager::open(&mut app, &ctx);
         let count = app.session.project.items.len();
         assert!(app.call("edit_film_command", &edit).is_err());
         assert_eq!(app.call("list_media", &json!({})).unwrap()["total"], count);
-        app.ui.palette_manager = None;
+        app.wingman.dialogs.with(|host| host.cancel_by_id(&ctx, craft::ui::dialog::dialog_id("palette")));
         assert!(app.call("edit_film_command", &edit).is_ok());
         assert!(app.session.project.items.len() > count);
     }
