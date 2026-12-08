@@ -5,28 +5,34 @@ pub const KEY: &str = "wingman.conversations";
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 pub fn check_size(value: &Value) -> Result<(), String> {
-    let mut stack = vec![(value, 0)];
-    let mut bytes = 0usize;
-    while let Some((value, depth)) = stack.pop() {
+    fn visit(value: &Value, depth: usize, bytes: &mut usize) -> Result<(), String> {
         if depth > 64 {
             return Err("Saved conversations are nested too deeply.".into());
         }
-        bytes = bytes.saturating_add(8);
+        *bytes = bytes.saturating_add(8);
+        if let Value::String(s) = value {
+            *bytes = bytes.saturating_add(s.len());
+        }
+        if *bytes > MAX_BYTES {
+            return Err("Saved conversations exceed 16 MiB. Remove earlier threads to save more.".into());
+        }
         match value {
-            Value::String(s) => bytes = bytes.saturating_add(s.len()),
-            Value::Array(items) => stack.extend(items.iter().map(|v| (v, depth + 1))),
+            Value::Array(items) => {
+                for value in items {
+                    visit(value, depth + 1, bytes)?;
+                }
+            }
             Value::Object(fields) => {
                 for (key, value) in fields {
-                    bytes = bytes.saturating_add(key.len());
-                    stack.push((value, depth + 1));
+                    *bytes = bytes.saturating_add(key.len());
+                    visit(value, depth + 1, bytes)?;
                 }
             }
             _ => {}
         }
-        if bytes > MAX_BYTES {
-            return Err("Saved conversations exceed 16 MiB. Remove earlier threads to save more.".into());
-        }
+        Ok(())
     }
+    visit(value, 0, &mut 0)?;
     struct Counter(usize);
     impl std::io::Write for Counter {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -43,4 +49,22 @@ pub fn check_size(value: &Value) -> Result<(), String> {
     }
     serde_json::to_writer(Counter(0), value).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn saved_metadata_limits_include_escaped_bytes_and_container_depth() {
+        assert!(check_size(&json!({"draft":"A\nsmall draft", "archives":[]})).is_ok());
+        let escaped = Value::String("\0".repeat(MAX_BYTES / 4));
+        assert!(check_size(&escaped).is_err());
+        let mut nested = Value::Null;
+        for _ in 0..65 {
+            nested = Value::Array(vec![nested]);
+        }
+        assert!(check_size(&nested).is_err());
+    }
 }
