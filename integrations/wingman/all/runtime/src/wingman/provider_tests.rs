@@ -36,6 +36,14 @@ fn sse_accepts_a_split_initial_byte_order_mark() {
 }
 
 #[test]
+fn a_malformed_finish_reason_cannot_release_an_otherwise_valid_tool_call() {
+    for finish in [json!(42), json!(true), json!({"reason":"stop"})] {
+        let stream = event(json!({"tool_calls":[{"id":"x","function":{"name":"edit","arguments":"{}"}}]}), finish) + "data: [DONE]\n\n";
+        assert!(receive(stream.as_bytes(), false).is_err());
+    }
+}
+
+#[test]
 fn context_recovery_recognizes_streamed_errors_without_echoing_the_prompt() {
     let expected = super::super::compact::OVERFLOW;
     let sse = br#"data: {"error":{"code":"context_length_exceeded","message":"private prompt"}}

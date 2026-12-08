@@ -39,7 +39,7 @@ pub(super) fn tools() -> &'static [Tool] {
         },
         Tool {
             name: "preview_goal_seek",
-            help: "Find a numeric candidate for changingCell to make formulaCell equal targetValue. Runs at most 32 native trial iterations on temporary workbook data. No cell is edited; only propose applying a converged value through set_cell.",
+            help: "Find a numeric candidate for changingCell to make formulaCell equal targetValue. Runs at most 32 native trial iterations on temporary workbook data. No cell is edited; propose a converged value through set_values with its raw numeric JSON value, not set_cell (which parses displayed percentages and other formats).",
             command: None,
             required: &["sheet", "formulaCell", "targetValue", "changingCell"],
             optional: &[],

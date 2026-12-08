@@ -13,6 +13,8 @@ use syn::{
 };
 type Exprs = Punctuated<Expr, Token![,]>;
 type Vars = BTreeMap<String, Expr>;
+mod labels;
+use labels::widget_label;
 
 fn files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     for p in fs::read_dir(dir).map_err(|e| e.to_string())? {
@@ -56,7 +58,10 @@ fn resolve(e: &Expr, vars: &Vars, depth: u8) -> Option<String> {
         Expr::Paren(r) => &r.expr,
         Expr::Unary(r) => &r.expr,
         Expr::Path(_) => vars.get(&path(e))?,
-        Expr::MethodCall(m) if m.method == "tr" => m.args.first()?,
+        Expr::MethodCall(m) if m.method == "tr" => {
+            let text = resolve(m.args.first()?, vars, depth + 1)?;
+            return Some(text.rsplit_once('|').map_or(text.clone(), |(_, label)| label.to_owned()));
+        }
         Expr::Call(c) if matches!(&*c.func,Expr::Path(p) if p.path.segments.iter().any(|s|s.ident=="RichText")) => c.args.first()?,
         Expr::MethodCall(m)
             if ["as_str", "to_owned", "into", "replacen", "clone", "to_string", "font", "color", "strong", "italics", "small", "size"]
@@ -82,36 +87,6 @@ fn elements(e: &Expr, vars: &Vars, depth: u8) -> Vec<Expr> {
         Expr::MethodCall(m) if ["iter", "into_iter", "copied", "cloned", "as_slice"].contains(&m.method.to_string().as_str()) => again(&m.receiver),
         Expr::MethodCall(m) if m.method == "enumerate" => again(&m.receiver).into_iter().map(|e| syn::parse_quote!((0,#e))).collect(),
         _ => Vec::new(),
-    }
-}
-// egui builds the widget first, then attaches a keytip/handler to its Response. Follow that
-// binding rather than treating a toolbar caption with the same spelling as a command.
-fn widget_label(e: &Expr, vars: &Vars, depth: u8) -> Option<String> {
-    if depth > 12 {
-        return None;
-    }
-    let next = |e: &Expr| widget_label(e, vars, depth + 1);
-    match e {
-        Expr::Path(_) => next(vars.get(&path(e))?),
-        Expr::Reference(r) => next(&r.expr),
-        Expr::MethodCall(m) if ["add", "add_sized"].contains(&m.method.to_string().as_str()) => next(m.args.last()?),
-        Expr::MethodCall(m) if ["button", "small_button", "menu_button"].contains(&m.method.to_string().as_str()) => {
-            resolve(m.args.first()?, vars, 0)
-        }
-        Expr::MethodCall(m) => next(&m.receiver),
-        Expr::Call(c) => {
-            let k = path(&c.func);
-            let i = match k.as_str() {
-                "big_button" | "big_split_button" | "small_button" | "small_split_button" | "split_button" => 2,
-                "toggle_button" | "icon_button" => 3,
-                "new" if matches!(&*c.func,Expr::Path(p) if p.path.segments.iter().any(|s|s.ident=="Button")) => 0,
-                "new" if matches!(&*c.func,Expr::Path(p) if p.path.segments.iter().any(|s|s.ident=="Checkbox")) => 1,
-                _ => return None,
-            };
-            let label = resolve(c.args.get(i)?, vars, 0).unwrap_or_default();
-            if label.is_empty() { resolve(c.args.get(i + 1)?, vars, 0) } else { Some(label) }
-        }
-        _ => None,
     }
 }
 fn bind(p: &Pat, e: &Expr, vars: &mut Vars) {
@@ -224,8 +199,13 @@ struct Surface<'a> {
 }
 impl Surface<'_> {
     fn add(&mut self, label: &Expr, id: Option<&str>) {
-        if let Some(label) = resolve(label, &self.vars, 0) {
+        for label in labels::alternatives(label, &self.vars, 0) {
             self.index.add(&self.tab, &self.group, &label, id.unwrap_or(&self.id));
+        }
+    }
+    fn translated(&mut self, expr: &Expr) {
+        for label in labels::alternatives(expr, &self.vars, 0) {
+            self.index.add(&self.tab, &self.group, label.rsplit_once('|').map_or(label.as_str(), |(_, text)| text), &self.id);
         }
     }
     fn entries(&mut self, e: &Expr) {
@@ -435,10 +415,13 @@ impl<'a> Visit<'a> for Surface<'_> {
         if let Some(i) = i
             && let Some(arg) = c.args.get(i)
         {
+            let translated = cmd != "new";
             if resolve(arg, &self.vars, 0).is_some_and(|s| s.is_empty()) {
                 if let Some(tip) = c.args.get(i + 1) {
-                    self.add(tip, None)
+                    if translated { self.translated(tip) } else { self.add(tip, None) }
                 }
+            } else if translated {
+                self.translated(arg)
             } else {
                 self.add(arg, None)
             }

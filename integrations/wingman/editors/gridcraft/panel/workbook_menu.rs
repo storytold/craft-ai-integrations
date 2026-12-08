@@ -59,6 +59,10 @@ fn recipe(row: &Row) -> Option<(&'static [&'static str], &'static str)> {
     })
 }
 pub(in crate::wingman) fn find(args: &Json) -> Result<Json, String> {
+    find_localized(args, crate::i18n::Language::En)
+}
+
+pub(in crate::wingman) fn find_localized(args: &Json, language: crate::i18n::Language) -> Result<Json, String> {
     let search = args["search"].as_str().unwrap_or("").trim().to_lowercase();
     let offset = args["offset"].as_u64().unwrap_or(0) as usize;
     let section = args["section"].as_str();
@@ -66,16 +70,20 @@ pub(in crate::wingman) fn find(args: &Json) -> Result<Json, String> {
     let matches = rows()?.iter().filter(|row| {
         section.is_none_or(|s| row[0].eq_ignore_ascii_case(s))
             && group.is_none_or(|g| row[1].eq_ignore_ascii_case(g))
-            && (search.is_empty() || row.iter().any(|s| s.to_lowercase().contains(&search)))
+            && (search.is_empty()
+                || row.iter().any(|s| s.to_lowercase().contains(&search))
+                || row[..3].iter().any(|s| language.tr(s).to_lowercase().contains(&search)))
     });
     // Preserve menu order when browsing. For a query, surface the exact native button
     // or tool first; a match in a group caption should not bury it under an entire tab.
     let mut hits = matches.collect::<Vec<_>>();
     if !search.is_empty() {
         hits.sort_by_key(|row| {
-            let score = if [&row[2], &row[3], &row[5]].iter().any(|s| s.eq_ignore_ascii_case(&search)) {
+            let score = if [&row[2], &row[3], &row[5]].iter().any(|s| s.eq_ignore_ascii_case(&search))
+                || language.tr(&row[2]).eq_ignore_ascii_case(&search)
+            {
                 0
-            } else if row[2].to_lowercase().contains(&search) {
+            } else if row[2].to_lowercase().contains(&search) || language.tr(&row[2]).to_lowercase().contains(&search) {
                 1
             } else {
                 2

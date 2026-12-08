@@ -76,6 +76,7 @@ impl Inventory {
             ("chart.set", _, "Show Data Table") => ("guide", None),
             ("", "Paste Special", "Keep formula references unchanged") if tab == "Dialogs" => ("equivalent", Some("transfer_range")),
             ("edit.pasteSpecial", _, "Transpose") => ("equivalent", Some("transfer_range")),
+            ("", "Paste Special", "Transpose (E)") => ("equivalent", Some("transfer_range")),
             ("", _, _) => ("guide", None),
             _ => routes::route(id, adapter),
         };
@@ -127,7 +128,7 @@ fn doc(rows: &Rows) -> String {
 fn check(path: &Path, value: &str) -> Result<(), String> {
     let old = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if !crate::parity::up_to_date(&old, value) {
-        return Err(format!("{} is stale; run cargo xtask wingman-commands and update the pinned GridCraft integration", path.display()));
+        return Err(format!("{} is stale; run cargo xtask wingman-commands and update the adjacent integration's index", path.display()));
     }
     Ok(())
 }
@@ -136,11 +137,11 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     if args.iter().any(|a| *a != "--check") {
         return Err("usage: cargo xtask wingman-commands [--check]".into());
     }
-    // The binding uses the absolute source path in the pinned dependency. Its
+    // The binding uses the absolute source path in the adjacent checkout. Its
     // sources are read-only: regenerate into the *editor's* build directory.
     let integration = Path::new(craft_ai_agents::wingman::bind!(gridcraft_index_root));
     let panel = integration.join("panel");
-    let ui = Path::new(crate::__WINGMAN_PROJECT_ROOT).join("crates/ui-egui/src");
+    let ui = Path::new(craft_ai_agents::wingman::editor_ui_source!());
     let mut index = Inventory::default();
     surface::adapters(&panel, &mut index)?;
     for c in command_specs() {
@@ -148,11 +149,16 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     }
     for &(id, t, g, name) in CATALOG {
         index.ids.insert(id.into());
-        index.add(t, g, name, id)
+        index.add(t, g, name.rsplit_once('|').map_or(name, |(_, label)| label), id)
     }
     for c in command_specs() {
         if !CATALOG.iter().any(|x| x.0 == c.id) {
-            index.add(c.menu.first().unwrap_or(&"Workbook"), c.menu.get(1..).unwrap_or_default().join(" / ").as_str(), c.label, c.id);
+            index.add(
+                c.menu.first().unwrap_or(&"Workbook"),
+                c.menu.get(1..).unwrap_or_default().join(" / ").as_str(),
+                c.label.rsplit_once('|').map_or(c.label, |(_, label)| label),
+                c.id,
+            );
         }
     }
     surface::controls(&ui, "", &mut index)?;
@@ -160,7 +166,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     // These widgets render inside Grid's own dock. Do not scan the entire
     // runtime or other editors' tools and advertise controls Grid never shows.
     let shared = integration.join("../../all/runtime/src/wingman");
-    for widget in ["panel", "composer", "display", "context_meter", "message_view"] {
+    for widget in ["panel", "composer", "display", "context_meter", "message_view", "project/ui"] {
         surface::control_file(&shared.join(format!("{widget}.rs")), format!("wingman/shared/{widget}"), &mut index)?;
     }
     // The thumbnails are painted at runtime; their names are static upstream metadata.

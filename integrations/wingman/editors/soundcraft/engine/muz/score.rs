@@ -299,12 +299,12 @@ impl Budget {
                 }
             }
             "velocity" => {
-                let velocity = args[0].num()?.value();
-                if !(0.0..=1.0).contains(&velocity) {
+                let velocity = args[0].num()?;
+                if velocity.lt(Rat::ZERO) || Rat::ONE.lt(velocity) {
                     return Err("velocity outside 0–1".into());
                 }
                 for n in &mut out.notes {
-                    n.velocity = velocity;
+                    n.velocity = velocity.value();
                 }
             }
             "gain" => {
@@ -384,11 +384,11 @@ pub(super) fn compile(source: &str) -> Res<Score> {
                 }
             } // Audio tails don't extend MIDI regions.
             "tempo" => {
-                let x = value.num()?.value();
-                if !(5.0..=1000.0).contains(&x) {
+                let x = value.num()?;
+                if x.lt(Rat::int(5)) || Rat::int(1000).lt(x) {
                     return Err("tempo outside 5–1000 BPM".into());
                 }
-                score.tempo = Some(x);
+                score.tempo = Some(x.value());
             }
             "meter" => {
                 let [n, d] = value.list()? else { return Err("meter needs [numerator, denominator]".into()) };

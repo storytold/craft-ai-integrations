@@ -598,7 +598,7 @@ impl Session {
         {
             points.extend([clip.start, clip.end()].into_iter().filter(|point| keep(*point)));
         }
-        for marker in &self.markers {
+        for marker in self.markers.iter().filter(|marker| marker.kind != MarkerKind::None) {
             if keep(marker.start) {
                 points.push(marker.start);
             }
@@ -621,6 +621,9 @@ impl Session {
 
     /// Grid lines for the current Grid value, including clip and marker boundaries.
     pub fn grid_lines(&self, start: Samples, end: Samples, max: usize) -> Vec<Samples> {
+        if max == 0 {
+            return Vec::new();
+        }
         if !self.edit.grid_clips_markers {
             if let GridValue::FeetFrames(value) = self.edit.grid {
                 return value.lines(start, end, self.sample_rate, self.frame_rate, self.feet_frames_start(), max);
@@ -756,7 +759,8 @@ impl Session {
     /// Add a memory location; returns its id.
     pub fn add_marker(&mut self, name: &str, kind: MarkerKind, start: Samples, end: Samples) -> MarkerId {
         let id = MarkerId(self.alloc());
-        let number = self.markers.iter().map(|m| m.number).max().unwrap_or(0).saturating_add(1);
+        let used: std::collections::BTreeSet<_> = self.markers.iter().map(|m| m.number).collect();
+        let number = used.last().copied().unwrap_or(0).checked_add(1).unwrap_or_else(|| (1..u32::MAX).find(|n| !used.contains(n)).unwrap_or(0));
         self.markers.push(MemoryLocation {
             id,
             number,
@@ -786,14 +790,18 @@ impl Session {
     // ---- persistence ---------------------------------------------------------------------
 
     pub fn to_json(&self) -> Result<String, SessionError> {
+        serde_json::to_string_pretty(&*self.for_save()?).map_err(|e| SessionError::Format(e.to_string()))
+    }
+
+    pub(crate) fn for_save(&self) -> Result<std::borrow::Cow<'_, Self>, SessionError> {
         self.ensure_ids(0)?;
         let version = self.saved_format_version();
         if version == self.format_version {
-            serde_json::to_string_pretty(self).map_err(|e| SessionError::Format(e.to_string()))
+            Ok(std::borrow::Cow::Borrowed(self))
         } else {
             let mut session = self.clone();
             session.format_version = version;
-            serde_json::to_string_pretty(&session).map_err(|e| SessionError::Format(e.to_string()))
+            Ok(std::borrow::Cow::Owned(session))
         }
     }
 
@@ -889,6 +897,14 @@ impl Session {
                 l.points.iter_mut().for_each(|p| p.value = p.value.clamp(lo, hi));
                 l.points.iter_mut().for_each(|p| bound(&mut p.at));
                 l.points.sort_by_key(|p| p.at);
+                l.points.dedup_by(|later, earlier| {
+                    if later.at == earlier.at {
+                        earlier.value = later.value;
+                        true
+                    } else {
+                        false
+                    }
+                });
             }
         }
         for m in &mut self.markers {
@@ -1291,6 +1307,8 @@ mod tests {
         let text = s.to_json().unwrap();
         let head: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(head["format_version"], serde_json::json!(Session::FORMAT_VERSION), "v2 so a v1 reader refuses by version");
+        assert_eq!(crate::write_session(&s, text.len() as u64).unwrap(), text);
+        assert_eq!(crate::session_json_len(&s).unwrap(), text.len() as u64);
         let back = Session::from_json(&text).unwrap();
         assert_eq!(
             back.track(aux_track).map(|t| &t.mixer.input),

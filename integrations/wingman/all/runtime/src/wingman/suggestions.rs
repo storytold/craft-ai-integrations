@@ -37,9 +37,13 @@ impl Suggestions {
                             super::display::assistant_parts(reply.message["reasoning_content"].as_str().unwrap_or(""), &reply.content, true);
                         let text = answer.trim();
                         let text = text
-                            .strip_prefix("```json")
-                            .or_else(|| text.strip_prefix("```"))
-                            .and_then(|s| s.strip_suffix("```"))
+                            .strip_prefix("```")
+                            .and_then(|body| {
+                                let (language, body) = body.split_once(['\r', '\n'])?;
+                                (language.trim().is_empty() || language.trim().eq_ignore_ascii_case("json"))
+                                    .then(|| body.strip_suffix("```"))
+                                    .flatten()
+                            })
                             .unwrap_or(text)
                             .trim();
                         let items: Vec<String> =

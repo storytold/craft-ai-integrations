@@ -72,15 +72,19 @@ impl<S: Default> Wingman<S> {
             self.close();
             return true;
         }
-        if let Some(error) = &self.project_binding.failure {
-            ui.colored_label(ui.visuals().error_fg_color, l.tr("Chat history is not saved:"));
-            ui.label(error);
-            if self.project_binding.can_retry() && ui.button(l.tr("Retry saving chats")).clicked() {
-                self.retry_project_save();
-            }
-        }
+        self.project_recovery_ui(ui, l);
         if self.project_binding.key().is_some() {
             ui.weak(l.tr(app.project_storage_notice()));
+        }
+        if self.turn.is_none()
+            && self.agents.get(self.selected).is_some_and(|a| self.thread.profile.as_ref().is_some_and(|p| *p != super::project::Profile::from(a)))
+        {
+            ui.label(l.tr(
+                "This saved chat has a different or unverified provider identity. Review the selected model and endpoint before sharing its history.",
+            ));
+            if ui.add_enabled(app.physical_input(), Button::new(l.tr("Allow selected model to receive this history"))).clicked() {
+                self.trust_selected_profile();
+            }
         }
         #[cfg(target_arch = "wasm32")]
         if let Some(editor) = &mut self.config_editor {
@@ -321,7 +325,7 @@ impl<S: Default> Wingman<S> {
                         self.turn_controls(ui, l, physical);
                         #[cfg(not(target_arch = "wasm32"))]
                         if self.mode == Mode::Mcp {
-                            self.mcp.ui(ui, l, physical);
+                            self.mcp.ui(ui, l, physical && self.turn.is_none());
                         }
                     }
                 }

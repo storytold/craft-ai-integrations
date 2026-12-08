@@ -389,7 +389,7 @@ pub(crate) fn controls(app: &mut SheetApp, ui: &mut egui::Ui, ed: &mut Editor) {
     if app.ui.show_wingman_pane && ui.button(l.tr("Wingman")).on_hover_text(l.tr("Work on this macro draft with Wingman")).clicked() {
         app.run_or_alert("view.wingman", json!({"on":true}));
     }
-    if !ready(ed) || app.session.macro_debug.is_some() || app.macros.question.is_some() || app.message.is_some() {
+    if !ui.is_enabled() || !ready(ed) || app.session.macro_debug.is_some() || app.macros.question.is_some() || app.message.is_some() {
         return;
     }
     let keyboard = !ui.ctx().text_edit_focused();
@@ -403,7 +403,7 @@ pub(crate) fn controls(app: &mut SheetApp, ui: &mut egui::Ui, ed: &mut Editor) {
                     i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z)
                         || i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y)
                 } else {
-                    i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)
+                    !i.modifiers.shift && i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)
                 }
             });
         let clicked = ui.button(l.tr(label)).clicked();

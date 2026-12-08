@@ -59,6 +59,37 @@ fn an_unavailable_saved_model_cannot_silently_send_history_to_another_profile() 
 }
 
 #[test]
+fn restored_history_cannot_follow_a_changed_destination_or_account_without_confirmation() {
+    let mut original = Wingman::<()>::offline_test_fixture();
+    original.thread.profile = Some(Profile::from(&original.agents[0]));
+    original.thread.line("You", "Private document conversation");
+    let data = original.project_snapshot().unwrap();
+    for changed_account in [false, true] {
+        let mut pane = Wingman::<()>::offline_test_fixture();
+        if changed_account {
+            pane.agents[0].credential_identity = [19; 32];
+        } else {
+            pane.agents[0].endpoint = "https://another-provider.invalid/v1".into();
+        }
+        pane.restore_project(&data).unwrap();
+        pane.composer.text = "Continue".into();
+        assert!(pane.submit(&Projects::default(), &egui::Context::default()).is_err());
+        assert!(pane.turn.is_none());
+        pane.trust_selected_profile();
+        assert_eq!(pane.thread.profile, Some(Profile::from(&pane.agents[0])));
+        assert!(pane.approval == Approval::Ask);
+    }
+    let mut unchanged = Wingman::<()>::offline_test_fixture();
+    unchanged.restore_project(&data).unwrap();
+    assert_eq!(unchanged.thread.profile, Some(Profile::from(&unchanged.agents[0])));
+    let mut legacy = data;
+    legacy["current"]["profile"].as_object_mut().unwrap().remove("identity");
+    unchanged.restore_project(&legacy).unwrap();
+    unchanged.composer.text = "Continue".into();
+    assert!(unchanged.submit(&Projects::default(), &egui::Context::default()).is_err());
+}
+
+#[test]
 fn snapshots_exclude_preview_pixels_and_close_missing_receipts_as_uncertain_data() {
     let data = wire::messages(&[
         json!({"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,private-pixels"}},{"type":"text","text":"Review"}]}),
@@ -83,12 +114,138 @@ fn sequential_tool_exchanges_can_reuse_provider_ids_but_one_exchange_cannot() {
     assert!(wire::messages(&[repeated]).is_err());
 }
 
+#[test]
+fn saved_wire_keeps_literal_think_tags_but_not_private_reasoning_and_rejects_bad_arguments() {
+    let data =
+        wire::messages(&[json!({"role":"assistant","content":"<think>example</think> answer","reasoning_content":"private thought"})]).unwrap();
+    assert_eq!(data[0]["content"], "<think>example</think> answer");
+    assert_eq!(data[0]["_wingman_separate_reasoning"], true);
+    assert!(data[0].get("reasoning_content").is_none());
+    assert_eq!(wire::messages(&data).unwrap(), data);
+    for arguments in ["{", "null", "[]"] {
+        assert!(wire::messages(&[json!({"role":"assistant","tool_calls":[{"id":"x","function":{"name":"read","arguments":arguments}}]})]).is_err());
+    }
+}
+
+#[test]
+fn clearing_a_just_restored_chat_persists_even_with_same_frame_submission() {
+    let mut original = Wingman::<()>::default();
+    original.thread.line("You", "Remove this conversation");
+    let mut host = Projects { current: "A".into(), ..Default::default() };
+    host.data.insert("A".into(), original.project_snapshot().unwrap());
+    let mut pane = Wingman::<()>::default();
+    pane.sync_project(&mut host);
+    pane.composer.text = "/clear".into();
+    pane.submit(&host, &egui::Context::default()).unwrap();
+    pane.sync_project(&mut host);
+    assert!(host.data["A"].is_null());
+}
+
+#[test]
+fn independent_windows_merge_threads_and_fork_concurrent_drafts_without_repeated_growth() {
+    let mut host = Projects { current: "A".into(), ..Default::default() };
+    let mut a = Wingman::<()>::default();
+    let mut b = Wingman::<()>::default();
+    a.sync_project(&mut host);
+    b.sync_project(&mut host);
+    a.composer.text = "Draft A".into();
+    a.sync_project(&mut host);
+    b.composer.text = "Draft B".into();
+    b.sync_project(&mut host);
+    let mut reopened = Wingman::<()>::default();
+    reopened.sync_project(&mut host);
+    assert_eq!(reopened.composer.text, "Draft B");
+    assert_eq!(reopened.archives[0].draft, "Draft A");
+    let mut concurrent = Wingman::<()>::default();
+    concurrent.sync_project(&mut host);
+    b.composer.text = "B advanced".into();
+    b.sync_project(&mut host);
+    concurrent.composer.text = "Concurrent draft".into();
+    concurrent.sync_project(&mut host);
+    reopened.restore_project(&host.data["A"]).unwrap();
+    assert_eq!(reopened.composer.text, "Concurrent draft");
+    assert!(reopened.archives.iter().any(|t| t.draft == "B advanced"));
+    let count = reopened.archives.len();
+    concurrent.composer.text.push('!');
+    concurrent.sync_project(&mut host);
+    reopened.restore_project(&host.data["A"]).unwrap();
+    assert_eq!(reopened.archives.len(), count);
+    let writes = host.writes;
+    concurrent.sync_project(&mut host);
+    assert_eq!(host.writes, writes);
+    b.delete_project_chats();
+    b.sync_project(&mut host);
+    concurrent.composer.text.push('?');
+    concurrent.sync_project(&mut host);
+    assert!(concurrent.project_binding.failure.as_ref().unwrap().contains("deleted"));
+    assert!(host.data["A"].is_null());
+}
+
+#[test]
+fn clearing_one_pane_cannot_erase_another_windows_newer_history() {
+    let mut host = Projects { current: "A".into(), ..Default::default() };
+    let mut a = Wingman::<()>::default();
+    a.sync_project(&mut host);
+    a.composer.text = "Original".into();
+    a.sync_project(&mut host);
+    let mut b = Wingman::<()>::default();
+    b.sync_project(&mut host);
+    a.composer.text = "Newer draft from another window".into();
+    a.sync_project(&mut host);
+    let newer = host.data["A"].clone();
+    b.composer.text = "/clear".into();
+    b.submit(&host, &egui::Context::default()).unwrap();
+    b.sync_project(&mut host);
+    assert_eq!(host.data["A"], newer);
+    assert!(b.project_binding.failure.is_some());
+}
+
+#[test]
+fn legacy_projects_gain_stable_identities_and_future_readers_are_guarded() {
+    let mut pane = Wingman::<()>::default();
+    pane.thread.line("You", "Legacy history");
+    let mut value = pane.project_snapshot().unwrap();
+    value["version"] = 1.into();
+    value["current"].as_object_mut().unwrap().remove("id");
+    pane.restore_project(&value).unwrap();
+    let first = pane.project_snapshot().unwrap();
+    pane.restore_project(&value).unwrap();
+    assert_eq!(pane.project_snapshot().unwrap(), first);
+    assert_eq!(first["version"], 2);
+}
+
+#[test]
+fn failed_project_saves_remain_isolated_and_recover_on_return() {
+    let mut host = Projects { current: "A".into(), failing: true, ..Default::default() };
+    let mut pane = Wingman::<()>::default();
+    pane.sync_project(&mut host);
+    pane.thread.line("You", "Unsaved A");
+    pane.composer.text = "Draft A".into();
+    pane.sync_project(&mut host);
+    host.current = "B".into();
+    pane.sync_project(&mut host);
+    assert!(pane.thread.log.is_empty() && pane.composer.text.is_empty());
+    assert!(pane.unsaved_projects.contains_key("A"));
+    host.failing = false;
+    pane.thread.line("You", "Saved B");
+    pane.sync_project(&mut host);
+    host.current = "A".into();
+    pane.sync_project(&mut host);
+    assert_eq!(pane.thread.log[0].text, "Unsaved A");
+    assert_eq!(pane.composer.text, "Draft A");
+    assert!(pane.project_binding.failure.is_none() && pane.unsaved_projects.is_empty());
+    assert_eq!(host.data["B"]["current"]["transcript"][0]["text"], "Saved B");
+    assert_eq!(host.data["A"]["current"]["draft"], "Draft A");
+}
+
 #[derive(Default)]
 struct Projects {
     current: String,
     data: std::collections::BTreeMap<String, Value>,
     writes: usize,
     failing: bool,
+    unreadable: bool,
+    revoked: std::collections::BTreeSet<String>,
 }
 
 impl super::super::Host for Projects {
@@ -113,7 +270,13 @@ impl super::super::Host for Projects {
     fn project_key(&self) -> Option<String> {
         Some(self.current.clone())
     }
+    fn project_conversations_revoked(&self, key: &str) -> bool {
+        self.revoked.contains(key)
+    }
     fn load_project_conversations(&self, key: &str) -> Result<Option<Value>, String> {
+        if self.unreadable {
+            return Err("Malformed optional metadata".into());
+        }
         Ok(self.data.get(key).cloned())
     }
     fn store_project_conversations(&mut self, key: &str, value: Value) -> Result<(), String> {
@@ -124,6 +287,39 @@ impl super::super::Host for Projects {
         self.data.insert(key.to_owned(), value);
         Ok(())
     }
+}
+
+#[test]
+fn privacy_revocation_discards_live_and_parked_recovery_without_retrying_it() {
+    let mut host = Projects { current: "A".into(), ..Default::default() };
+    let mut pane = Wingman::<()>::default();
+    pane.sync_project(&mut host);
+    pane.composer.text = "Private live draft".into();
+    host.revoked.insert("A".into());
+    host.current = "A2".into();
+    pane.sync_project(&mut host);
+    assert_eq!(host.writes, 0);
+    assert!(pane.composer.text.is_empty() && pane.unsaved_projects.is_empty());
+    host.failing = true;
+    pane.composer.text = "Private parked draft".into();
+    host.current = "B".into();
+    pane.sync_project(&mut host);
+    assert!(pane.unsaved_projects.contains_key("A2"));
+    host.revoked.insert("A2".into());
+    pane.sync_project(&mut host);
+    assert!(pane.unsaved_projects.is_empty());
+}
+
+#[test]
+fn explicit_delete_does_not_require_decoding_corrupt_old_metadata() {
+    let mut host = Projects { current: "A".into(), unreadable: true, ..Default::default() };
+    let mut pane = Wingman::<()>::default();
+    pane.sync_project(&mut host);
+    assert!(pane.project_binding.failure.is_some());
+    pane.delete_project_chats();
+    pane.sync_project(&mut host);
+    assert!(pane.project_binding.failure.is_none());
+    assert!(host.data["A"].is_null());
 }
 
 #[test]

@@ -80,7 +80,8 @@ fn sheet_at(text: &str, pos: usize, app: &SheetApp) -> Option<Completion> {
     let before = &text[..pos];
     let start = before.rfind('@')?;
     let typed = &before[start + 1..];
-    let target = typed.strip_prefix("read ").or_else(|| typed.strip_prefix("read:"))?;
+    let tail = typed.get(..4).filter(|prefix| prefix.eq_ignore_ascii_case("read")).map(|_| &typed[4..])?;
+    let target = tail.strip_prefix(' ').or_else(|| tail.strip_prefix(':'))?;
     let quoted = target.starts_with('\'');
     if target.is_empty()
         || target.len() > 260

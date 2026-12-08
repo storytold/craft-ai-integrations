@@ -237,7 +237,7 @@ index 74aeea56adab6879043c817fb9e1e54ece4ff133..9fd90dd57c898ba1bfb799c3210e7d35
              system_title_bar: r.bool("system_title_bar"),
              reload_changed_files: r.bool("reload_changed_files"),
              update_check_at_start: r.bool("update_check_at_start"),
-+            show_wingman: None,
++            show_wingman: r.bool("show_wingman"),
              show_secured_notice: r.bool("show_secured_notice"),
              text_links: r.bool("text_links"),
              pinned_folders: r.text("pinned_folders"),

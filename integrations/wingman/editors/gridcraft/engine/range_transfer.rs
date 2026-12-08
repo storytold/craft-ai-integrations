@@ -333,6 +333,7 @@ pub(super) fn reshape(s: &mut Session, p: &Json) -> Result<Json> {
                 if v.overwrite {
                     sh.comments.remove(&at);
                     sh.hyperlinks.remove(&at);
+                    sh.cell_pictures.remove(&at);
                 }
                 sh.set_value(at, text.as_deref().filter(|t| !t.is_empty()).map_or(Value::Empty, Value::text));
                 cx.touch(v.to, at);

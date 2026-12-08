@@ -6,11 +6,13 @@ use serde_json::Value;
 use std::collections::VecDeque;
 
 mod binding;
+mod merge;
+mod ui;
 mod wire;
-pub(super) use binding::Binding;
+pub(super) use binding::{Binding, Recovery};
 
 pub use crate::project_data::{KEY, MAX_BYTES};
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,11 +20,18 @@ pub(super) struct Profile {
     pub(super) name: String,
     pub(super) provider: String,
     pub(super) model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    identity: Option<[u8; 32]>,
 }
 
 impl From<&Agent> for Profile {
     fn from(a: &Agent) -> Self {
-        Self { name: a.name.clone(), provider: a.provider.clone(), model: a.model.clone() }
+        use sha2::{Digest, Sha256};
+        let mut digest = Sha256::new();
+        digest.update(b"Wingman destination identity v1\0");
+        digest.update(a.endpoint.as_bytes());
+        digest.update(a.credential_identity);
+        Self { name: a.name.clone(), provider: a.provider.clone(), model: a.model.clone(), identity: Some(digest.finalize().into()) }
     }
 }
 
@@ -34,9 +43,11 @@ struct Project {
     archives: Vec<SavedThread>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SavedThread {
+    #[serde(default)]
+    id: String,
     title: String,
     draft: String,
     summary: String,
@@ -45,7 +56,7 @@ struct SavedThread {
     history: Vec<Vec<Value>>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SavedLine {
     speaker: String,
@@ -53,7 +64,7 @@ struct SavedLine {
     detail: Option<SavedDetail>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SavedDetail {
     text: String,
@@ -106,6 +117,7 @@ impl SavedThread {
             thread.profile.clone().or_else(|| agents.iter().find(|a| thread.owner.as_ref() == Some(&AgentKey::from(*a))).map(Profile::from));
         Self::check_labels(&thread.title, draft, profile.as_ref())?;
         Ok(Self {
+            id: thread.id.get_or_init(merge::new_id).clone(),
             title: thread.title.clone(),
             draft: draft.to_owned(),
             summary: thread.summary.clone(),
@@ -121,6 +133,7 @@ impl SavedThread {
         let mut transcript = self.transcript.into_iter().map(SavedLine::restore).collect::<Result<VecDeque<_>, _>>()?;
         let log = transcript.split_off(transcript.len().saturating_sub(160));
         Ok(Thread {
+            id: std::cell::OnceCell::from(self.id),
             title: self.title,
             draft: self.draft,
             summary: self.summary,
@@ -135,6 +148,17 @@ impl SavedThread {
 }
 
 impl<S: Default> Wingman<S> {
+    pub(super) fn trust_selected_profile(&mut self) {
+        if self.turn.is_none()
+            && let Some(agent) = self.agents.get(self.selected)
+        {
+            self.thread.profile = Some(Profile::from(agent));
+            self.thread.owner = Some(AgentKey::from(agent));
+            self.thread.revision = self.thread.revision.wrapping_add(1);
+            self.approval = Approval::Ask;
+        }
+    }
+
     pub(super) fn bind_saved_profile(&mut self, thread: &mut Thread) {
         if let Some(profile) = &thread.profile
             && let Some(selected) = self.agents.iter().position(|a| Profile::from(a) == *profile)
@@ -176,11 +200,7 @@ impl<S: Default> Wingman<S> {
 
     /// Validate everything before replacing the current chat. Document data never grants consent.
     pub fn restore_project(&mut self, value: &Value) -> Result<(), String> {
-        wire::check_size(value)?;
-        if value.get("version").and_then(Value::as_u64) != Some(u64::from(VERSION)) {
-            return Err("This project's conversation format is newer or unsupported; its stored data has been left unchanged.".into());
-        }
-        let project: Project = serde_json::from_value(value.clone()).map_err(|e| format!("Cannot read saved conversations: {e}"))?;
+        let project = merge::read(value)?;
         if project.archives.len() > 1024 {
             return Err("This project has too many archived conversations to display safely.".into());
         }

@@ -18,15 +18,17 @@ fn bang(t: &TokenTree) -> bool {
     matches!(t, TokenTree::Punct(p) if p.as_char() == '!')
 }
 
-fn includes_input(stream: TokenStream) -> bool {
+fn includes_input(stream: TokenStream, rust: bool) -> bool {
     let tokens: Vec<_> = stream.into_iter().collect();
-    tokens.windows(2).any(|p| matches!(&p[0], TokenTree::Ident(name) if INCLUDES.contains(&name.to_string().as_str())) && bang(&p[1]))
-        || tokens.into_iter().any(|t| matches!(t, TokenTree::Group(g) if includes_input(g.stream())))
+    tokens.windows(2).any(|p| {
+        matches!(&p[0], TokenTree::Ident(name) if if rust { name == "include" } else { INCLUDES.contains(&name.to_string().as_str()) }) && bang(&p[1])
+    }) || tokens.into_iter().any(|t| matches!(t, TokenTree::Group(g) if includes_input(g.stream(), rust)))
 }
 
 #[derive(Default)]
 struct Refs {
     forwarding_macros: BTreeSet<String>,
+    forwarding_rust: BTreeSet<String>,
     calls: BTreeMap<String, BTreeSet<PathBuf>>,
 }
 
@@ -48,9 +50,12 @@ impl Refs {
             if let [TokenTree::Ident(rule), b, TokenTree::Ident(alias), TokenTree::Group(body)] = parts
                 && rule == "macro_rules"
                 && bang(b)
-                && includes_input(body.stream())
+                && includes_input(body.stream(), false)
             {
                 self.forwarding_macros.insert(alias.to_string());
+                if includes_input(body.stream(), true) {
+                    self.forwarding_rust.insert(alias.to_string());
+                }
             }
         }
         for parts in tokens.windows(3) {
@@ -127,7 +132,9 @@ pub(super) fn referenced(
             for path in refs.calls.get(name).into_iter().flatten() {
                 let path = rel.join(path);
                 included.insert(path.clone());
-                if !scanned.contains(&path) && (name == "include" || path.extension().is_some_and(|e| e == "rs")) {
+                if !scanned.contains(&path)
+                    && (name == "include" || refs.forwarding_rust.contains(name) || path.extension().is_some_and(|e| e == "rs"))
+                {
                     scan.insert(path);
                 }
             }

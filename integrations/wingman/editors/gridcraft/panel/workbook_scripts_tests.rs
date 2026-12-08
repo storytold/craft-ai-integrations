@@ -29,6 +29,7 @@ fn a_script_continuation_never_mixes_revisions() {
     let first = script_page(&script, &json!({})).unwrap();
     let next = &first["items"][0]["continue"];
     assert!(next["argumentOffset"].as_u64().unwrap() > 0);
+    assert_eq!(first["nextOffset"], 0);
     assert!(script_page(&script, next).unwrap()["items"][0]["argsJsonChunk"].as_str().is_some());
     script["commands"][0]["params"]["secret"] = json!("changed private field");
     assert_eq!(script_page(&script, &json!({})).unwrap()["revision"], first["revision"]);

@@ -88,7 +88,7 @@ def run(apps_dir):
         if not paths:
             raise ValueError(f"{app}: unexpectedly empty native patch")
         dest = EDITORS / app / f"{app}.patch"
-        payload = git(repo, "-c", "core.quotePath=true", "diff", "--no-ext-diff", "--no-textconv",
+        payload = git(repo, "-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false", "diff", "--no-ext-diff", "--no-textconv",
                       "--diff-algorithm=myers", "--no-indent-heuristic", "--no-renames", "--binary",
                       "--full-index", "--unified=3", "--inter-hunk-context=0", "--no-color", "--src-prefix=a/", "--dst-prefix=b/",
                       base, feature, "--", *paths)
@@ -97,9 +97,15 @@ def run(apps_dir):
         if hashlib.sha256(dest.read_bytes()).hexdigest() != record.get("integration_sha256", record["sha256"]):
             raise ValueError(f"{app}: current integration digest mismatch: {dest}")
         verify(repo, base, feature, payload, paths)
+        maintained = record.get("integration_assets_sha256", {})
+        if set(maintained) - {original for owner, original in ASSETS if owner == app}:
+            raise ValueError(f"{app}: unknown maintained asset")
         for (owner, original), asset in ASSETS.items():
-            if app == owner and git(repo, "cat-file", "blob", f"{feature}:{original}") != asset.read_bytes():
-                raise ValueError(f"{app}: shared asset differs from capture: {asset}")
+            if app == owner:
+                captured = git(repo, "cat-file", "blob", f"{feature}:{original}")
+                expected = maintained.get(original, hashlib.sha256(captured).hexdigest())
+                if hashlib.sha256(asset.read_bytes()).hexdigest() != expected:
+                    raise ValueError(f"{app}: shared asset digest mismatch: {asset}")
         print(f"{app}: verified {len(paths)} native paths")
 
 

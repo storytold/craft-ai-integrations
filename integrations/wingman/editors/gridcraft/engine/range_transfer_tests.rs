@@ -10,6 +10,26 @@ fn get(s: &mut Session, sheet: &str, at: &str) -> Json {
     s.execute("cell.get", json!({"sheet":sheet,"cell":at})).unwrap()
 }
 #[test]
+fn cross_sheet_moves_respect_lexical_names_without_hiding_free_names() {
+    for (formula, allowed) in
+        [("=LET(rate,2,rate*3)", true), ("=LAMBDA(rate,rate*3)(2)", true), ("=LET(other,2,rate*3)", false), ("=LET(rate,rate,rate*3)", false)]
+    {
+        let mut s = setup();
+        s.execute("cell.set", json!({"cell":"A1","input":formula})).unwrap();
+        s.execute("home.insertSheet", json!({"name":"Output"})).unwrap();
+        s.execute("formulas.defineName", json!({"name":"rate","scope":"Output","refersTo":"9"})).unwrap();
+        let before = s.doc().unwrap().wb.clone();
+        let result = s.execute(TRANSFER, json!({"sheet":"Input","source":"A1","destinationSheet":"Output","at":"D1","operation":"move"}));
+        assert_eq!(result.is_ok(), allowed, "{formula}: {result:?}");
+        if allowed {
+            assert_eq!(get(&mut s, "Output", "D1")["value"], 6.0);
+        } else {
+            assert!(std::sync::Arc::ptr_eq(&before, &s.doc().unwrap().wb));
+        }
+    }
+}
+
+#[test]
 fn same_sheet_cut_refuses_a_row_dependent_structured_reference_without_defined_names() {
     let mut s = setup();
     s.execute("cell.set", json!({"cell":"B2","input":"=Sales[@Amount]"})).unwrap();

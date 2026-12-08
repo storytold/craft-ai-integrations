@@ -1,4 +1,4 @@
-use super::*;
+use super::{Area, CellRef, Graph, Intervals, Key};
 
 impl<T: Copy + Ord> Intervals<T> {
     /// A point lookup for interactive inspection: count pending entries and visited tree

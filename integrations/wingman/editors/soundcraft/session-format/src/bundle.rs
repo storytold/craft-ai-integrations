@@ -46,13 +46,24 @@ pub enum BundleError {
 pub fn write_bundle(session: &Session, limits: BundleLimits) -> Result<(Vec<u8>, Session), BundleError> {
     let mut fresh = session.clone();
     let mut zip = Writer::new();
-    let mut names = HashSet::new();
+    let mut names: HashSet<_> =
+        fresh.sources.iter().filter(|source| fresh.pool.get(source.id).is_none()).map(|source| source.path.replace('\\', "/")).collect();
     let mut next_suffix = HashMap::new();
     let mut count = 0usize;
     let mut total = 0u64;
 
     for source in &mut fresh.sources {
         let Some(audio) = fresh.pool.get(source.id) else { continue };
+        let predicted = audio
+            .buffer
+            .frames()
+            .checked_mul(usize::from(audio.buffer.num_channels()))
+            .and_then(|n| n.checked_mul(4))
+            .and_then(|n| n.checked_add(116))
+            .ok_or_else(|| BundleError::Audio("WAV size exceeds addressable memory".into()))?;
+        let (mut next_count, mut next_bytes) = (count, total);
+        account(&mut next_count, &mut next_bytes, predicted, limits)?;
+        account(&mut next_count, &mut next_bytes, 0, limits)?; // Reserve the required session entry before encoding audio.
         let bytes = encode(&audio.buffer, &EncodeOptions::new(EncodeFormat::Wav).with_bit_depth(BitDepth::Float32))
             .map_err(|e| BundleError::Audio(e.to_string()))?;
         let base = sanitize_name(&source.name);
@@ -225,6 +236,19 @@ mod tests {
         let wav = files.get(&source.path).unwrap();
         let (_, decoded) = craft_audio::decode(wav, Some("wav")).unwrap();
         assert_eq!(decoded.channels[0], samples);
+
+        let mut offline = session.sources[0].clone();
+        offline.id = SourceId(2);
+        offline.path = "Audio Files/Lead _ take_.wav".into();
+        session.sources.push(offline);
+        let (bytes, fresh) = write_bundle(&session, DEFAULT_BUNDLE_LIMITS).unwrap();
+        assert_eq!(fresh.sources[0].path, "Audio Files/Lead _ take__01.wav");
+        assert_eq!(fresh.sources[1].path, session.sources[1].path);
+        let (_, files) = read_bundle(&bytes, DEFAULT_BUNDLE_LIMITS).unwrap();
+        assert!(!files.contains_key(&fresh.sources[1].path));
+        for limits in [BundleLimits { entries: 1, ..DEFAULT_BUNDLE_LIMITS }, BundleLimits { bytes: 115, ..DEFAULT_BUNDLE_LIMITS }] {
+            assert!(matches!(write_bundle(&session, limits), Err(BundleError::Invalid(_))));
+        }
     }
 
     #[test]

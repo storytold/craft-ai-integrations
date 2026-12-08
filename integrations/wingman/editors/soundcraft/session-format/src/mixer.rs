@@ -131,7 +131,7 @@ impl ChannelFormat {
             ChannelFormat::Atmos914 => "9.1.4",
             ChannelFormat::Atmos906 => "9.0.6",
             ChannelFormat::Atmos916 => "9.1.6",
-            ChannelFormat::Ambisonics(1) => "1st Order Ambisonics",
+            ChannelFormat::Ambisonics(0 | 1) => "1st Order Ambisonics",
             ChannelFormat::Ambisonics(2) => "2nd Order Ambisonics",
             ChannelFormat::Ambisonics(3) => "3rd Order Ambisonics",
             ChannelFormat::Ambisonics(4) => "4th Order Ambisonics",

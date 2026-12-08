@@ -147,6 +147,9 @@ pub struct Clip {
     /// Elastic / Vari-speed ratio (1.0 = none) — applied by rendered processing.
     #[serde(default = "one")]
     pub stretch: f64,
+    /// Unrounded source-sample remainder carried between audio start trims.
+    #[serde(default, skip_serializing_if = "zero_fraction", deserialize_with = "read_fraction")]
+    pub source_offset_fraction: f64,
     /// Reversed playback (AudioSuite Reverse renders into a new source; this is for previews).
     #[serde(default)]
     pub group: Option<u64>,
@@ -158,6 +161,15 @@ pub struct Clip {
 
 fn one() -> f64 {
     1.0
+}
+
+fn zero_fraction(value: &f64) -> bool {
+    *value == 0.0
+}
+
+fn read_fraction<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<f64, D::Error> {
+    let value = <Option<f64> as serde::Deserialize>::deserialize(reader)?;
+    Ok(value.filter(|value| value.is_finite() && value.abs() <= 0.5).unwrap_or(0.0))
 }
 
 impl Clip {
@@ -181,6 +193,7 @@ impl Clip {
             color: None,
             auto_name: None,
             stretch: 1.0,
+            source_offset_fraction: 0.0,
             group: None,
             loop_id: None,
         }
@@ -279,8 +292,12 @@ impl Clip {
         // The mixer plays a stretched audio clip from `offset + rel / stretch`.
         let stretch = if self.stretch.is_finite() && self.stretch > 0.0 { self.stretch } else { 1.0 };
         match &mut self.content {
-            ClipContent::Audio { offset, .. } if (stretch - 1.0).abs() >= 1e-9 => {
-                *offset = offset.saturating_add((delta as f64 / stretch).round() as Samples);
+            ClipContent::Audio { offset, .. } if delta != 0 && ((stretch - 1.0).abs() >= 1e-9 || self.source_offset_fraction != 0.0) => {
+                let advance = delta as f64 / stretch + self.source_offset_fraction;
+                let whole = advance.round();
+                let fraction = advance - whole;
+                self.source_offset_fraction = if fraction.is_finite() && fraction.abs() <= 0.5 { fraction } else { 0.0 };
+                *offset = offset.saturating_add(whole as Samples);
             }
             ClipContent::Audio { offset, .. } | ClipContent::Video { offset, .. } => {
                 *offset = offset.saturating_add(delta);
@@ -329,6 +346,9 @@ impl Clip {
     /// keep theirs, fades within the clip, a name that can be drawn, and a usable gain and stretch.
     pub fn sanitize(&mut self) {
         bound(&mut self.start);
+        if !matches!(self.content, ClipContent::Audio { .. }) || !self.source_offset_fraction.is_finite() || self.source_offset_fraction.abs() > 0.5 {
+            self.source_offset_fraction = 0.0;
+        }
         if self.muz_source.as_deref().is_some_and(|s| {
             !matches!(self.content, ClipContent::Midi { .. }) || s.voice.is_empty() || s.voice.len() > 128 || s.source.len() > MuzSource::MAX_BYTES
         }) {
@@ -557,6 +577,29 @@ mod tests {
             c.trim_end_to(new_end);
             assert!((1..=MAX_POSITION).contains(&c.length), "end {new_end}: length {}", c.length);
             assert!(c.end() - c.start == c.length, "end {new_end}: start {} end {}", c.start, c.end());
+        }
+    }
+
+    #[test]
+    fn repeated_stretched_trims_keep_fractional_source_time_through_save_and_noops() {
+        for stretch in [2.0, 3.0, 0.75] {
+            let original = Clip::audio(ClipId(1), "a", SourceId(1), 20, 0, 2000);
+            let mut stepped = original.clone();
+            stepped.stretch = stretch;
+            let mut direct = stepped.clone();
+            for at in 1..=12 {
+                stepped.trim_start_to(at);
+                let before = stepped.clone();
+                stepped.trim_start_to(at);
+                assert_eq!(stepped, before);
+                stepped = serde_json::from_str(&serde_json::to_string(&stepped).unwrap()).unwrap();
+            }
+            direct.trim_start_to(12);
+            assert_eq!(stepped.source_offset(), direct.source_offset());
+            assert!((stepped.source_offset_fraction - direct.source_offset_fraction).abs() < 1e-9);
+            stepped.trim_start_to(0);
+            assert_eq!(stepped.source_offset(), original.source_offset());
+            assert!(stepped.source_offset_fraction.abs() < 1e-9);
         }
     }
 

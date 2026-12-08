@@ -2,6 +2,26 @@ use super::*;
 use std::collections::BTreeSet;
 
 #[test]
+fn long_body_blocks_have_lossless_character_continuations_and_bounded_pages() {
+    let mut app = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
+    let text = "aé🐢\t".repeat(1800);
+    app.execute("text.insert", json!({"text":text,"raw":true})).unwrap();
+    let page = block_page(&app.session.doc.body, 0, 12, None);
+    assert_eq!(page["blocks"][0]["truncated"], true);
+    let mut offset = 0;
+    let mut read = String::new();
+    loop {
+        let part = block_slice(&app.session.doc.body[0], 0, offset);
+        assert!(part.to_string().len() < 16 * 1024);
+        read.push_str(part["text"].as_str().unwrap());
+        let Some(next) = part["nextChar"].as_u64() else { break };
+        assert!(next as usize > offset);
+        offset = next as usize;
+    }
+    assert_eq!(read, text);
+}
+
+#[test]
 fn ribbon_opens_a_writable_composer_and_sends_without_editing_the_document() {
     use egui_kittest::kittest::{NodeT, Queryable};
     let mut app = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
@@ -88,14 +108,26 @@ fn inspecting_styles_preserves_the_typing_group_and_applying_a_style_is_undoable
 
 #[test]
 fn table_preview_separators_fit_the_same_byte_budget_as_cell_text() {
-    let block = Block::Table(wordcraft_doc::table::Table::new(3, 3, 120.));
-    let mut full = String::new();
-    block_text(&block, &mut full, usize::MAX);
-    assert!(full.contains(" \t") && full.contains('\n'));
-    for limit in 0..=full.len() {
-        let mut preview = String::new();
-        block_text(&block, &mut preview, limit);
-        assert_eq!(preview, full[..limit]);
+    for size in [3, 40] {
+        let block = Block::Table(wordcraft_doc::table::Table::new(size, size, 120.));
+        let expected = format!("{}\n", " \t".repeat(size)).repeat(size);
+        let mut text = String::new();
+        let mut offset = 0;
+        loop {
+            let part = block_slice(&block, 0, offset);
+            let preview = part["text"].as_str().unwrap();
+            assert!(preview.len() <= 2048);
+            text.push_str(preview);
+            let Some(next) = part["nextChar"].as_u64() else { break };
+            assert_eq!(next as usize, offset + preview.chars().count());
+            offset = next as usize;
+        }
+        assert_eq!(text, expected);
+        if size == 3 {
+            for offset in 0..=expected.len() {
+                assert_eq!(block_slice(&block, 0, offset)["text"], expected[offset..]);
+            }
+        }
     }
 }
 

@@ -25,11 +25,13 @@ Expressions support beat arithmetic and numeric comparisons. Check an authored
 phrase with `assert(motif.span == 4b);`. An expression function such as
 `fn rise(p) = p.transpose(7);` can be called with positional arguments.
 Use `.slice(start, end)` to select a passage and `.gain(factor)` to scale
-velocities while retaining their relative accents.
+velocities. Relative accents are retained until a note reaches the maximum velocity;
+gain above that point saturates, rather than increasing loudness indefinitely.
 
 Use `muz_check` before `muz_apply`. Check reports each voice's expanded note
 count and span; a rest contributes to span but not note count. One source may
-contain up to 64 KiB of UTF-8, 64 tracks and 16,384 expanded notes.
+contain up to 64 KiB of UTF-8, 64 tracks and 16,384 expanded notes. The tool transport
+allows up to 512 KiB of encoded arguments, including JSON escapes and other fields.
 External imports, plugins, sample assets, DSP/FX and general-purpose scripting
 are outside this score profile. The tool does not run a shell or download code.
 

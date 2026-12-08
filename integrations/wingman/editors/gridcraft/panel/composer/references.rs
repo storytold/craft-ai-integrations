@@ -81,6 +81,9 @@ fn sheet_prefix(s: &str, explicit: bool) -> Result<Option<(String, usize)>, Stri
         return Err(BAD_TARGET.into());
     }
     let tail = s.trim_start_matches(sheet_word);
+    if tail.starts_with(':') && tail.split_whitespace().next().is_some_and(|span| span.contains('!')) {
+        return Err("A workbook reference must name one visible sheet, not a multi-sheet span.".into());
+    }
     if has_sheet_operand(tail) || (explicit && tail.starts_with('!') && !looks_like_a1(&s[..s.len() - tail.len()])) {
         let end = s.len() - tail.len();
         if end == 0 || end > 256 {
@@ -106,6 +109,9 @@ fn target_prefix(s: &str, form: ReadForm) -> Result<Option<Target<'_>>, String> 
     let rest = &s[start..];
     let n = token_len(rest);
     let address = &rest[..n];
+    if rest[n..].chars().next().is_some_and(char::is_alphanumeric) {
+        return if form == ReadForm::Direct { Ok(None) } else { Err(BAD_TARGET.into()) };
+    }
     // An explicit @read operand with an overlong column is an invalid target, not prose:
     // never silently attach the active selection instead. Direct @handles keep their old grammar.
     let candidate = if form == ReadForm::Optional { a1_shape(address, usize::MAX) } else { looks_like_a1(address) };
@@ -184,6 +190,7 @@ fn parse_mention(source: &str) -> Result<Option<(usize, Reference<'_>)>, String>
     // A sheet qualifier (e.g. "@cell.archive!B2") takes precedence over an object name.
     if let Some(name) = named
         && !starts_qualified(after)
+        && !source[end..].chars().next().is_some_and(char::is_alphanumeric)
     {
         return Ok(Some((end, Reference::Object(name))));
     }
@@ -193,13 +200,13 @@ fn parse_mention(source: &str) -> Result<Option<(usize, Reference<'_>)>, String>
 /// Both the editor and submission consume this scan. Source spans are UTF-8 byte offsets;
 /// every occurrence has its own span even when several spellings refer to the same attachment.
 fn scan(text: &str) -> impl Iterator<Item = Result<(Range<usize>, Reference<'_>), String>> {
-    let mut candidates = text.match_indices('@');
-    let mut code = craft_ai_agents::wingman::markdown_code_ranges(text).into_iter().peekable();
+    let mut candidates = Vec::new();
+    craft_ai_agents::wingman::reference_tokens(text, |span| candidates.push(span.start));
+    let mut candidates = candidates.into_iter();
     let mut consumed = 0;
     std::iter::from_fn(move || {
-        for (start, _) in candidates.by_ref() {
-            while code.next_if(|r| r.end <= start).is_some() {}
-            if start < consumed || code.peek().is_some_and(|r| r.contains(&start)) || !boundary(&text[..start]) {
+        for start in candidates.by_ref() {
+            if start < consumed || !boundary(&text[..start]) {
                 continue;
             }
             match parse_mention(&text[start..]) {
@@ -277,13 +284,16 @@ mod tests {
             "@read AAAA1",
             "@read B2-D8",
             "@read A1:$AAAA$4",
+            "@read North:South!B2",
         ] {
             let text = format!("{bad}, then @C3");
             assert!(mentions(&text).is_err(), "{bad}");
             assert_eq!(mention_spans(&text).map(|r| &text[r]).collect::<Vec<_>>(), ["@C3"], "{bad}");
         }
         assert_eq!(mentions("Ask @user123 to @read").unwrap(), ["@read"]);
+        assert_eq!(mentions("[open](@A1) [@B2](https://example.org) {\"@C3\"}").unwrap(), ["@read:B2", "@read:C3"]);
         assert_eq!(mentions("@read the totals in column 1").unwrap(), ["@read"]);
+        assert!(mentions("@selectioné and @B2é").unwrap().is_empty());
     }
 
     #[test]

@@ -57,7 +57,7 @@ impl Document {
     }
     pub(crate) fn project_chat_cos<'a>(&self, cos: &'a pdfcraft_cos::Document) -> Result<Cow<'a, pdfcraft_cos::Document>, EditError> {
         let Some(data) = &self.project_chats else { return Ok(Cow::Borrowed(cos)) };
-        if read(cos).map_err(EditError::Write)? == data.current {
+        if !data.force_save && read(cos).map_err(EditError::Write)? == data.current {
             return Ok(Cow::Borrowed(cos));
         }
         if self.is_signed() {
@@ -79,9 +79,7 @@ impl Document {
             }
         }
         copy.set(root, catalog);
-        if data.current.is_none() {
-            copy.require_full_save();
-        }
+        copy.require_full_save();
         Ok(Cow::Owned(copy))
     }
     pub(crate) fn project_chats_saved(&mut self) -> Result<(), EditError> {
@@ -95,6 +93,9 @@ impl Document {
 }
 
 impl Session {
+    pub fn project_conversations_revoked(&self, key: &str) -> bool {
+        key.split_once(':').is_some_and(|(id, _)| self.docs.iter().any(|doc| doc.id.0.to_string() == id && doc.project_conversation_key() != key))
+    }
     pub fn project_conversations(&self, key: &str) -> Result<Option<Value>, String> {
         let doc = self.docs.iter().find(|d| d.project_conversation_key() == key).ok_or("The PDF is closed or replaced.")?;
         let bytes = match &doc.project_chats {
@@ -117,21 +118,27 @@ impl Session {
             crate::edit::check_permission(&Edit::SetInfo { key: "Wingman".into(), value: String::new() }, &p).map_err(|e| e.to_string())?;
         }
         let current = (!value.is_null()).then(|| serde_json::to_vec(&value)).transpose().map_err(|e| e.to_string())?.map(Arc::new);
+        let clearing = current.is_none();
         let previous = match &doc.project_chats {
             Some(data) => data.current.clone(),
+            None if clearing => None,
             None => read(&editor.cos)?,
         };
-        if previous == current {
+        let has_stored_entry = editor.cos.root().is_some_and(|root| editor.cos.get(root).as_dict().is_some_and(|d| d.get(ENTRY).is_some()));
+        if previous == current && !(clearing && has_stored_entry) {
             return Ok(());
         }
         let saved = match &doc.project_chats {
             Some(data) => data.saved.clone(),
+            None if clearing => None,
             None => read(&editor.cos)?,
         };
         let content = doc.project_content_generation();
         doc.dirty = true;
         doc.generation += 1;
-        doc.project_chats = Some(Data { current, saved, force_save: false, revision: Some((doc.generation, content)) });
+        // A replacement may remove a single thread or edit private text. Incremental PDFs
+        // retain old stream bytes even when the catalog points at the replacement.
+        doc.project_chats = Some(Data { current, saved, force_save: true, revision: Some((doc.generation, content)) });
         Ok(())
     }
 }
@@ -202,6 +209,32 @@ pub(crate) fn remove_hidden(cos: &mut pdfcraft_cos::Document, which: &[crate::Hi
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn replacing_or_explicitly_deleting_malformed_history_requires_a_full_save() {
+        let mut s = Session::default();
+        let id = s.open("Fixture.pdf", None, Arc::new(crate::tests::fixture(1)), None).unwrap();
+        let key = s.get(id).unwrap().project_conversation_key();
+        s.set_project_conversations(&key, json!({"draft":"Private old text"})).unwrap();
+        let bytes = s.save_bytes(id).unwrap();
+        s.mark_saved(id, bytes, None).unwrap();
+        s.set_project_conversations(&key, json!({"draft":"Replacement"})).unwrap();
+        let doc = s.get(id).unwrap();
+        assert!(doc.project_chat_cos(&doc.editor.as_ref().unwrap().cos).unwrap().full_save_required());
+        let doc = s.docs.iter_mut().find(|d| d.id == id).unwrap();
+        doc.project_chats = None;
+        let cos = &mut doc.editor.as_mut().unwrap().cos;
+        let root = cos.root().unwrap();
+        let mut catalog = cos.get(root).as_dict().cloned().unwrap();
+        catalog.set(ENTRY.to_vec(), Object::name("MalformedOptionalMetadata"));
+        cos.set(root, catalog);
+        assert!(s.project_conversations(&key).is_err());
+        s.set_project_conversations(&key, Value::Null).unwrap();
+        let doc = s.get(id).unwrap();
+        let clean = doc.project_chat_cos(&doc.editor.as_ref().unwrap().cos).unwrap();
+        assert!(clean.full_save_required());
+        assert!(clean.get(clean.root().unwrap()).as_dict().unwrap().get(ENTRY).is_none());
+    }
     #[test]
     fn optimized_copies_keep_chats_unless_private_data_is_explicitly_discarded() {
         let mut s = Session::default();
@@ -269,6 +302,8 @@ mod tests {
         s.apply(id, Edit::Sanitize).unwrap();
         let key = s.get(id).unwrap().project_conversation_key();
         assert_ne!(key, old_key);
+        assert!(s.project_conversations_revoked(&old_key));
+        assert!(!s.project_conversations_revoked(&key));
         assert!(s.project_conversations(&old_key).is_err());
         assert_eq!(s.project_conversations(&key).unwrap(), None);
         s.undo(id).unwrap();

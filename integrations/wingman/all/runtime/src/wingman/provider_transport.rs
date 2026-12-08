@@ -372,8 +372,23 @@ async fn chat(
     }
 }
 
-fn unlabelled_sse(bytes: &[u8]) -> bool {
-    bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes).trim_ascii_start().starts_with(b"data:")
+fn unlabelled_sse(bytes: &[u8]) -> Option<bool> {
+    if bytes.len() < 3 && b"\xef\xbb\xbf".starts_with(bytes) {
+        return None;
+    }
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes).trim_ascii_start();
+    if bytes.is_empty() {
+        return None;
+    }
+    for field in [b":".as_slice(), b"data:", b"event:", b"id:", b"retry:"] {
+        if bytes.starts_with(field) {
+            return Some(true);
+        }
+        if field.starts_with(bytes) {
+            return None;
+        }
+    }
+    Some(false)
 }
 
 async fn receive(mut r: Response, native: bool, reasoning: bool, notify: impl Fn(Delta<'_>)) -> Result<Completion, String> {
@@ -390,33 +405,51 @@ async fn receive(mut r: Response, native: bool, reasoning: bool, notify: impl Fn
         None
     };
     let mut a = Assembly::default();
-    let Some(frames) = frames else {
-        let raw = bytes(r, REPLY_LIMIT).await?;
-        // A few local runtimes emit SSE without setting its content type.
-        if unlabelled_sse(&raw) {
-            let mut lines = Lines::new(Frames::Sse, false);
-            lines.push(&raw, &mut a, &notify)?;
-            let done = lines.end(&mut a, &notify)?;
-            return a.reply(done, reasoning);
-        }
-        a.completion(&decode(&raw)?, &notify)?;
-        return a.reply(true, reasoning);
-    };
     let mut size = 0;
-    let mut lines = Lines::new(frames, native);
+    let mut lines = frames.map(|f| Lines::new(f, native));
+    let mut raw = Vec::new();
+    let mut json = false;
     while let Some(chunk) = next(&mut r, REPLY_LIMIT - size).await? {
         let chunk: &[u8] = chunk.as_ref();
         if chunk.len() > REPLY_LIMIT - size {
             return Err("Provider response exceeds 16 MiB.".into());
         }
         size += chunk.len();
-        lines.push(chunk, &mut a, &notify)?;
-        if lines.done() {
-            break;
+        if let Some(lines) = &mut lines {
+            lines.push(chunk, &mut a, &notify)?;
+            if lines.done() {
+                break;
+            }
+        } else {
+            raw.extend_from_slice(chunk);
+            if !json {
+                match unlabelled_sse(&raw) {
+                    Some(true) => {
+                        let mut detected = Lines::new(Frames::Sse, false);
+                        detected.push(&raw, &mut a, &notify)?;
+                        raw.clear();
+                        let done = detected.done();
+                        lines = Some(detected);
+                        if done {
+                            break;
+                        }
+                    }
+                    Some(false) => json = true,
+                    None => {}
+                }
+            }
         }
     }
-    let done = lines.end(&mut a, &notify)?;
-    a.reply(done, reasoning)
+    match lines {
+        Some(lines) => {
+            let done = lines.end(&mut a, &notify)?;
+            a.reply(done, reasoning)
+        }
+        None => {
+            a.completion(&decode(&raw)?, &notify)?;
+            a.reply(true, reasoning)
+        }
+    }
 }
 
 pub fn start(a: &Agent, messages: Vec<Value>, tools: Vec<Value>, ctx: egui::Context, projection: Projection) -> Result<Job, String> {
@@ -641,9 +674,11 @@ mod vision_tests {
 
     #[test]
     fn unlabelled_event_stream_accepts_a_bom_but_never_json() {
-        assert!(unlabelled_sse(b"\xef\xbb\xbfdata: {}\n\n"));
-        assert!(unlabelled_sse(b"\ndata: {}\n\n"));
-        assert!(!unlabelled_sse(b"\xef\xbb\xbf{\"data\":1}"));
+        assert_eq!(unlabelled_sse(b"\xef\xbb\xbfdata: {}\n\n"), Some(true));
+        assert_eq!(unlabelled_sse(b"\n: keepalive\n\ndata: {}\n\n"), Some(true));
+        assert_eq!(unlabelled_sse(b"\xef\xbb\xbf{\"data\":1}"), Some(false));
+        assert_eq!(unlabelled_sse(b"\xef\xbb"), None);
+        assert_eq!(unlabelled_sse(b"dat"), None);
     }
 
     #[test]

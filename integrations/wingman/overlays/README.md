@@ -8,7 +8,7 @@ Each editor has [one patch bearing its name](../editors/), next to its panel, co
 python -I capture.py /path/to/parent/of/the/eight/app/repos
 ```
 
-The check reconstructs each original capture, verifies its digest and Git tree against the two pinned commits in a private index, and verifies the three assets below. When the maintained integration changes, record its new `integration_sha256` separately; do not change the historical digest. The verifier never overwrites a maintained patch.
+The check reconstructs each original capture, verifies its digest and Git tree against the two pinned commits in a private index, and verifies the three assets below. When the maintained integration changes, record its new `integration_sha256` separately; do not change the historical digest. Updated shared guides use `integration_assets_sha256`, keyed by their original app path, while their original bytes remain in the recorded feature commit. The verifier never overwrites a maintained patch or asset.
 
 To check current editor sources after merging upstream, run from `integrations/wingman`:
 

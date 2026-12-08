@@ -206,7 +206,9 @@ pub(super) fn start(resolved: Resolved, ctx: &Context) -> Result<Pending, String
     })
 }
 
-fn reader(bytes: &[u8]) -> Result<(ImageReader<Cursor<&[u8]>>, u32, u32), String> {
+type ImageInput<'a> = (ImageReader<Cursor<&'a [u8]>>, u32, u32);
+
+fn reader(bytes: &[u8]) -> Result<ImageInput<'_>, String> {
     if bytes.len() > INPUT_BYTES {
         return Err("Embedded image exceeds 16 MiB.".into());
     }

@@ -241,6 +241,9 @@ impl Composer {
                 }
             });
         }
+        let accepted = matches!(key, ComposerKey::Accept | ComposerKey::Enter)
+            .then(|| self.picker.as_ref().and_then(|p| p.matches.get(p.selected)).map(|name| (self.text.clone(), name.clone())))
+            .flatten();
         let label = ui.label(lang.tr("Message"));
         let width = ui.available_width();
         let field = egui::ScrollArea::vertical()
@@ -282,6 +285,17 @@ impl Composer {
             self.refresh(cursor, app);
         } else {
             self.picker = None;
+        }
+        if let Some((before, accepted)) = accepted
+            && before == self.text
+        {
+            if let Some((p, index)) = self.picker.as_mut().and_then(|p| p.matches.iter().position(|name| *name == accepted).map(|index| (p, index))) {
+                p.selected = index;
+            } else {
+                // A renamed or removed candidate must not turn Enter into a different attachment or Send.
+                self.menu(ui, lang, false, app);
+                return None;
+            }
         }
         let mut submit = false;
         if let Some(p) = &self.picker {
@@ -409,6 +423,81 @@ pub(super) fn choices(q: &Completion, refs: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enter_keeps_the_visible_candidate_across_a_revision_or_stays_unsent_if_removed() {
+        #[derive(Clone, Copy)]
+        struct English;
+        impl crate::Labels for English {
+            fn tr(self, key: &str) -> &str {
+                key
+            }
+        }
+        struct Document {
+            revision: u64,
+            names: Vec<String>,
+        }
+        impl Host for Document {
+            fn app_name(&self) -> &'static str {
+                "Fixture"
+            }
+            fn target(&self) -> String {
+                self.revision.to_string()
+            }
+            fn tools(&self) -> Vec<crate::Tool> {
+                Vec::new()
+            }
+            fn call(&mut self, _: &str, _: &serde_json::Value) -> Result<serde_json::Value, String> {
+                panic!("completion never dispatches a tool")
+            }
+            fn reference(&self, _: &str) -> Option<serde_json::Value> {
+                None
+            }
+            fn references(&self) -> &'static [&'static str] {
+                &[]
+            }
+            fn completion(&self, text: &str, _: usize) -> Option<Completion> {
+                Some(Completion { span: 0..text.len(), prefix: text.into(), context: Some((1, self.revision)) })
+            }
+            fn candidates(&self, _: &Completion) -> Vec<String> {
+                self.names.clone()
+            }
+        }
+        for removed in [false, true] {
+            let ctx = egui::Context::default();
+            let mut composer = Composer { text: "@read Sa".into(), ..Default::default() };
+            let mut doc = Document { revision: 1, names: vec!["@read 'Sales North'!".into(), "@read 'Sales East'!".into()] };
+            composer.request_focus();
+            let frame = |composer: &mut Composer, doc: &Document, events| {
+                let mut submitted = None;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640., 480.))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        submitted = composer.show(ui, true, English, doc);
+                    },
+                );
+                output.textures_delta.clear();
+                submitted
+            };
+            frame(&mut composer, &doc, vec![]);
+            composer.picker.as_mut().unwrap().selected = 1;
+            doc.revision += 1;
+            if removed {
+                doc.names.pop();
+            }
+            let result = frame(
+                &mut composer,
+                &doc,
+                vec![egui::Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }],
+            );
+            assert!(result.is_none());
+            assert_eq!(composer.text, if removed { "@read Sa" } else { "@read 'Sales East'!" });
+        }
+    }
 
     #[test]
     fn completion_respects_prose_boundaries_and_existing_command_arguments() {

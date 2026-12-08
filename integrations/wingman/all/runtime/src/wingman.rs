@@ -43,6 +43,10 @@ pub trait Host<S: Default = ()>: Sized {
     fn project_storage_notice(&self) -> &'static str {
         "Save in this editor's native project format to retain conversations. Sharing the project also shares its chats."
     }
+    /// Explicit privacy resets revoke recovery too; merely closing a project does not.
+    fn project_conversations_revoked(&self, _key: &str) -> bool {
+        false
+    }
     fn load_project_conversations(&self, _key: &str) -> Result<Option<Value>, String> {
         Ok(None)
     }
@@ -340,6 +344,7 @@ impl From<&Agent> for AgentKey {
 
 #[derive(Default)]
 struct Thread {
+    id: std::cell::OnceCell<String>,
     revision: u64,
     retained_tokens: std::cell::OnceCell<usize>,
     summary: String,
@@ -499,6 +504,7 @@ pub struct Wingman<S: Default = ()> {
     offline_fixture: bool,
     project_loaded: bool,
     project_binding: project::Binding,
+    unsaved_projects: BTreeMap<String, project::Recovery>,
     history_revision: u64,
     #[cfg(target_arch = "wasm32")]
     settings_revision: u64,

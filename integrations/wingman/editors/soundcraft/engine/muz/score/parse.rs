@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, rc::Rc};
 enum Kind<'a> {
     Id(&'a str),
     Num(Rat, bool),
+    MinMagnitude,
     Str(String),
     P(char),
     Pair(&'a str),
@@ -83,8 +84,12 @@ fn lex(s: &str) -> Res<Vec<Tok<'_>>> {
             if b.get(i) == Some(&b'%') {
                 i += 1
             }
-            let (value, beats) = number(&s[at..i]).map_err(|e| where_at(s, at, e))?;
-            Kind::Num(value, beats)
+            if &s[at..i] == "9223372036854775808" {
+                Kind::MinMagnitude
+            } else {
+                let (value, beats) = number(&s[at..i]).map_err(|e| where_at(s, at, e))?;
+                Kind::Num(value, beats)
+            }
         } else if c == b'"' || c == b'\'' {
             i += 1;
             let mut value = String::new();
@@ -308,6 +313,10 @@ impl<'a> Parser<'a> {
                     }
                 }
                 Node::Object(fields)
+            }
+            Kind::P('-') if *self.here() == Kind::MinMagnitude => {
+                self.bump();
+                Node::Literal(Val::Num(Rat::int(i64::MIN), false))
             }
             Kind::P('-') => Node::Neg(Box::new(self.expr(d + 1, 4)?)),
             _ => return Err("expected a score expression".into()),

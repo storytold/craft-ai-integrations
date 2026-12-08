@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 
 const MAX_CALLS: usize = 32;
-const ARG_LIMIT: usize = 256 * 1024;
+// A 64 KiB source string can need six bytes per character after JSON escaping.
+const ARG_LIMIT: usize = 512 * 1024;
 // A byte limit on raw SSE frames alone still permits a single enormous egui label.
 const TEXT_LIMIT: usize = 512 * 1024;
 
@@ -131,8 +132,10 @@ impl Assembly {
                 }
             }
         }
-        if let Some(reason) = choice["finish_reason"].as_str() {
-            self.record_finish(reason);
+        match &choice["finish_reason"] {
+            Value::Null => {}
+            Value::String(reason) => self.record_finish(reason),
+            _ => return Err("Invalid completion reason; no tool calls were applied.".into()),
         }
         Ok(())
     }

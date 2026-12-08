@@ -15,7 +15,7 @@ A few controls share an engine command but have different routes:
 
 ## Coverage by section
 
-1968 entries in 25 sections. A command can appear in more than one menu.
+1996 entries in 25 sections. A command can appear in more than one menu.
 
 | Section | Direct | Equivalent | Inspect | Guide |
 |---|---:|---:|---:|---:|
@@ -24,26 +24,26 @@ A few controls share an engine command but have different routes:
 | Data | 20 | 10 | 2 | 56 |
 | Desktop | 0 | 0 | 0 | 27 |
 | Developer | 0 | 0 | 0 | 7 |
-| Dialogs | 0 | 6 | 13 | 155 |
+| Dialogs | 0 | 7 | 13 | 153 |
 | Draw | 2 | 5 | 2 | 2 |
 | Edit | 0 | 0 | 0 | 3 |
 | File | 0 | 0 | 0 | 44 |
 | Format | 2 | 0 | 2 | 0 |
 | Formulas | 1 | 2 | 32 | 36 |
-| Grid context | 9 | 13 | 0 | 33 |
-| Home | 127 | 228 | 12 | 150 |
+| Grid context | 9 | 13 | 0 | 36 |
+| Home | 127 | 228 | 12 | 153 |
 | Insert | 48 | 5 | 3 | 107 |
 | Keyboard | 0 | 1 | 0 | 65 |
 | Page Layout | 1 | 40 | 0 | 61 |
 | PivotTable Analyze | 0 | 0 | 0 | 15 |
 | PivotTable Design | 1 | 2 | 0 | 2 |
-| Review | 3 | 2 | 8 | 31 |
-| Sheet tabs | 2 | 0 | 0 | 19 |
+| Review | 3 | 2 | 8 | 32 |
+| Sheet tabs | 2 | 0 | 0 | 21 |
 | Table Design | 75 | 3 | 2 | 8 |
 | View | 5 | 6 | 1 | 52 |
 | Window | 0 | 1 | 2 | 24 |
-| Wingman | 0 | 0 | 0 | 24 |
-| Workbook | 40 | 0 | 4 | 176 |
+| Wingman | 0 | 0 | 0 | 40 |
+| Workbook | 42 | 0 | 4 | 178 |
 
 ## Automate
 
@@ -398,7 +398,6 @@ A few controls share an engine command but have different routes:
 | Format Cells | Double Accounting | — | guide | — |
 | Format Cells | Fill | — | guide | — |
 | Format Cells | Font | — | guide | — |
-| Format Cells | Format Cells\|Fill | — | guide | — |
 | Format Cells | Fraction | — | guide | — |
 | Format Cells | General | — | guide | — |
 | Format Cells | Hidden | — | guide | — |
@@ -454,7 +453,7 @@ A few controls share an engine command but have different routes:
 | Paste Special | Keep formula references unchanged | — | equivalent | `transfer_range` |
 | Paste Special | Paste Link | — | guide | — |
 | Paste Special | Skip blanks | — | guide | — |
-| Paste Special | Transpose (E) | — | guide | — |
+| Paste Special | Transpose (E) | — | equivalent | `transfer_range` |
 | Recommended Charts | All Charts | — | guide | — |
 | Recommended Charts | Recommended Charts | — | guide | — |
 | Select Data | Keep | — | guide | — |
@@ -663,6 +662,7 @@ A few controls share an engine command but have different routes:
 |---|---|---|---|---|
 | Context Menu | Clear Contents | `edit.clearContents` | direct | `clear_contents` |
 | Context Menu | Copy | `edit.copy` | equivalent | `transfer_range` |
+| Context Menu | Copy as Markdown Table | `edit.copyMarkdown` | guide | — |
 | Context Menu | Cut | `edit.cut` | equivalent | `transfer_range` |
 | Context Menu | Define Name… | `ui:defineName` | guide | — |
 | Context Menu | Delete… | `ui:deleteCells` | guide | — |
@@ -684,6 +684,8 @@ A few controls share an engine command but have different routes:
 | Context Menu | Sort Z to A | `data.sortDescending` | equivalent | `sort_rows` |
 | Error Check Tag | Convert to Number | `formulas.convertToNumber` | guide | — |
 | Fill Menu | Series… | `ui:series` | guide | — |
+| Filter Menu | (Select All Search Results) | — | guide | — |
+| Filter Menu | (Select All) | — | guide | — |
 | Filter Menu | Apply | `data.filterBy` | direct | `filter_column` |
 | Filter Menu | Clear Filter | `data.filterBy` | direct | `filter_column` |
 | Filter Menu | ↑ Sort Ascending | `data.sortAscending` | equivalent | `sort_rows` |
@@ -822,6 +824,7 @@ A few controls share an engine command but have different routes:
 | Cells | Unhide Sheet | `sheet.unhide` | guide | — |
 | Cells / Insert | Insert Copied Cells | `home.insertCopiedCells` | guide | — |
 | Clipboard | Copy | `edit.copy` | equivalent | `transfer_range` |
+| Clipboard | Copy as Markdown Table | `edit.copyMarkdown` | guide | — |
 | Clipboard | Cut | `edit.cut` | equivalent | `transfer_range` |
 | Clipboard | Format Painter | `edit.formatPainter` | guide | — |
 | Clipboard | Paste | `edit.paste` | guide | — |
@@ -1076,6 +1079,7 @@ A few controls share an engine command but have different routes:
 | Home | Paste Special… | `dialog:pasteSpecial` | guide | — |
 | Home | Paste Values | `edit.pasteSpecial` | guide | — |
 | Home | Percent Style | `home.percent` | equivalent | `number_format` |
+| Home | Protect Sheet… | `dialog:protectSheet` | guide | — |
 | Home | Reapply | `data.reapply` | direct | `reapply_filter` |
 | Home | Rename Sheet | `dialog:renameSheet` | equivalent | `rename_sheet` |
 | Home | Replace… | `dialog:find` | inspect | `grep` |
@@ -1095,6 +1099,7 @@ A few controls share an engine command but have different routes:
 | Home | Unhide Rows | `home.unhideRows` | guide | — |
 | Home | Unhide Sheet… | `sheet.unhide` | guide | — |
 | Home | Unmerge Cells | `home.unmergeCells` | direct | `unmerge_cells` |
+| Home | Unprotect Sheet… | `dialog:protectSheet` | guide | — |
 | Home | Up | `edit.fillUp` | equivalent | `drag_fill` |
 | Home | Vertical Text | `home.orientation` | equivalent | `format_range` |
 | Home | Wrap Text | `home.wrapText` | equivalent | `format_range` |
@@ -1538,7 +1543,7 @@ A few controls share an engine command but have different routes:
 | Page Layout | Margins | — | guide | — |
 | Page Layout | Narrow | `pageLayout.margins` | guide | — |
 | Page Layout | Normal | `pageLayout.margins` | guide | — |
-| Page Layout | Page Layout\|Orientation | `pageLayout.orientation` | equivalent | `set_page_layout` |
+| Page Layout | Orientation | `pageLayout.orientation` | equivalent | `set_page_layout` |
 | Page Layout | Portrait | `pageLayout.orientation` | equivalent | `set_page_layout` |
 | Page Layout | Print | — | guide | — |
 | Page Layout | Print Area | — | guide | — |
@@ -1547,11 +1552,11 @@ A few controls share an engine command but have different routes:
 | Page Layout | Remove Page Break | `pageLayout.breaks` | guide | — |
 | Page Layout | Reset All Page Breaks | `pageLayout.breaks` | guide | — |
 | Page Layout | Set Print Area | `pageLayout.printArea` | equivalent | `set_page_layout` |
-| Page Layout | Sheet Options\|View | — | guide | — |
 | Page Layout | Sheet Right-to-Left | `view.rightToLeft` | guide | — |
 | Page Layout | Size | `pageLayout.size` | equivalent | `set_page_layout` |
 | Page Layout | Tabloid | `pageLayout.size` | equivalent | `set_page_layout` |
 | Page Layout | Themes | — | guide | — |
+| Page Layout | View | — | guide | — |
 | Page Layout | Wide | `pageLayout.margins` | guide | — |
 | Page Setup | Background | `pageLayout.background` | guide | — |
 | Page Setup | Breaks | `pageLayout.breaks` | guide | — |
@@ -1661,6 +1666,7 @@ A few controls share an engine command but have different routes:
 | Review | Show Comments | `review.showComments` | inspect | `list_objects` |
 | Review | Show/Hide Note | `review.showNote` | inspect | `inspect_cell` |
 | Review | Spelling | `dialog:spelling` | guide | — |
+| Review | Unprotect Sheet | — | guide | — |
 | Review | Workbook Statistics | `dialog:statistics` | guide | — |
 | Review | Workbook Statistics | `statistics` | guide | — |
 
@@ -1677,10 +1683,12 @@ A few controls share an engine command but have different routes:
 | Sheet Tabs | New sheet (⇧F11) | `home.insertSheet` | direct | `add_sheet` |
 | Sheet Tabs | Next sheet | `sheet.next` | guide | — |
 | Sheet Tabs | Previous sheet | `sheet.previous` | guide | — |
+| Sheet Tabs | Protect Sheet… | `dialog:protectSheet` | guide | — |
 | Sheet Tabs | Rename | — | guide | — |
 | Sheet Tabs | Select All Sheets | — | guide | — |
 | Sheet Tabs | Tab Color | — | guide | — |
 | Sheet Tabs | Unhide… | `sheet.unhide` | guide | — |
+| Sheet Tabs | Unprotect Sheet… | `dialog:protectSheet` | guide | — |
 | Status Bar | Zoom In | `view.zoom` | guide | — |
 | Status Bar | Zoom Out | `view.zoom` | guide | — |
 | Status Bar Menu | Average | `view.statusBar` | guide | — |
@@ -1895,9 +1903,20 @@ A few controls share an engine command but have different routes:
 | Controls | Wingman | `view.wingman` | guide | — |
 | Header | Close | — | guide | — |
 | Header | New | — | guide | — |
+| Input | Allow call | — | guide | — |
+| Input | Apply edit | — | guide | — |
 | Input | Deny | — | guide | — |
+| Input | Send image | — | guide | — |
 | Input | Stop | — | guide | — |
 | Message | Copy full message | — | guide | — |
+| Project Recovery Ui | Copy unsaved chats as JSON | — | guide | — |
+| Project Recovery Ui | Reload saved chats… | — | guide | — |
+| Project Recovery Ui | Retry saving chats | — | guide | — |
+| Project Recovery Ui | Unsaved chats from other projects… | — | guide | — |
+| Project Recovery Ui / Reload saved chats… | Discard unsaved changes and reload | — | guide | — |
+| Project Recovery Ui / Unsaved chats from other projects… | Copy chats as JSON | — | guide | — |
+| Project Recovery Ui / Unsaved chats from other projects… | Discard… | — | guide | — |
+| Project Recovery Ui / Unsaved chats from other projects… / Discard… | Discard unsaved chats | — | guide | — |
 | Settings | Cancel | — | guide | — |
 | Settings | Find models | — | guide | — |
 | Settings | Open JSON | — | guide | — |
@@ -1906,10 +1925,15 @@ A few controls share an engine command but have different routes:
 | Show | Copy | — | guide | — |
 | Show | Next | — | guide | — |
 | Show | Previous | — | guide | — |
-| Show Localized | Copy | — | guide | — |
-| Show Localized | Send | — | guide | — |
-| Show Localized | Use as draft | — | guide | — |
+| Show Project | Allow selected model to receive this history | — | guide | — |
+| Show Project | Copy | — | guide | — |
+| Show Project | Send | — | guide | — |
+| Show Project | Show earlier messages | — | guide | — |
+| Show Project | Use as draft | — | guide | — |
 | Thread Menu | Threads | — | guide | — |
+| Thread Menu / Threads | Delete | — | guide | — |
+| Thread Menu / Threads | Delete project chats… | — | guide | — |
+| Thread Menu / Threads / Delete project chats… | Delete all chats | — | guide | — |
 | Transcript Controls | Thinking blocks | — | guide | — |
 | Transcript Controls | Tool details | — | guide | — |
 
@@ -2020,9 +2044,13 @@ A few controls share an engine command but have different routes:
 | Assign Dialog | The selection when the button is pressed | — | guide | — |
 | Auto Sum Menu | More Functions… | `dialog:insertFunction` | inspect | `find_functions` |
 | Comments | Delete | `review.deleteComment` | guide | — |
+| Comments | Reopen | `review.resolveComment` | direct | `resolve_comment` |
+| Comments | Resolve | `review.resolveComment` | direct | `resolve_comment` |
 | Comments | Send | — | guide | — |
 | Contributors Ui | Grab bag | — | guide | — |
 | Contributors Ui | Table | — | guide | — |
+| Contributors Ui | ▲ | — | guide | — |
+| Contributors Ui | ▼ | — | guide | — |
 | Editor | ( ) | — | guide | — |
 | Editor | Cancel | — | guide | — |
 | Editor | OK | — | guide | — |

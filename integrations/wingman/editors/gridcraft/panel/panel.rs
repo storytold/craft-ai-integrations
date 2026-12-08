@@ -39,10 +39,16 @@ pub(super) struct RibbonGuide {
     query: String,
     offset: usize,
     page: Option<serde_json::Value>,
+    language: Option<Language>,
 }
 
 impl RibbonGuide {
     pub(super) fn show(&mut self, ui: &mut Ui, l: Language) {
+        if self.language != Some(l) {
+            self.page = None;
+            self.offset = 0;
+            self.language = Some(l);
+        }
         ui.collapsing(l.tr("Ribbon guide"), |ui| {
             let Ok(sections) = super::workbook::menu::sections() else {
                 ui.label(l.tr("The ribbon guide is unavailable."));
@@ -64,7 +70,7 @@ impl RibbonGuide {
             }
             if self.page.is_none() {
                 let section = (!self.section.is_empty()).then_some(&self.section);
-                self.page = super::workbook::menu::find(&json!({"search":self.query,"section":section,"offset":self.offset})).ok();
+                self.page = super::workbook::menu::find_localized(&json!({"search":self.query,"section":section,"offset":self.offset}), l).ok();
             }
             let Some(page) = &self.page else {
                 return;
@@ -190,8 +196,14 @@ pub(crate) fn show(app: &mut SheetApp, ui: &mut Ui) {
             super::history::shortcuts(app, ui, runtime.composer());
             if runtime.show_localized(ui, app, l) {
                 app.wingman.open = false;
-                if let Some(id) = app.wingman.launcher_id {
+                if let Some(id) = app
+                    .wingman
+                    .launcher_id
+                    .filter(|id| ui.ctx().read_response(*id).is_some_and(|r| r.enabled() && r.rect.intersects(ui.ctx().content_rect())))
+                {
                     ui.memory_mut(|m| m.request_focus(id));
+                } else {
+                    ui.memory_mut(|m| m.move_focus(egui::FocusDirection::Next));
                 }
             }
         });
@@ -226,9 +238,11 @@ mod shortcut_tests {
                             w.unhandled.push(key);
                         }
                     }
-                    ui.add(egui::TextEdit::singleline(&mut w.chat).id(Composer::id()));
+                    let label = ui.label("Chat fixture");
+                    ui.add(egui::TextEdit::singleline(&mut w.chat).id(Composer::id())).labelled_by(label.id);
                 });
-                ui.add(egui::TextEdit::singleline(&mut w.other).id(other_id));
+                let label = ui.label("Other editor fixture");
+                ui.add(egui::TextEdit::singleline(&mut w.other).id(other_id)).labelled_by(label.id);
             },
             Widgets::default(),
         );

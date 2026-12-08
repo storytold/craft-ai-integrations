@@ -27,7 +27,16 @@ pub fn message_parts<'a>(text: &'a str, emit: impl FnMut(Option<&'a str>, usize,
 pub(super) fn preview_parts<'a>(text: &'a str, end: usize, mut emit: impl FnMut(Option<&'a str>, usize, &'a str, bool)) {
     let mut fence: Option<(u8, usize, &str)> = None;
     let (mut start, mut offset) = (0, 0);
-    for line in text.split_inclusive('\n') {
+    let mut lines = text.split_inclusive(['\r', '\n']).peekable();
+    while let Some(piece) = lines.next() {
+        let length = piece.len()
+            + if piece.ends_with('\r') && lines.peek() == Some(&"\n") {
+                lines.next();
+                1
+            } else {
+                0
+            };
+        let line = &text[offset..offset + length];
         if offset >= end && fence.is_none() {
             if start < end {
                 emit(None, start, &text[start..end], true);
@@ -87,5 +96,13 @@ mod tests {
         let mut seen = Vec::new();
         preview_parts(text, limit, |language, _, part, closed| seen.push((language, part, closed)));
         assert_eq!(seen, [(None, "before\n", true), (Some("rust"), "one\r\ntwo\r\n", true)]);
+    }
+
+    #[test]
+    fn carriage_return_fences_preserve_original_clipboard_bytes() {
+        let text = "before\r```rust\rone\rtwo\r```\rafter";
+        let mut seen = Vec::new();
+        preview_parts(text, text.len(), |language, _, part, closed| seen.push((language, part, closed)));
+        assert_eq!(seen, [(None, "before\r", true), (Some("rust"), "one\rtwo\r", true), (None, "after", true)]);
     }
 }

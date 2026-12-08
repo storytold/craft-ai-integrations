@@ -273,6 +273,13 @@ fn script_page(result: &Json, args: &Json) -> Result<Json, String> {
         if chars > 0 { 1 } else { 16 },
     );
     page["revision"] = revision.into();
+    if let Some(items) = page["items"].as_array_mut()
+        && let Some((index, next)) = items.iter().enumerate().find_map(|(index, item)| item.get("continue").map(|next| (index, next.clone())))
+    {
+        items.truncate(index + 1);
+        page["nextOffset"] = next["offset"].clone();
+        page["continue"] = next;
+    }
     Ok(page)
 }
 

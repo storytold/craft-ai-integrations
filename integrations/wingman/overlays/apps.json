@@ -23,13 +23,13 @@
       "base": "44e40fd606f821a810d902dae104b74cb99406e0",
       "feature": "d6f2e5c6110d74f6300b09e949af185be7dbfc5f",
       "sha256": "4ad6cfb8cf494f499a99a5b18cdb518b4338b0389db2fddd4324009de2c81b47",
-      "integration_sha256": "86d168b7bb08db44cee521a63d516333ba4ca4a8cddb55b1d2ee02722cf888ef"
+      "integration_sha256": "8782a7029707ff5b6e1df71953fc19c54970ecee1c5e1eaccd0a707efc95642c"
     },
     "pdfcraft": {
       "base": "dc3ad35f9cb282fb92bc0b36c32205bd4a61bbac",
       "feature": "bffa9c3e195e4c70e67d365cb37372afc3e2f4bb",
       "sha256": "2be6cb7a6fb2d5887133688e66b43434b773cd60b882696678239ef775351d1f",
-      "integration_sha256": "30a2dcc30c8fd9c75e170ef60b77ba2f0c8478ddf5d2e4d9623f270c5ee01ce0"
+      "integration_sha256": "e7b327661bb00a228dfaf5d859d475398f027bf1028572f099c64995ab2c2271"
     },
     "photocraft": {
       "base": "eb20381039d5db9dd15b0c31481570b66be6eb69",
@@ -41,7 +41,10 @@
       "base": "bebeea7bf9a167f884734209b27eb93403320be3",
       "feature": "7cf30c244ab0a6582142e8db47786ed66fa2024f",
       "sha256": "7f47f1ae1a85d879a61aa63c57d1e00123a34056e49e1a0e3c31a9dfc7ebc043",
-      "integration_sha256": "8f1cf3a76838dcc24a48d02e051db140aac4a7b348bc08bfc9be2225e42e83d7"
+      "integration_sha256": "8f1cf3a76838dcc24a48d02e051db140aac4a7b348bc08bfc9be2225e42e83d7",
+      "integration_assets_sha256": {
+        "docs/muz-profile.md": "b2dfd421eb285c1014d4fba199de8a20d51c6b3c168a8b51e54c2e45ddd8e0cb"
+      }
     },
     "wordcraft": {
       "base": "c658b7a3bab2cc7eca452772ea9c31be9322897b",

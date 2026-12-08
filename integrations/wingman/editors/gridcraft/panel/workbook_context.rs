@@ -195,7 +195,9 @@ fn objects(d: &DocState, sh: &Sheet, kind: &str, column: Option<&str>, search: O
 }
 
 fn cells(d: &DocState, sh: &Sheet, range: RangeRef, offset: usize) -> Json {
-    json!({"sheet":clip(&sh.name,128),"range":range.a1(),"page":page(range.iter().skip(offset).map(|c|cell_data(d,sh,c,false)),offset,256)})
+    let page = page(range.iter().skip(offset).map(|c| cell_data(d, sh, c, false)), offset, 256);
+    json!({"sheet":clip(&sh.name,128),"range":range.a1(),"truncated":page["nextOffset"].is_number(),
+        "continue":page["nextOffset"].as_u64().map(|next| json!({"tool":"read_range","arguments":{"sheet":sh.name,"range":range.a1(),"offset":next}})),"page":page})
 }
 
 pub(super) fn query(app: &SheetApp, name: &str, args: &Json) -> Result<Json, String> {

@@ -166,6 +166,9 @@ impl Host for PdfHost<'_> {
     fn load_project_conversations(&self, key: &str) -> Result<Option<Value>, String> {
         self.app.session.project_conversations(key)
     }
+    fn project_conversations_revoked(&self, key: &str) -> bool {
+        self.app.session.project_conversations_revoked(key)
+    }
     fn store_project_conversations(&mut self, key: &str, value: Value) -> Result<(), String> {
         self.app.session.set_project_conversations(key, value)
     }
@@ -264,7 +267,9 @@ impl Host for PdfHost<'_> {
         let (a, _) = TOOLS.iter().find(|(a, _)| a.id.replace('.', "_") == name).ok_or("Unknown PDF tool")?;
         a.validate(args)?;
         let (view, id) = self.app.active_ids().ok_or("No PDF is active")?;
-        if self.app.has_unsaved_typing(view) && !matches!(a.id, "pdf.overview" | "page.read" | "page.findText" | "page.comments" | "bookmark.list") {
+        if self.app.has_unsaved_typing(view)
+            && !matches!(a.id, "pdf.overview" | "pdf.attachment" | "page.read" | "page.findText" | "page.comments" | "bookmark.list")
+        {
             return Err("Finish or cancel the active PDF text edit first".into());
         }
         let doc = self.app.session.get(id).ok_or("The document closed")?;

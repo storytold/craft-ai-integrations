@@ -22,6 +22,27 @@ pub fn host(_items: TokenStream) -> TokenStream {
     expand().unwrap_or_else(|error| invocation("compile_error", &format!("Wingman source integration: {error}")))
 }
 
+/// The maintenance index must inspect the same UI sources the enabled editor compiles.
+#[proc_macro]
+pub fn editor_ui_source(_items: TokenStream) -> TokenStream {
+    let result = (|| {
+        let package = env::var_os("CARGO_MANIFEST_DIR").ok_or("Cargo did not provide the editor package directory")?;
+        let workspace = workspace_root(&PathBuf::from(package).join("Cargo.toml"))?;
+        let file = workspace.join("crates/ui-egui/src/lib.rs");
+        let (body, mut inputs) = projection::prepare(&workspace, &file)?;
+        inputs.push(file);
+        inputs.sort_unstable();
+        inputs.dedup();
+        let mut expression = String::from("{");
+        for input in inputs {
+            writeln!(expression, "const _: usize = include_bytes!({:?}).len();", source_name(&input)?).map_err(|e| e.to_string())?;
+        }
+        write!(expression, "{:?} }}", source_name(body.parent().ok_or("UI source has no directory")?)?).map_err(|e| e.to_string())?;
+        expression.parse().map_err(|e| format!("could not emit the UI source directory: {e}"))
+    })();
+    result.unwrap_or_else(|error| invocation("compile_error", &format!("Wingman UI inventory: {error}")))
+}
+
 fn expand() -> Result<TokenStream, String> {
     let file = Span::call_site().local_file().ok_or_else(|| "host! must be invoked in a local editor source file".to_owned())?;
     let file = resolve_source(&file)?;

@@ -1239,7 +1239,7 @@ index 1e861871bc6fa15618c87ee832a93bce2a207a08..ff63b25f2752610e75a37d01e11d9d97
 +        let current = app.ui.interface_scale;
 +        let text = |v: u16| if v == 100 { lang.tr("Auto").to_string() } else { format!("{v}%") };
 +        egui::ComboBox::from_id_salt("backstage_interface_size")
-+            .width(160.0)
++            .width(124.0)
 +            .selected_text(text(current))
 +            .show_ui(ui, |ui| {
 +                for v in crate::INTERFACE_SCALE_CHOICES {

@@ -35,7 +35,13 @@ fn native_sources_can_include_hidden_inputs_without_copying_checkout_state() -> 
     fs::write(src.join(".module.rs"), r#"const BYTES: &[u8] = include_bytes!(".inner");"#)?;
     fs::write(src.join(".forwarded"), r#"const LABEL: &str = include_str!(".deep");"#)?;
     fs::write(src.join(".loader"), r#"include!(".forwarded");"#)?;
-    fs::write(src.join("other.rs"), r#"macro_rules! lookup { ($p:literal) => { include_str!($p) } } const OTHER: &str = lookup!("./.other");"#)?;
+    fs::write(src.join(".macro-body"), r#"const INCLUDED: &str = include_str!(".macro-label");"#)?;
+    fs::write(src.join(".macro-label"), b"nested macro input")?;
+    fs::write(src.join(".literal-rust"), r#"const TEXT: &str = include_str!(".secret");"#)?;
+    fs::write(
+        src.join("other.rs"),
+        r#"macro_rules! lookup { ($p:literal) => { include_str!($p) } } const OTHER: &str = lookup!("./.other"); const LITERAL: &str = lookup!(".literal-rust");"#,
+    )?;
     let root = rel.join("lib.rs");
     let contents = br##"
         const LABEL: &str = include_str!(r#".build-label"#);
@@ -45,14 +51,29 @@ fn native_sources_can_include_hidden_inputs_without_copying_checkout_state() -> 
         const PRIVATE: &str = include_str!(".env.local");
         const FORWARDED_TEXT: &str = include_str!(".forwarded");
         include!(".loader");
+        macro_rules! forward { ($p:literal) => { include!($p) } }
+        forward!(".macro-body");
     "##;
     let changed = BTreeMap::from([(root, contents.to_vec())]);
     let mut entries = BTreeMap::new();
     layout(&tmp.0, rel, &changed, &BTreeSet::new(), &mut entries)?;
-    let expected: BTreeSet<_> = ["lib.rs", "other.rs", ".build-label", ".other", ".module.rs", ".inner", ".deep", ".loader", ".forwarded"]
-        .into_iter()
-        .map(|s| rel.join(s))
-        .collect();
+    let expected: BTreeSet<_> = [
+        "lib.rs",
+        "other.rs",
+        ".build-label",
+        ".other",
+        ".module.rs",
+        ".inner",
+        ".deep",
+        ".loader",
+        ".forwarded",
+        ".macro-body",
+        ".macro-label",
+        ".literal-rust",
+    ]
+    .into_iter()
+    .map(|s| rel.join(s))
+    .collect();
     assert_eq!(entries.into_keys().collect::<BTreeSet<_>>(), expected);
     Ok(())
 }

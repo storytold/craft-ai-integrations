@@ -415,6 +415,7 @@ impl Host {
         key_name: Option<&str>,
         protocol: Protocol,
         config_digest: [u8; 32],
+        credentials: bool,
     ) -> Result<Self, String> {
         if name.trim().is_empty() {
             return Err("A provider name is empty.".into());
@@ -441,9 +442,9 @@ impl Host {
             return Err(format!("The read timeout for {name} must be 1–1800 seconds."));
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let secret = key_env.as_ref().and_then(std::env::var_os);
+        let secret = credentials.then(|| key_env.as_ref().and_then(std::env::var_os)).flatten();
         #[cfg(target_arch = "wasm32")]
-        let secret = browser::credential(&name, &endpoint);
+        let secret = credentials.then(|| browser::credential(&name, &endpoint)).flatten();
         let (headers, credential_identity) = auth_snapshot(&cfg.custom_headers, secret)?;
         let url = Url::parse(&endpoint).map_err(|_| "Invalid provider endpoint.")?;
         let host = url.host_str().unwrap_or("").trim_matches(['[', ']']);
@@ -512,10 +513,14 @@ pub(super) fn catalog() -> Result<Catalog, String> {
 }
 
 pub(super) fn fixture_catalog(config: serde_json::Value) -> Catalog {
-    build_catalog(serde_json::from_value(config).unwrap()).unwrap()
+    build_catalog_inner(serde_json::from_value(config).unwrap(), false).unwrap()
 }
 
 fn build_catalog(config: Config) -> Result<Catalog, String> {
+    build_catalog_inner(config, true)
+}
+
+fn build_catalog_inner(config: Config, credentials: bool) -> Result<Catalog, String> {
     let global_profile = profile(config.agent.default_profile)?;
     let mut catalog = Catalog { hosts: Vec::new(), declared: Vec::new(), preferred: config.agent.default_model };
     let models = config.language_models;
@@ -543,7 +548,7 @@ fn build_catalog(config: Config) -> Result<Catalog, String> {
         use sha2::{Digest, Sha256};
         let digest = Sha256::digest(p.to_string().as_bytes());
         let p: Provider = serde_json::from_value(p).map_err(|_| format!("Invalid settings for provider {name}."))?;
-        let mut h = Host::from_config(name, &p, url, key, protocol, digest.into())?;
+        let mut h = Host::from_config(name, &p, url, key, protocol, digest.into(), credentials)?;
         h.template.default_profile.clone_from(&global_profile);
         for m in &p.available_models {
             catalog.declared.push(h.model(m)?);
@@ -571,6 +576,12 @@ fn build_catalog(config: Config) -> Result<Catalog, String> {
     let base_models = catalog.declared.len();
     for (name, alias) in config.wingman.agents {
         catalog.add_alias(name, alias, &global_profile, base_models)?;
+    }
+    let mut identities = BTreeSet::new();
+    for agent in &catalog.declared {
+        if !identities.insert((&agent.name, &agent.provider, &agent.model)) {
+            return Err(format!("Agent identity {} / {} / {} occurs twice; choose a distinct alias name.", agent.name, agent.provider, agent.model));
+        }
     }
     catalog.sort();
     Ok(catalog)
@@ -620,6 +631,16 @@ pub fn load() -> Result<Vec<Agent>, String> {
 #[cfg(test)]
 mod tests {
     use super::build_catalog;
+
+    #[test]
+    fn offline_catalog_never_reads_account_credentials_and_aliases_have_distinct_identities() {
+        let config = json!({"language_models":{"openai_compatible":{"fixture":{"api_url":"http://localhost:8000/v1","api_key_env":"PATH","available_models":[{"name":"demo"}]}}}});
+        let fixture = super::fixture_catalog(config.clone());
+        assert!(!fixture.declared[0].headers.contains_key(http::header::AUTHORIZATION));
+        let mut duplicate = config;
+        duplicate["wingman"] = json!({"agents":{"demo":{"provider":"fixture","model":"demo"}}});
+        assert!(super::build_catalog_inner(serde_json::from_value(duplicate).unwrap(), false).err().unwrap().contains("occurs twice"));
+    }
 
     #[test]
     fn browser_remember_does_not_persist_opaque_headers_or_process_environments() {
@@ -743,8 +764,9 @@ mod tests {
             reader.read_exact(&mut body).unwrap();
             let msg: serde_json::Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(msg["messages"].as_array().unwrap().last().unwrap()["content"], "Hello editor");
-            let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Local reply\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
-            write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sse}", sse.len())
+            let sse = ": keepalive\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"Local reply\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+            // DONE completes the application stream even without a terminal HTTP body chunk.
+            write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{sse}\r\n", sse.len())
                 .unwrap();
         });
         let config = json!({"language_models":{"openai_compatible":{"fixture":{"api_url":origin,"api_key_env":"WINGMAN_TEST_UNUSED_KEY",

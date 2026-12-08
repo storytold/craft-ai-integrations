@@ -36,6 +36,9 @@ pub(super) fn messages(input: &[Value]) -> Result<Vec<Value>, String> {
             return Err("Saved history contains an unfinished tool exchange before another message.".into());
         }
         let mut saved = json!({"role":role,"content":text(&message["content"])?});
+        if role == "assistant" && (message["_wingman_separate_reasoning"] == true || message["reasoning_content"].is_string()) {
+            saved["_wingman_separate_reasoning"] = true.into();
+        }
         if role == "tool" {
             let id = message["tool_call_id"].as_str().ok_or("Saved tool receipt has no call id.")?;
             if waiting.remove(id).is_none() {
@@ -53,6 +56,9 @@ pub(super) fn messages(input: &[Value]) -> Result<Vec<Value>, String> {
                 }
                 let name = call["function"]["name"].as_str().ok_or("Saved tool call has no name.")?;
                 let arguments = call["function"]["arguments"].as_str().ok_or("Saved tool call has no arguments.")?;
+                if !serde_json::from_str::<Value>(arguments).is_ok_and(|v| v.is_object()) {
+                    return Err("Saved tool arguments are not a JSON object.".into());
+                }
                 waiting.insert(id.to_owned(), ());
                 kept.push(json!({"id":id,"type":"function","function":{"name":name,"arguments":arguments}}));
             }

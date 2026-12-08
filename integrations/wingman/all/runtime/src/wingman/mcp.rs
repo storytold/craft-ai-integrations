@@ -257,7 +257,9 @@ impl Hub {
                                             ui.weak(l.tr("No matching tools."));
                                         }
                                     });
-                                    let clicked = ui.add_enabled(live.conn.catalog.is_none(), egui::Button::new(l.tr("Refresh tools"))).clicked();
+                                    let clicked = ui
+                                        .add_enabled(can_connect && live.conn.catalog.is_none(), egui::Button::new(l.tr("Refresh tools")))
+                                        .clicked();
                                     if clicked {
                                         ui.close();
                                     }

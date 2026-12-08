@@ -1,12 +1,22 @@
-use super::super::{Host, Wingman};
+use super::super::{Composer, Host, Thread, Wingman};
 use serde_json::Value;
+use std::collections::VecDeque;
 
 #[derive(Default)]
 pub(crate) struct Binding {
     key: Option<String>,
     stamp: Option<Stamp>,
     blocked: bool,
+    delete_all: bool,
+    versions: super::merge::Versions,
     pub(crate) failure: Option<String>,
+}
+
+pub(crate) struct Recovery {
+    pub(super) thread: Thread,
+    pub(super) archives: VecDeque<Thread>,
+    pub(super) composer: Composer,
+    pub(super) binding: Binding,
 }
 
 impl Binding {
@@ -53,8 +63,24 @@ impl<S: Default> Wingman<S> {
         // A full or read-only document must not rebuild a large snapshot on every repaint.
         self.project_binding.stamp = Some(stamp);
         let value = if self.project_is_empty() { Value::Null } else { self.project_snapshot()? };
-        host.store_project_conversations(&key, value)?;
+        let merged = if self.project_binding.delete_all && value.is_null() {
+            Value::Null
+        } else {
+            let remote = host.load_project_conversations(&key)?.unwrap_or(Value::Null);
+            super::merge::reconcile(value.clone(), &remote, &self.project_binding.versions)?
+        };
+        if value != merged && !merged.is_null() {
+            let project = super::merge::read(&merged)?;
+            self.thread.id = std::cell::OnceCell::from(project.current.id);
+            self.archives = project.archives.into_iter().map(|t| t.restore(&self.agents)).collect::<Result<_, _>>()?;
+            self.history_revision = self.history_revision.wrapping_add(1);
+        }
+        let versions = super::merge::versions(&merged)?;
+        host.store_project_conversations(&key, merged)?;
+        self.project_binding.versions = versions;
+        self.project_binding.stamp = Some(self.project_stamp());
         self.project_binding.failure = None;
+        self.project_binding.delete_all = false;
         Ok(())
     }
 
@@ -66,28 +92,56 @@ impl<S: Default> Wingman<S> {
 
     /// Run even for a hidden pane. Conversation data belongs to the document, not its paint cycle.
     pub fn sync_project(&mut self, host: &mut impl Host<S>) {
+        self.unsaved_projects.retain(|key, _| !host.project_conversations_revoked(key));
         let key = host.project_key();
         if key != self.project_binding.key {
+            let revoked = self.project_binding.key.as_ref().is_some_and(|key| host.project_conversations_revoked(key));
             self.close();
             // The host may still own the previous project in another tab. Never write to the
             // new active document using the previous conversation's identity.
-            let _ = self.flush_project(host);
-            self.thread = Default::default();
-            self.archives.clear();
-            self.composer = Default::default();
+            if !revoked && let Err(error) = self.flush_project(host) {
+                self.project_binding.failure = Some(error);
+            }
+            let previous = Recovery {
+                thread: std::mem::take(&mut self.thread),
+                archives: std::mem::take(&mut self.archives),
+                composer: std::mem::take(&mut self.composer),
+                binding: std::mem::take(&mut self.project_binding),
+            };
+            if !revoked
+                && previous.binding.failure.is_some()
+                && (previous.thread.has_content()
+                    || !previous.archives.is_empty()
+                    || !previous.composer.text.is_empty()
+                    || previous.binding.delete_all)
+                && let Some(key) = &previous.binding.key
+            {
+                self.unsaved_projects.insert(key.clone(), previous);
+            }
             self.project_loaded = false;
             self.project_binding = Binding { key: key.clone(), ..Default::default() };
-            if let Some(key) = &key {
-                let loaded = host
-                    .load_project_conversations(key)
-                    .and_then(|value| value.filter(|v| !v.is_null()).map_or(Ok(()), |value| self.restore_project(&value)));
+            if let Some(recovered) = key.as_ref().and_then(|key| self.unsaved_projects.remove(key)) {
+                self.thread = recovered.thread;
+                self.archives = recovered.archives;
+                self.composer = recovered.composer;
+                self.project_binding = recovered.binding;
+                self.project_loaded = true;
+                self.project_binding.stamp = None;
+            } else if let Some(key) = &key {
+                let loaded = host.load_project_conversations(key).and_then(|value| {
+                    value.filter(|v| !v.is_null()).map_or(Ok(()), |value| {
+                        self.restore_project(&value)?;
+                        self.project_binding.versions = super::merge::versions(&value)?;
+                        Ok(())
+                    })
+                });
                 if let Err(error) = loaded {
                     // Keep malformed or future-format metadata intact, never replace it with an empty chat.
                     self.project_binding.blocked = true;
                     self.project_binding.failure = Some(error);
                 }
+                self.project_binding.stamp = Some(self.project_stamp());
             }
-            self.project_binding.stamp = Some(self.project_stamp());
         }
         if let Err(error) = self.flush_project(host) {
             self.project_binding.failure = Some(error);
@@ -102,6 +156,7 @@ impl<S: Default> Wingman<S> {
         self.history_revision = self.history_revision.wrapping_add(1);
         self.composer.request_focus();
         self.project_binding.blocked = false;
+        self.project_binding.delete_all = true;
         self.project_binding.stamp = None;
     }
 }

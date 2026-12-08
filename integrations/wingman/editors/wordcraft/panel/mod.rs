@@ -125,6 +125,7 @@ const COMMANDS: &[Action] = &[
     Action::new("table.selectColumn", "Tables", true, ""),
     Action::new("table.selectRow", "Tables", true, ""),
     Action::new("document.readBlocks", "Document", false, "start?:index limit?:index"),
+    Action::new("document.readBlockText", "Document", false, "start:index charOffset?:index"),
     Action::new("document.searchBody", "Document", false, "text:text start?:index"),
     Action::new("document.comments", "Review", false, "start?:index"),
     Action::new("edit.find", "Navigation", true, "text:text"),
@@ -164,7 +165,12 @@ fn custom_description(id: &str) -> Option<&'static str> {
         "picture.useAttachment" => Some(
             "Use the attached picture: insert at selection, replace selected picture, or background (fill: frame or tile); insert optionally accepts width in points and alt text.",
         ),
-        "document.readBlocks" => Some("Read body paragraphs or table rows at zero-based block indices. Up to 32 blocks; use next to page."),
+        "document.readBlocks" => Some(
+            "Read body paragraphs or tables at zero-based block indices. Up to 32 blocks; use next to page. Truncated blocks expose document_readBlockText continuation.",
+        ),
+        "document.readBlockText" => Some(
+            "Continue the text of one body block at start, using its Unicode charOffset. Includes all nested table text; nextChar resumes without skipping omitted content.",
+        ),
         "document.searchBody" => {
             Some("Find literal text in paragraphs or nested table cells, ignoring case. Results include body block indices. Resume at next.")
         }
@@ -173,44 +179,6 @@ fn custom_description(id: &str) -> Option<&'static str> {
             "Delete a comment and its replies by id, all resolved threads (resolved:true), or every comment (all:true). Choose exactly one scope.",
         ),
         _ => None,
-    }
-}
-
-fn block_text(b: &Block, text: &mut String, budget: usize) {
-    if text.len() >= budget {
-        return;
-    }
-    match b {
-        Block::Para(p) => {
-            let plain = p.plain_text();
-            let remaining = budget.saturating_sub(text.len());
-            let mut end = plain.len().min(remaining);
-            while !plain.is_char_boundary(end) {
-                end -= 1;
-            }
-            text.push_str(&plain[..end]);
-        }
-        Block::Table(t) => {
-            for row in &t.rows {
-                for cell in &row.cells {
-                    for child in &cell.blocks {
-                        block_text(child, text, budget);
-                        if text.len() == budget {
-                            return;
-                        }
-                        text.push(' ');
-                    }
-                    if text.len() == budget {
-                        return;
-                    }
-                    text.push('\t');
-                }
-                if text.len() == budget {
-                    return;
-                }
-                text.push('\n');
-            }
-        }
     }
 }
 
@@ -243,23 +211,77 @@ fn excerpt(block: &Block, query: &regex::Regex, path: &mut Vec<usize>) -> Option
 
 fn block_page(blocks: &Blocks, start: usize, count: usize, query: Option<&regex::Regex>) -> Value {
     let mut found = Vec::new();
+    let mut bytes = 0;
     let mut next = start.min(blocks.len());
     for (i, b) in blocks.iter().enumerate().skip(start).take(256) {
+        let before = found.len();
         next = i + 1;
         if let Some(query) = query {
             if let Some(hit) = excerpt(b, query, &mut vec![i]) {
                 found.push(hit)
             }
         } else {
-            let mut text = String::new();
-            block_text(b, &mut text, 2048);
-            found.push(json!({"block":i,"kind":if b.as_para().is_some() {"paragraph"} else {"table"},"text":text}));
+            found.push(block_slice(b, i, 0));
+        }
+        if let Some(item) = found.last().filter(|_| found.len() > before) {
+            let cost = item.to_string().len();
+            if bytes + cost > 24 * 1024 && found.len() > 1 {
+                found.pop();
+                next = i;
+                break;
+            }
+            bytes += cost;
         }
         if found.len() >= count {
             break;
         }
     }
     json!({"blocks":found,"next":(next<blocks.len()).then_some(next),"total":blocks.len()})
+}
+
+fn block_slice(block: &Block, index: usize, offset: usize) -> Value {
+    fn append(text: &str, out: &mut String, skip: &mut usize) -> bool {
+        for ch in text.chars() {
+            if *skip > 0 {
+                *skip -= 1;
+                continue;
+            }
+            if out.len() + ch.len_utf8() > 2048 {
+                return false;
+            }
+            out.push(ch);
+        }
+        true
+    }
+    fn walk(block: &Block, out: &mut String, skip: &mut usize) -> bool {
+        match block {
+            Block::Para(p) => append(&p.plain_text(), out, skip),
+            Block::Table(table) => {
+                for row in &table.rows {
+                    for cell in &row.cells {
+                        for child in &cell.blocks {
+                            if !walk(child, out, skip) || !append(" ", out, skip) {
+                                return false;
+                            }
+                        }
+                        if !append("\t", out, skip) {
+                            return false;
+                        }
+                    }
+                    if !append("\n", out, skip) {
+                        return false;
+                    }
+                }
+                true
+            }
+        }
+    }
+    let mut text = String::new();
+    let mut skip = offset;
+    let complete = walk(block, &mut text, &mut skip);
+    let next = (!complete).then_some(offset + text.chars().count());
+    json!({"block":index,"kind":if block.as_para().is_some(){"paragraph"}else{"table"},"text":text,"truncated":!complete,
+        "nextChar":next,"continue":next.map(|n|json!({"tool":"document_readBlockText","arguments":{"start":index,"charOffset":n}}))})
 }
 
 impl Host for WordApp {
@@ -353,7 +375,7 @@ impl Host for WordApp {
         }
         let a = Action::find(COMMANDS, name)?;
         a.validate(args)?;
-        let start = args["start"].as_u64().unwrap_or(0) as usize;
+        let start = usize::try_from(args["start"].as_u64().unwrap_or(0)).map_err(|_| "Block index exceeds this platform's range")?;
         match a.id {
             "review.wordCount" => Ok(wordcraft_engine::cmd::review::word_count_snapshot(&mut self.session)),
             "format.state" => Ok(wordcraft_engine::cmd::format::state(&self.session)),
@@ -379,6 +401,12 @@ impl Host for WordApp {
                 r
             }
             "document.readBlocks" => Ok(block_page(&self.session.doc.body, start, args["limit"].as_u64().unwrap_or(12).clamp(1, 32) as usize, None)),
+            "document.readBlockText" => {
+                let block = self.session.doc.body.get(start).ok_or("No such body block")?;
+                let offset =
+                    usize::try_from(args["charOffset"].as_u64().unwrap_or(0)).map_err(|_| "Character offset exceeds this platform's range")?;
+                Ok(block_slice(block, start, offset))
+            }
             "document.searchBody" => {
                 let q = args["text"].as_str().unwrap_or("");
                 if q.is_empty() {

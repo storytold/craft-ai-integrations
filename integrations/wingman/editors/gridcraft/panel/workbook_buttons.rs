@@ -292,11 +292,13 @@ mod tests {
         let sheet = app.session.active().unwrap().wb.active().unwrap().name.clone();
         let vals = json!({"sheet":sheet,"range":"A1:B2","values":[["city","pop"],["Oslo",100]]});
         execute(&mut app, "set_values", &vals, true).unwrap();
+        execute(&mut app, "set_cell", &json!({"sheet":sheet,"cell":"A3","input":"mine"}), true).unwrap();
         execute(&mut app, "create_table", &json!({"sheet":sheet,"range":"A1:B2","name":"Cities","header":true}), true).unwrap();
         let mut arg = json!({"sheet":sheet,"table":"Cities","on":true});
-        execute(&mut app, "set_cell", &json!({"sheet":sheet,"cell":"A3","input":"mine"}), true).unwrap();
+        assert_eq!(execute(&mut app, "inspect_table", &json!({"sheet":sheet,"table":"Cities"}), false).unwrap()["range"], "A1:B2");
         assert!(execute(&mut app, "table_totals", &arg, true).is_err());
-        app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(execute(&mut app, "inspect_cell", &json!({"sheet":sheet,"cell":"A3"}), false).unwrap()["value"], "mine");
+        execute(&mut app, "clear_contents", &json!({"sheet":sheet,"range":"A3"}), true).unwrap();
         execute(&mut app, "table_totals", &arg, true).unwrap();
         execute(&mut app, "set_cell", &json!({"sheet":sheet,"cell":"B3","input":"=1+1"}), true).unwrap();
         arg["on"] = json!(false);

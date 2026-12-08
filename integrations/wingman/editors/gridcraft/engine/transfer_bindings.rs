@@ -14,30 +14,76 @@ impl Names<'_> {
         if depth > 64 {
             return Err(bad(TRANSFER, "A defined name is nested too deeply to verify its binding."));
         }
-        let mut result = Ok(());
-        e.walk(&mut |e| {
-            if result.is_err() {
-                return;
-            }
-            result = match e {
-                Expr::Name(n) => self.name(n, from, to, depth),
-                Expr::Call(n, _) if from != to && (n.eq_ignore_ascii_case("INDIRECT") || n.eq_ignore_ascii_case("SHEET")) => {
-                    Err(bad(TRANSFER, "This formula resolves its worksheet at evaluation time; it cannot safely move between sheets."))
+        struct Scope<'a> {
+            name: &'a str,
+            outer: Option<std::rc::Rc<Scope<'a>>>,
+        }
+        let mut pending = vec![(e, None::<std::rc::Rc<Scope<'_>>>)];
+        while let Some((e, scope)) = pending.pop() {
+            let bound = |name: &str| {
+                let mut at = scope.as_deref();
+                while let Some(binding) = at {
+                    if gridcraft_formula::same_name(binding.name, name) {
+                        return true;
+                    }
+                    at = binding.outer.as_deref();
                 }
-                Expr::Call(n, _) => self.name(n, from, to, depth), // named LAMBDAs resolve in the same scope
+                false
+            };
+            match e {
+                Expr::Call(name, args) if name == "LET" && args.len() >= 3 && args.len() % 2 == 1 => {
+                    let mut scope = scope;
+                    for [name, value] in args[..args.len() - 1].as_chunks::<2>().0 {
+                        pending.push((value, scope.clone()));
+                        if let Expr::Name(name) = name {
+                            scope = Some(std::rc::Rc::new(Scope { name, outer: scope }));
+                        }
+                    }
+                    pending.push((&args[args.len() - 1], scope));
+                    continue;
+                }
+                Expr::Call(name, args) if name == "LAMBDA" && !args.is_empty() => {
+                    let mut scope = scope;
+                    for arg in &args[..args.len() - 1] {
+                        if let Expr::Name(name) = arg {
+                            scope = Some(std::rc::Rc::new(Scope { name, outer: scope }));
+                        }
+                    }
+                    pending.push((&args[args.len() - 1], scope));
+                    continue;
+                }
+                Expr::Name(n) if !bound(n) => self.name(n, from, to, depth)?,
+                Expr::Call(n, _) if from != to && (n.eq_ignore_ascii_case("INDIRECT") || n.eq_ignore_ascii_case("SHEET")) => {
+                    return Err(bad(TRANSFER, "This formula resolves its worksheet at evaluation time; it cannot safely move between sheets."));
+                }
+                Expr::Call(n, _) if !bound(n) => self.name(n, from, to, depth)?,
                 Expr::Struct(s) if s.table.is_empty() || s.specifiers.contains(&StructItem::ThisRow) && self.shifted => {
-                    Err(bad(TRANSFER, "This structured reference depends on the formula's table or row."))
+                    return Err(bad(TRANSFER, "This structured reference depends on the formula's table or row."));
                 }
                 Expr::Ref(r)
                     if definition
                         && ((from != to && r.sheet == SheetSel::Current) || (self.shifted && gridcraft_formula::adjust::has_relative_refs(e))) =>
                 {
-                    Err(bad(TRANSFER, "A defined name's reference is relative to its caller's sheet or cell."))
+                    return Err(bad(TRANSFER, "A defined name's reference is relative to its caller's sheet or cell."));
                 }
-                _ => Ok(()),
-            };
-        });
-        result
+                _ => {}
+            }
+            match e {
+                Expr::Array(rows) => pending.extend(rows.iter().flatten().rev().map(|e| (e, scope.clone()))),
+                Expr::Unary(_, e) | Expr::Paren(e) => pending.push((e, scope)),
+                Expr::Binary(_, a, b) => {
+                    pending.push((b, scope.clone()));
+                    pending.push((a, scope));
+                }
+                Expr::Call(_, args) => pending.extend(args.iter().rev().map(|e| (e, scope.clone()))),
+                Expr::Invoke(callee, args) => {
+                    pending.extend(args.iter().rev().map(|e| (e, scope.clone())));
+                    pending.push((callee, scope));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
     fn name(&mut self, n: &str, from: usize, to: usize, depth: usize) -> Result<()> {
         // Mirrors calc::eval::name: qualified names resolve on the named sheet, but a

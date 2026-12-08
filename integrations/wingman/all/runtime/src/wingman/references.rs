@@ -15,11 +15,21 @@ pub fn reference_tokens(text: &str, mut visit: impl FnMut(Range<usize>)) {
         return;
     }
     let ranges = markdown_code_ranges(text);
+    let mut links = Vec::new();
+    let mut labels = Vec::new();
+    for (event, range) in Parser::new(text).into_offset_iter() {
+        match event {
+            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => links.push(range),
+            Event::Text(_) => labels.push(range),
+            _ => {}
+        }
+    }
     let mut code = ranges.iter().peekable();
     for (at, _) in text.match_indices('@') {
         while code.next_if(|range| range.end <= at).is_some() {}
         if code.peek().is_some_and(|r| r.contains(&at))
-            || !text[..at].chars().next_back().is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '`'))
+            || links.iter().any(|r| r.contains(&at)) && !labels.iter().any(|r| r.contains(&at))
+            || !text[..at].chars().next_back().is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{' | '`' | '"' | '\'' | '“' | '‘'))
         {
             continue;
         }
@@ -47,5 +57,13 @@ mod tests {
         let mut found = Vec::new();
         super::reference_tokens(text, |range| found.push(&text[range]));
         assert_eq!(found, ["@selection"]);
+    }
+
+    #[test]
+    fn link_destinations_do_not_attach_context_but_visible_labels_can() {
+        let text = "[open](@selection) [@document](https://example.org) ![photo](@image)";
+        let mut found = Vec::new();
+        super::reference_tokens(text, |r| found.push(&text[r]));
+        assert_eq!(found, ["@document"]);
     }
 }

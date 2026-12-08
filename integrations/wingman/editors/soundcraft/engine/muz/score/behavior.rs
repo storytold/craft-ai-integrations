@@ -17,6 +17,18 @@ fn events(track: &Voice) -> Vec<(i64, i64, u8, u8)> {
 }
 
 #[test]
+fn rational_boundaries_are_checked_before_float_rounding_and_min_integer_is_lexable() {
+    let base = r#"song({tracks:[track("v", note(60,1b), synth("glass-lead"))]})"#;
+    assert!(compile(&format!("let min = -9223372036854775808; {base}")).is_ok());
+    assert!(compile(&format!("let n = 9223372036854775808; {base}")).is_err());
+    assert!(compile(&format!("let n = -9223372036854775808 - 1; {base}")).is_err());
+    let tempo = base.replacen("tracks:", "tempo:1000000000000000001/1000000000000000,tracks:", 1);
+    assert!(compile(&tempo).unwrap_err().contains("tempo outside"));
+    let velocity = base.replace("note(60,1b)", "note(60,1b).velocity(1000000000000000001/1000000000000000000)");
+    assert!(compile(&velocity).unwrap_err().contains("velocity outside"));
+}
+
+#[test]
 fn zero_gain_is_a_rest_but_positive_gain_still_sounds() {
     let score = compile(r#"song({tracks:[track("v", seq([note(60,1b).gain(0), note(61,1b).velocity(0.001)]), synth("glass-lead"))]})"#).unwrap();
     assert_eq!(score.tracks[0].span, 1920);

@@ -73,7 +73,7 @@ pub(super) fn shortcuts(app: &mut SheetApp, ui: &Ui, composer: &craft_ai_agents:
     let cmd = ctx.input_mut(|i| {
         if i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::COMMAND, Key::Y) {
             Some("edit.redo")
-        } else if i.consume_key(Modifiers::COMMAND, Key::Z) {
+        } else if !i.modifiers.shift && i.consume_key(Modifiers::COMMAND, Key::Z) {
             Some("edit.undo")
         } else {
             None

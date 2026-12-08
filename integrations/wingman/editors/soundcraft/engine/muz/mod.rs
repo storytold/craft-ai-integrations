@@ -236,7 +236,10 @@ fn update(e: &mut Engine, p: &Value, src: &str, score: &Score) -> Result<Value> 
     }
     let length = end - c.start;
     if length < c.length
-        && (c.gain_env.iter().any(|point| point.0 > length) || c.sync_point > length || c.fade_in.len > length || c.fade_out.len > length)
+        && (c.gain_env.iter().any(|point| point.0 > length)
+            || c.sync_point != 0 && c.sync_point >= length
+            || c.fade_in.len > length
+            || c.fade_out.len > length)
     {
         return Err(bad(APPLY, "new clip span would truncate clip automation, fades, or its sync point"));
     }

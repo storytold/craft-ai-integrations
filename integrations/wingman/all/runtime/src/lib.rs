@@ -11,7 +11,7 @@ pub mod dock;
 pub mod markdown;
 pub mod project_data;
 pub use craft_wingman_hosts::bind;
-pub use craft_wingman_source::host;
+pub use craft_wingman_source::{editor_ui_source, host};
 #[cfg(feature = "panel")]
 mod wingman;
 #[cfg(all(feature = "panel", not(target_arch = "wasm32")))]

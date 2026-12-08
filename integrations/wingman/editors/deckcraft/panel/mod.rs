@@ -6,6 +6,14 @@ use crate::SlideApp;
 use craft_ai_agents::wingman::{Host, Tool, commands::Action};
 use serde_json::{Value, json};
 
+#[derive(Clone, Copy)]
+struct Labels;
+impl craft_ai_agents::wingman::Labels for Labels {
+    fn tr<'a>(self, text: &'a str) -> &'a str {
+        crate::i18n::t(text)
+    }
+}
+
 mod catalog;
 mod picture;
 pub(crate) use picture::Picture;
@@ -29,11 +37,11 @@ impl SlideApp {
         let fill = crate::theme::Tokens::get(ui.ctx()).card;
         if craft_ai_agents::wingman::dock::right(ui, "wingman-pane", 160.0, fill, launcher, |ui| {
             if crate::dialogs::modal_open(ui.ctx()) || self.palette_open || self.opening.is_some() {
-                ui.weak("Wingman will resume when you return to the presentation.");
+                ui.weak(tl!("Wingman will resume when you return to the presentation."));
                 return false;
             }
             self.picture_bar(ui);
-            wingman.show(ui, self)
+            wingman.show_localized(ui, self, Labels)
         }) {
             self.wingman_open = false;
         }
@@ -104,8 +112,11 @@ impl Host for SlideApp {
             }
             "slide" => {
                 let slide = selected?;
-                Some(json!({"index":d.selection.slide,"title":slide.title(),"notes":slide.notes_text().chars().take(4096).collect::<String>(),
-                "shapes":slide.shapes.iter().take(128).map(|s| json!({"id":s.id,"name":s.name})).collect::<Vec<_>>()}))
+                let notes = slide.notes_text();
+                Some(json!({"index":d.selection.slide,"title":slide.title(),"notes":notes.chars().take(4096).collect::<String>(),
+                "notesTruncated":notes.chars().count()>4096,"shapeCount":slide.shapes.len(),"shapesTruncated":slide.shapes.len()>128,
+                "shapes":slide.shapes.iter().take(128).map(|s| json!({"id":s.id,"name":s.name})).collect::<Vec<_>>(),
+                "more":"Use slide.inspect and shape.inspect for complete slide and shape details."}))
             }
             "selection" => {
                 selected.map(|_| json!({"slide":d.selection.slide,"shapes":d.selection.shapes,"text":d.selection.text,"cells":d.selection.cells}))

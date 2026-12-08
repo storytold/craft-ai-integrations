@@ -12,7 +12,7 @@ struct Attached {
 #[derive(Default)]
 pub(crate) struct Attachments {
     file: Slot<DocId, Attached>,
-    reading: Option<mpsc::Receiver<Loaded>>,
+    reading: Option<(DocId, mpsc::Receiver<Loaded>)>,
     picker_generation: u64,
 }
 impl Attachments {
@@ -35,8 +35,12 @@ impl Attachments {
     }
     #[cfg(not(target_arch = "wasm32"))]
     fn read(path: &std::path::Path, id: DocId) -> Loaded {
-        let bytes =
-            craft_ai_agents::wingman::attachments::read_selected(path, LIMIT, "Choose a regular PDF or image up to 64 MiB.", "Attachment exceeds 64 MiB.")?;
+        let bytes = craft_ai_agents::wingman::attachments::read_selected(
+            path,
+            LIMIT,
+            "Choose a regular PDF or image up to 64 MiB.",
+            "Attachment exceeds 64 MiB.",
+        )?;
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         Self::from_bytes(name, bytes, id)
     }
@@ -61,7 +65,10 @@ impl PdfCraftApp {
             return;
         };
         self.wingman_files.file.follow(id);
-        if let Some(rx) = &self.wingman_files.reading {
+        if self.wingman_files.reading.as_ref().is_some_and(|(owner, _)| *owner != id) {
+            self.wingman_files.reading = None;
+        }
+        if let Some((_, rx)) = &self.wingman_files.reading {
             let result = match rx.try_recv() {
                 Ok(v) => Some(v),
                 Err(mpsc::TryRecvError::Empty) => None,
@@ -84,7 +91,7 @@ impl PdfCraftApp {
                 let generation = self.wingman_files.next_picker();
                 self.pick_file(request, self.pick_target(Some(id)), move |app, _ctx, picked| {
                     use craft::host::Picked;
-                    if app.wingman_files.picker_generation != generation {
+                    if app.wingman_files.picker_generation != generation || app.active_ids().map(|(_, owner)| owner) != Some(id) {
                         return;
                     }
                     let path = match picked {
@@ -119,7 +126,7 @@ impl PdfCraftApp {
                             let _ = tx.send(Attachments::read(&path, id));
                             ctx.request_repaint_of(viewport);
                         }) {
-                            Ok(_) => app.wingman_files.reading = Some(rx),
+                            Ok(_) => app.wingman_files.reading = Some((id, rx)),
                             Err(e) => app.notify(e.to_string()),
                         }
                     }

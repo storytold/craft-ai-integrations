@@ -164,6 +164,7 @@ impl<S: Default> Wingman<S> {
                 self.close();
                 self.thread = Default::default();
                 self.composer.text.clear();
+                self.history_revision = self.history_revision.wrapping_add(1);
                 return Ok(());
             }
             "/settings" => {
