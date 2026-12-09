@@ -84,7 +84,7 @@ pub(super) fn reconcile(local: Value, remote: &Value, base: &Versions) -> Result
     if &remote_versions == base {
         return Ok(local);
     }
-    if remote_versions.threads == base.threads && remote_versions.current != base.current {
+    if remote_versions.current != base.current && base.contains(&remote_versions.current) {
         return Err("Another window selected a different saved chat. Your conversation is retained; reload saved chats before saving.".into());
     }
     if local.is_null() {

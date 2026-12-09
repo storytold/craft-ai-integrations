@@ -17,20 +17,23 @@ struct Grid {
     cells: usize,
     /// Cells in the widest row so far.
     widest: usize,
+    populated: bool,
+    cd: bool,
 }
 
 impl Grid {
-    fn new() -> Grid {
-        Grid { rows: 0, cells: 1, widest: 0 }
+    fn new(cd: bool) -> Grid {
+        Grid { rows: 0, cells: 1, widest: 0, populated: false, cd }
     }
     fn end_row(&mut self) {
         self.widest = self.widest.max(self.cells);
         self.rows += 1;
         self.cells = 1;
+        self.populated = false;
     }
     /// The padded grid RaTeX lays out and `to_omml` writes: every row as wide as the widest.
     fn padded_cells(&self) -> usize {
-        (self.rows + 1).saturating_mul(self.widest.max(self.cells))
+        (self.rows + usize::from(self.populated || self.rows == 0)).saturating_mul(self.widest.max(self.cells))
     }
 }
 
@@ -50,6 +53,12 @@ pub(super) fn check_caps(latex: &str) -> Result<(), MathError> {
     let mut cells_total = 0usize;
     let mut chars = latex.char_indices().peekable();
     while let Some((i, c)) = chars.next() {
+        if !c.is_whitespace()
+            && !matches!(c, '\\' | '%')
+            && let Some(g) = grids.last_mut()
+        {
+            g.populated = true;
+        }
         let open = match c {
             '\\' => {
                 // A control word (letters and `@`, as RaTeX's lexer reads it), or an escaped
@@ -65,15 +74,23 @@ pub(super) fn check_caps(latex: &str) -> Result<(), MathError> {
                 }
                 if word.is_empty() {
                     if let Some((_, n)) = chars.next()
-                        && n == '\\'
                         && let Some(g) = grids.last_mut()
                     {
-                        g.end_row();
+                        if n == '\\' {
+                            g.end_row();
+                        } else {
+                            g.populated = true;
+                        }
                     }
                     continue;
                 }
                 if MACRO_DEFINERS.contains(&word.as_str()) {
                     return Err(MathError::new("Macro definitions are not supported in equations.", Some(i..i + 1 + word.len())));
+                }
+                if !matches!(word.as_str(), "cr" | "newline" | "end")
+                    && let Some(g) = grids.last_mut()
+                {
+                    g.populated = true;
                 }
                 match word.as_str() {
                     "verb" => {
@@ -107,7 +124,7 @@ pub(super) fn check_caps(latex: &str) -> Result<(), MathError> {
                                 Some(i..i + 6),
                             ));
                         }
-                        grids.push(Grid::new());
+                        grids.push(Grid::new(environment_prefix(latex.get(i + 6..).unwrap_or_default()).starts_with("{CD}")));
                         Some(true)
                     }
                     "end" => {
@@ -127,7 +144,7 @@ pub(super) fn check_caps(latex: &str) -> Result<(), MathError> {
             '&' | '@' => {
                 // `@` makes an arrow cell and an empty cell beside it in a `CD` diagram.
                 if let Some(g) = grids.last_mut() {
-                    g.cells += if c == '@' { 2 } else { 1 };
+                    g.cells += if c == '@' { usize::from(g.cd) * 2 } else { 1 };
                 }
                 None
             }
@@ -177,6 +194,27 @@ const MAX_ALIGNAT_PAIRS: usize = 50;
 /// RaTeX reads the environment name and the count through its lexer, which drops comments and
 /// spaces, so they are dropped here too before the two groups are compared.
 fn alignat_columns(rest: &str) -> Option<usize> {
+    let kept = environment_prefix(rest);
+    let group = kept.strip_prefix('{')?;
+    let Some((name, after)) = group.split_once('}') else {
+        return Some(usize::MAX);
+    };
+    if name.contains(['\\', '{']) {
+        return Some(usize::MAX);
+    }
+    if !matches!(name, "alignat" | "alignat*" | "alignedat") {
+        return None;
+    }
+    let Some(digits) = after.strip_prefix('{').and_then(|a| a.split_once('}')).map(|(d, _)| d) else {
+        return Some(usize::MAX);
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(usize::MAX);
+    }
+    Some(digits.parse().unwrap_or(usize::MAX))
+}
+
+fn environment_prefix(rest: &str) -> String {
     // Enough for the longest name and any count that fits `usize`; a longer count is refused.
     const WINDOW: usize = 64;
     let mut kept = String::new();
@@ -195,28 +233,26 @@ fn alignat_columns(rest: &str) -> Option<usize> {
             Some(c) => kept.push(c),
         }
     }
-    let group = kept.strip_prefix('{')?;
-    // A name that does not close inside the window cannot be read, so it is refused.
-    let Some((name, after)) = group.split_once('}') else {
-        return Some(usize::MAX);
-    };
-    // A computed name (`align\@char{97}t` reads as `alignat`) cannot be resolved here: refused
-    // too. Every real environment name is letters, optionally with a trailing `*`.
-    if name.contains(['\\', '{']) {
-        return Some(usize::MAX);
-    }
-    if !matches!(name, "alignat" | "alignat*" | "alignedat") {
-        return None;
-    }
-    let Some(digits) = after.strip_prefix('{').and_then(|a| a.split_once('}')).map(|(d, _)| d) else {
-        return Some(usize::MAX);
-    };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return Some(usize::MAX);
-    }
-    Some(digits.parse().unwrap_or(usize::MAX))
+    kept
 }
 
 fn too_many_cells(span: Range<usize>) -> MathError {
     MathError::new(format!("An equation can have at most {MAX_CELLS} matrix cells (rows times the widest row)."), Some(span))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trailing_empty_rows_and_literal_at_signs_do_not_inflate_matrices() {
+        let first = std::iter::repeat_n("x", 50).collect::<Vec<_>>().join("&");
+        let rows = std::iter::once(first).chain(std::iter::repeat_n("x".to_owned(), 49)).collect::<Vec<_>>().join("\\\\");
+        assert!(check_caps(&format!("\\begin{{matrix}}{rows}\\\\ \\end{{matrix}}")).is_ok());
+        assert!(check_caps(&format!("\\begin{{matrix}}{rows}\\\\x\\end{{matrix}}")).is_err());
+        let row = std::iter::repeat_n("@", 30).collect::<Vec<_>>().join("&");
+        let rows = std::iter::repeat_n(row, 30).collect::<Vec<_>>().join("\\\\");
+        assert!(check_caps(&format!("\\begin{{matrix}}{rows}\\end{{matrix}}")).is_ok());
+        assert!(check_caps(&format!("\\begin{{CD}}{rows}\\end{{CD}}")).is_err());
+    }
 }

@@ -3,6 +3,9 @@ use serde_json::json;
 
 #[path = "tests/recovery.rs"]
 mod recovery;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "tests/sidecar.rs"]
+mod sidecar;
 
 #[test]
 fn project_round_trip_keeps_all_threads_drafts_and_earlier_transcript_without_permissions() {
@@ -307,9 +310,19 @@ struct Projects {
     failing: bool,
     unreadable: bool,
     revoked: std::collections::BTreeSet<String>,
+    sidecar: bool,
+    path: Option<std::path::PathBuf>,
+    pane_open: bool,
+    reset: bool,
 }
 
 impl super::super::Host for Projects {
+    fn project_sidecar(&self) -> Option<super::SidecarTarget> {
+        self.sidecar.then(|| super::SidecarTarget { path: self.path.clone(), reset: self.reset })
+    }
+    fn project_pane_open(&self) -> bool {
+        self.pane_open
+    }
     fn app_name(&self) -> &'static str {
         "Fixture"
     }

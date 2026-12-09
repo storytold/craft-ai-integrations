@@ -222,9 +222,9 @@ impl<S: Default> Wingman<S> {
                 ui.weak(l.tr("No earlier threads for this project."));
             }
             ui.separator();
-            ui.weak(l.tr("Chats are included when you save this project. Shared files include their chat history."));
+            self.session_json_ui(ui, l);
             ui.menu_button(l.tr("Delete project chats…"), |ui| {
-                ui.label(l.tr("Delete the current chat, drafts and all earlier chats? Save the project to make this permanent."));
+                ui.label(l.tr("Delete the current chat, drafts and all earlier chats from this project's session file?"));
                 if ui.button(l.tr("Delete all chats")).clicked() {
                     self.delete_project_chats();
                     ui.close();
@@ -232,8 +232,11 @@ impl<S: Default> Wingman<S> {
             });
         });
         if let Some(i) = remove {
-            self.archives.remove(i);
-            self.recovery_export = Default::default();
+            if let Some(thread) = self.archives.remove(i)
+                && let Some(id) = thread.id.get()
+            {
+                self.recovery_export.forget(&format!("{}:{id}", self.project_binding.key().unwrap_or_default()));
+            }
             self.history_revision = self.history_revision.wrapping_add(1);
         }
         if let Some(thread) = restore.and_then(|i| self.archives.remove(i)) {
@@ -431,12 +434,14 @@ fn message<S: Default>(
 ) {
     let mut left = 32;
     let end = text.floor_char_boundary(text.len().min(32 * 1024));
-    super::transcript::preview_parts(text, end, |language, start, value, closed| {
+    super::transcript::render_parts(text, end, |language, start, value, rendered, closed| {
         if start >= end {
             return;
         }
         ui.push_id(start, |ui| match language {
-            Some(language) => view.code_block(host, ui, l, super::message_view::Fence { start, language, body: value, closed, finished }, &mut left),
+            Some(language) => {
+                view.code_block(host, ui, l, super::message_view::Fence { start, language, body: value, rendered, closed, finished }, &mut left)
+            }
             None => super::message_view::prose(ui, l, &value[..value.len().min(end - start)], start, references, &mut left),
         });
     });

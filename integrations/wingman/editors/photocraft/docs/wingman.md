@@ -1,6 +1,8 @@
 # Wingman
 
-`.pcraft` projects retain chats, drafts, earlier threads and context summaries. Use **Threads** to resume or delete them, then save. Sharing a project shares its chat text and tool receipts. A project carrying this metadata requires the adjacent Wingman integration when reopening; older readers refuse it rather than silently dropping conversations on save. Projects without retained extensions keep the ordinary format version. Ordinary image exports do not include chats. Credentials, provider configuration, approvals and approved chat-preview pixels are not automatically embedded. Native project thumbnails and composites are unaffected. Reopening never runs an action.
+Desktop chats, drafts, earlier threads, context summaries and tool receipts are saved as `<project filename>-wingman.json` beside the project, not inside it. The session loads when Wingman first opens; Save As follows the new project filename. Untitled projects retain chats in this window until saved. Browser builds use **Threads → Session JSON** to export or import chats explicitly. Session files contain private chat text, not credentials, provider configuration, approvals or preview pixels; reopening never runs an action.
+
+New chats leave the native project format unchanged, so stock apps can open and save the project without touching its separate session. Older embedded chats migrate to the session file before their embedded copy is removed; save the project afterward to finish migration.
 
 [Command index](wingman-commands.md) · [Capability map](wingman-parity.md)
 

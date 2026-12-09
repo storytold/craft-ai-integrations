@@ -27,6 +27,36 @@ fn unlabelled_event_stream_accepts_a_bom_but_never_json() {
     assert_eq!(unlabelled_sse(b"\xef\xbb\xbf \n \tdat", &mut scanned), None);
     assert_eq!(scanned, 7);
     assert_eq!(unlabelled_sse(b"\xef\xbb\xbf \n \tdata: {}", &mut scanned), Some(true));
+    for prefix in ["id\n", "event\r\n", "retry\n", "data\n"] {
+        assert_eq!(unlabelled_sse(prefix.as_bytes(), &mut 0), Some(true));
+    }
+    assert_eq!(unlabelled_sse(b"id", &mut 0), None);
+    assert_eq!(unlabelled_sse(b"identity", &mut 0), Some(false));
+}
+
+#[test]
+fn malformed_nonempty_discovery_is_not_an_empty_catalog() {
+    assert!(discovery::parse_listing(&json!({"data":[{"id":null}]}), false).is_err());
+    assert!(discovery::parse_listing(&json!({"models":[{"name":42}]}), true).is_err());
+    assert!(discovery::parse_listing(&json!({"data":[]}), false).unwrap().is_empty());
+    assert_eq!(discovery::parse_listing(&json!({"data":[{}, {"id":"local"}]}), false).unwrap().len(), 1);
+}
+
+#[test]
+fn discovery_only_models_report_an_unusable_served_window() {
+    let mut catalog = settings::fixture_catalog(
+        json!({"language_models":{"openai_compatible":{"local":{"api_url":"http://localhost:8000/v1","auto_discover":true}}}}),
+    );
+    let mut issues = Vec::new();
+    reconcile_listing(
+        &catalog.hosts[0],
+        Ok(vec![("tiny".into(), Some(1))]),
+        &ListingCache::new(),
+        &mut ListingCache::new(),
+        &mut catalog.declared,
+        &mut issues,
+    );
+    assert!(issues.iter().any(|issue| issue.contains("no room")));
 }
 
 #[test]

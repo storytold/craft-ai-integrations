@@ -1,6 +1,8 @@
 # Wingman
 
-XLSX/XLSM and native JSON workbooks retain chats, drafts, earlier threads and context summaries. Use **Threads** to resume or delete them, then save. Sharing a workbook shares its chat text and tool receipts; CSV and other exports omit them. Credentials, provider configuration, approvals and preview pixels are not automatically embedded. Reopening never runs an action.
+Desktop chats, drafts, earlier threads, context summaries and tool receipts are saved as `<project filename>-wingman.json` beside the project, not inside it. The session loads when Wingman first opens; Save As follows the new project filename. Untitled projects retain chats in this window until saved. Browser builds use **Threads → Session JSON** to export or import chats explicitly. Session files contain private chat text, not credentials, provider configuration, approvals or preview pixels; reopening never runs an action.
+
+New chats leave the native project format unchanged, so stock apps can open and save the project without touching its separate session. Older embedded chats migrate to the session file before their embedded copy is removed; save the project afterward to finish migration.
 
 GridCraft owns the workbook tools, macro editor, approval targets and undo history. Provider transport, external-tool connections and conversation compaction use the desktop `craft-wingman` runtime.
 
@@ -114,7 +116,7 @@ With the worksheet open, `@editor` refers to that sheet; in the native Macro Edi
 
 References capture workbook data when you send. The selected endpoint receives the message, those references, and any subsequent workbook-tool results. **Deny** refuses the proposed edit and ends the turn, including any queued calls. **Stop** cancels a reply in progress. Neither undoes an earlier approved edit. If the sheet, selection or workbook revision changes before a tool runs, Wingman stops rather than operating on a new target. Changes go through GridCraft's own commands and undo history.
 
-Enter sends; Shift+Enter adds a line. `/mode chat|read|write|mcp` changes access; `/settings` opens JSON; `/help` lists commands. `/new` starts a conversation and keeps the previous one under **Threads**, labeled by agent. Saved XLSX/XLSM and JSON workbooks retain these conversations. **Delete project chats…** removes them from the next save. The desktop control command `view.wingman` toggles the dock or accepts `{"on":true}` / `{"on":false}`.
+Enter sends; Shift+Enter adds a line. `/mode chat|read|write|mcp` changes access; `/settings` opens JSON; `/help` lists commands. `/new` starts a conversation and keeps the previous one under **Threads**, labeled by agent. **Delete project chats…** clears the separate session file. The desktop control command `view.wingman` toggles the dock or accepts `{"on":true}` / `{"on":false}`.
 
 To reuse the comment extraction in another run, open a native macro for editing and ask Wingman to add the same column transfer as a step. Approving the draft does not move anything; the command reads the sheet's then-current comments when you run the saved macro.
 

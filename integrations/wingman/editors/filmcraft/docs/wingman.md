@@ -1,6 +1,8 @@
 # Wingman in FilmCraft
 
-`.fcproj` files and recovery snapshots retain chats, drafts, earlier threads and context summaries. Use **Threads** to resume or delete them, then save. Sharing a project shares its chat text and tool receipts; video/audio exports omit them. Credentials, provider configuration, approvals and preview pixels are not automatically embedded. Reopening never runs an action.
+Desktop chats, drafts, earlier threads, context summaries and tool receipts are saved as `<project filename>-wingman.json` beside the project, not inside it. The session loads when Wingman first opens; Save As follows the new project filename. Untitled projects retain chats in this window until saved. Browser builds use **Threads → Session JSON** to export or import chats explicitly. Session files contain private chat text, not credentials, provider configuration, approvals or preview pixels; reopening never runs an action.
+
+New chats leave the native project format unchanged, so stock apps can open and save the project without touching its separate session. Older embedded chats migrate to the session file before their embedded copy is removed; save the project afterward to finish migration.
 
 [Command index](wingman-commands.md) · [Capability map](wingman-parity.md)
 
@@ -16,9 +18,9 @@ Edits appear in normal Undo history. A vision-capable model can request the curr
 
 **Film tools** searches the native command catalog. Start with project media IDs, place a clip on a named track, inspect its effect stack, add a mask, keyframe a color parameter, and add captions or mix automation. The catalog reports the arguments and time units for each operation. Use the normal picker to import footage; pause the transport before applying edits.
 
-Projects containing extension data use schema 23 so earlier readers reject them
-rather than silently discard it. The project-folder converter preserves that
-schema and opaque data through split/join operations.
+Legacy projects containing embedded extensions still need an enabled open/save to
+migrate their chats. New sidecar-only saves and project-folder conversions keep the
+stock schema; no newer project reader is needed just for Wingman conversations.
 
 ## Connection and access
 

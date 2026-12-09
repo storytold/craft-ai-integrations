@@ -232,6 +232,12 @@ fn frame_page<'a>(items: impl ExactSizeIterator<Item = &'a std::sync::Arc<design
 }
 
 impl Host for DesignApp {
+    fn project_sidecar(&self) -> Option<craft_ai_agents::wingman::project::SidecarTarget> {
+        Some(craft_ai_agents::wingman::project::SidecarTarget { path: self.session.active()?.path.as_ref().map(Into::into), reset: false })
+    }
+    fn project_pane_open(&self) -> bool {
+        self.wingman_open
+    }
     fn project_key(&self) -> Option<String> {
         self.session.active().map(|d| d.identity_epoch.to_string())
     }

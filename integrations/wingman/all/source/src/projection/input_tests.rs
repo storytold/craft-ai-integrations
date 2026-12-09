@@ -29,7 +29,7 @@ fn native_sources_can_include_hidden_inputs_without_copying_checkout_state() -> 
     for dir in [".git", ".private-dir", "target", "node_modules"] {
         fs::create_dir(src.join(dir))?;
     }
-    for name in [".build-label", ".other", ".inner", ".deep", ".secret", ".env", ".env.local", ".not-read"] {
+    for name in [".build-label", ".relative-label", ".other", ".inner", ".deep", ".secret", ".env", ".env.local", ".not-read"] {
         fs::write(src.join(name), b"fixture")?;
     }
     fs::write(src.join(".module.rs"), r#"const BYTES: &[u8] = include_bytes!(".inner");"#)?;
@@ -45,7 +45,7 @@ fn native_sources_can_include_hidden_inputs_without_copying_checkout_state() -> 
     let root = rel.join("lib.rs");
     let contents = br##"
         const LABEL: &str = include_str!(r#".build-label"#);
-        const RELATIVE_LABEL: &str = include_str!("../src/.build-label");
+        const RELATIVE_LABEL: &str = include_str!("../src/.relative-label");
         #[path=".module.rs"] mod more;
         // include_str!(".secret");
         const EXAMPLE: &str = r#"include_str!(".not-read")"#;
@@ -62,6 +62,7 @@ fn native_sources_can_include_hidden_inputs_without_copying_checkout_state() -> 
         "lib.rs",
         "other.rs",
         ".build-label",
+        ".relative-label",
         ".other",
         ".module.rs",
         ".inner",

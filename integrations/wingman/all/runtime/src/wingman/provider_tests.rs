@@ -32,7 +32,11 @@ fn event(delta: Value, finish: Value) -> String {
 #[test]
 fn duplicate_indices_are_rejected_only_inside_the_same_delta() {
     let call = json!({"index":0,"id":"a","function":{"name":"edit","arguments":"{}"}});
-    let bad = event(json!({"tool_calls":[call.clone(),call.clone()]}), json!("tool_calls")) + "data: [DONE]\n\n";
+    let bad = event(
+        json!({"tool_calls":[{"index":0,"id":"a","function":{"name":"edit","arguments":"{"}},
+        {"index":0,"function":{"arguments":"}"}}]}),
+        json!("tool_calls"),
+    ) + "data: [DONE]\n\n";
     assert!(receive(bad.as_bytes(), false).is_err());
     let good = event(json!({"tool_calls":[call]}), Value::Null)
         + &event(json!({"tool_calls":[{"index":0,"function":{"arguments":" "}}]}), json!("tool_calls"))

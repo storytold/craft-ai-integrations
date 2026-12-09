@@ -58,17 +58,25 @@ async fn list(h: &Host) -> Result<ModelList, String> {
     let native = a.protocol == Protocol::Ollama;
     let url = format!("{}/{}", a.endpoint, if native { "api/tags" } else { "models" });
     let entries = decode(&bytes(send(&client(a)?, a, &url, None).await?, CATALOG_LIMIT).await?)?;
+    parse_listing(&entries, native)
+}
+
+pub(super) fn parse_listing(entries: &Value, native: bool) -> Result<ModelList, String> {
     let models = entries[if native { "models" } else { "data" }].as_array().ok_or("Provider returned no model list.")?;
     if models.len() > 2048 {
         return Err("Provider advertised more than 2048 models.".into());
     }
-    Ok(models
+    let usable: ModelList = models
         .iter()
         .filter_map(|v| {
             let id = v[if native { "name" } else { "id" }].as_str().filter(|n| !n.is_empty() && n.len() <= 512)?;
             Some((id.to_owned(), served_context(v)))
         })
-        .collect())
+        .collect();
+    if !models.is_empty() && usable.is_empty() {
+        return Err("Provider returned no valid model records.".into());
+    }
+    Ok(usable)
 }
 pub(super) fn reconcile_listing(
     host: &Host,
@@ -105,23 +113,28 @@ pub(super) fn reconcile_listing(
         if existing.peek().is_some() {
             for a in existing {
                 a.reported_context = *limit;
-                if a.input_token_budget() == 0 {
-                    issues.push(format!("{name} / {id}: the served window leaves no room for input and output."));
-                } else if a.output_limit() != a.max_output_tokens
-                    && let Some(reserve) = a.output_limit()
-                {
-                    issues.push(format!("{name} / {id}: limiting the reply reserve to {reserve} tokens to fit the served window."));
-                }
+                context_notice(a, name, id, issues);
             }
         } else {
             let mut a = template.clone();
             a.name.clone_from(id);
             a.model.clone_from(id);
             a.reported_context = *limit;
+            context_notice(&a, name, id, issues);
             declared.push(a);
         }
     }
     cache.insert(name.clone(), listing);
+}
+
+fn context_notice(agent: &Agent, name: &str, id: &str, issues: &mut Vec<String>) {
+    if agent.context_tokens() <= 1 || agent.input_token_budget() == 0 {
+        issues.push(format!("{name} / {id}: the served window leaves no room for input and output."));
+    } else if agent.output_limit() != agent.max_output_tokens
+        && let Some(reserve) = agent.output_limit()
+    {
+        issues.push(format!("{name} / {id}: limiting the reply reserve to {reserve} tokens to fit the served window."));
+    }
 }
 /// Discovery can cap a context budget; it never grants capabilities or changes credentials.
 pub fn discover(ctx: egui::Context) -> Result<Discovery, String> {

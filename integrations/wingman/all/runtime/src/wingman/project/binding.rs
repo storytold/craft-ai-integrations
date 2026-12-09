@@ -9,6 +9,7 @@ pub(crate) struct Binding {
     blocked: bool,
     delete_all: bool,
     versions: super::merge::Versions,
+    sidecar: Option<super::sidecar::State>,
     pub(crate) failure: Option<String>,
 }
 
@@ -20,6 +21,9 @@ pub(crate) struct Recovery {
 }
 
 impl Binding {
+    fn saved<S: Default>(&mut self, host: &impl Host<S>, key: &str) -> Result<Value, String> {
+        self.sidecar.as_mut().map_or_else(|| host.load_project_conversations(key).map(|v| v.unwrap_or(Value::Null)), super::sidecar::State::load)
+    }
     pub(crate) fn key(&self) -> Option<&str> {
         self.key.as_deref()
     }
@@ -66,7 +70,7 @@ impl<S: Default> Wingman<S> {
         let merged = if self.project_binding.delete_all {
             value.clone()
         } else {
-            let remote = host.load_project_conversations(&key)?.unwrap_or(Value::Null);
+            let remote = self.project_binding.saved(host, &key)?;
             super::merge::reconcile(value.clone(), &remote, &self.project_binding.versions)?
         };
         let changed = (value != merged && !merged.is_null()).then(|| super::merge::read(&merged)).transpose()?;
@@ -89,7 +93,31 @@ impl<S: Default> Wingman<S> {
             .as_ref()
             .map(|project| project.archives.iter().cloned().map(|t| t.restore(&self.agents)).collect::<Result<_, _>>())
             .transpose()?;
-        host.store_project_conversations(&key, merged)?;
+        if let Some(sidecar) = &mut self.project_binding.sidecar {
+            if self.project_binding.delete_all {
+                sidecar.erase()?;
+            } else {
+                let remote = sidecar.load()?;
+                // Reconcile the latest snapshot; store also compares it under the file lock.
+                let reconciled = super::merge::reconcile(value.clone(), &remote, &self.project_binding.versions)?;
+                if reconciled != merged {
+                    return Err("The saved session changed during this update. Retry saving chats.".into());
+                }
+                sidecar.store(&remote, merged)?;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if sidecar.path.is_some()
+                && (sidecar.migrate
+                    || (self.project_binding.delete_all
+                        && host.load_project_conversations(&key).map_or(true, |value| value.is_some_and(|value| !value.is_null()))))
+            {
+                // The sidecar is durable before removing the legacy embedded copy.
+                host.store_project_conversations(&key, Value::Null)?;
+                sidecar.migrate = false;
+            }
+        } else {
+            host.store_project_conversations(&key, merged)?;
+        }
         if let Some(mut thread) = adopted {
             self.close();
             self.composer = Default::default();
@@ -123,12 +151,31 @@ impl<S: Default> Wingman<S> {
     pub fn sync_project(&mut self, host: &mut impl Host<S>) {
         let parked = self.unsaved_projects.len();
         self.unsaved_projects.retain(|key, _| !host.project_conversations_revoked(key));
+        self.project_paths.retain(|key, _| !host.project_conversations_revoked(key));
         if self.unsaved_projects.len() != parked {
             self.recovery_export = Default::default();
         }
-        let key = host.project_key();
+        let current = host.project_key();
+        let mut sidecar = host.project_sidecar();
+        if let (Some(key), Some(target)) = (&current, sidecar.as_mut().filter(|target| target.reset)) {
+            if self.sidecar_resets.contains(key) {
+                target.reset = false;
+            } else {
+                match super::sidecar::State::reset(target) {
+                    Ok(()) => {
+                        self.sidecar_resets.insert(key.clone());
+                        target.reset = false;
+                    }
+                    Err(error) => self.note = format!("Could not clear the adjacent session after the privacy reset: {error}"),
+                }
+            }
+        }
+        let known = current.as_ref().is_some_and(|key| self.project_paths.contains_key(key) || self.unsaved_projects.contains_key(key));
+        let key =
+            if sidecar.is_some() && !host.project_pane_open() && current != self.project_binding.key && !known { None } else { current.clone() };
         if key != self.project_binding.key {
             self.recovery_export = Default::default();
+            self.session_import.clear();
             let revoked = self.project_binding.key.as_ref().is_some_and(|key| host.project_conversations_revoked(key));
             self.close();
             // The host may still own the previous project in another tab. Never write to the
@@ -142,8 +189,10 @@ impl<S: Default> Wingman<S> {
                 composer: std::mem::take(&mut self.composer),
                 binding: std::mem::take(&mut self.project_binding),
             };
+            let volatile = previous.binding.sidecar.as_ref().is_some_and(super::sidecar::State::volatile)
+                && (previous.thread.has_content() || !previous.composer.text.is_empty() || !previous.archives.is_empty());
             if !revoked
-                && previous.binding.failure.is_some()
+                && (previous.binding.failure.is_some() || volatile)
                 && let Some(key) = &previous.binding.key
             {
                 self.unsaved_projects.insert(key.clone(), previous);
@@ -159,8 +208,8 @@ impl<S: Default> Wingman<S> {
                 self.project_binding = recovered.binding;
                 if self.project_binding.blocked
                     && host
-                        .load_project_conversations(key.as_deref().unwrap_or_default())
-                        .and_then(|v| super::merge::versions(&v.unwrap_or(Value::Null)))
+                        .project_key()
+                        .map_or(Ok(()), |key| self.project_binding.saved(host, &key).and_then(|v| super::merge::versions(&v).map(|_| ())))
                         .is_ok()
                 {
                     self.project_binding.blocked = false;
@@ -168,7 +217,17 @@ impl<S: Default> Wingman<S> {
                 self.project_loaded = true;
                 self.project_binding.stamp = None;
             } else if let Some(key) = &key {
-                let loaded = host.load_project_conversations(key).and_then(|value| {
+                let loaded = (|| {
+                    if let Some(mut target) = sidecar.clone() {
+                        if let Some(path) = self.project_paths.get(key) {
+                            target.path.clone_from(path);
+                        }
+                        self.project_binding.sidecar = Some(super::sidecar::State { path: target.path.clone(), ..Default::default() });
+                        self.project_binding.sidecar = Some(super::sidecar::State::open(target, || host.load_project_conversations(key))?);
+                    }
+                    self.project_binding.saved(host, key).map(|v| (!v.is_null()).then_some(v))
+                })()
+                .and_then(|value| {
                     value.filter(|v| !v.is_null()).map_or(Ok(()), |value| {
                         self.restore_project(&value)?;
                         self.project_binding.versions = super::merge::versions(&value)?;
@@ -180,16 +239,46 @@ impl<S: Default> Wingman<S> {
                     self.project_binding.blocked = true;
                     self.project_binding.failure = Some(error);
                 }
-                self.project_binding.stamp = Some(self.project_stamp());
+                self.project_binding.stamp = if self.project_binding.sidecar.as_ref().is_some_and(|s| s.migrate)
+                    || (self.project_binding.sidecar.is_some() && !self.project_is_empty())
+                {
+                    None
+                } else {
+                    Some(self.project_stamp())
+                };
+            }
+        }
+        if key == self.project_binding.key
+            && let (Some(state), Some(target)) = (&mut self.project_binding.sidecar, &sidecar)
+            && state.path != target.path
+        {
+            state.path.clone_from(&target.path);
+            state.persisted = false;
+            self.project_binding.stamp = None;
+            match state.load().and_then(|value| super::merge::versions(&value)) {
+                Ok(_) => {
+                    self.project_binding.blocked = false;
+                    self.project_binding.failure = None;
+                }
+                Err(error) => {
+                    self.project_binding.blocked = true;
+                    self.project_binding.failure = Some(error);
+                }
             }
         }
         if let Err(error) = self.flush_project(host) {
             self.project_binding.failure = Some(error);
         }
+        if let (Some(key), Some(state)) = (&self.project_binding.key, &self.project_binding.sidecar)
+            && self.project_paths.get(key) != Some(&state.path)
+        {
+            self.project_paths.insert(key.clone(), state.path.clone());
+        }
     }
 
     pub(in crate::wingman) fn delete_project_chats(&mut self) {
         self.recovery_export = Default::default();
+        self.session_import.clear();
         self.close();
         self.thread = Default::default();
         self.archives.clear();

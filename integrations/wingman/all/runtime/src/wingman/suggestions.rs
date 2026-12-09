@@ -34,13 +34,7 @@ impl Suggestions {
                 provider::Event::Done(r) => {
                     return Some(r.and_then(|reply| {
                         let items = parse(&reply.content).map_err(|_| "The agent did not return a list of alternatives.".to_string())?;
-                        let mut out = Vec::new();
-                        for item in items.into_iter().take(8) {
-                            let word = item.trim();
-                            if !word.is_empty() && word.len() <= 8192 && !out.iter().any(|s| s == word) {
-                                out.push(word.to_owned());
-                            }
-                        }
+                        let out = usable(items);
                         if out.is_empty() {
                             Err("The agent returned no usable alternatives.".into())
                         } else {
@@ -52,6 +46,20 @@ impl Suggestions {
             }
         }
     }
+}
+
+fn usable(items: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in items {
+        let word = item.trim();
+        if !word.is_empty() && word.len() <= 8192 && !out.iter().any(|s| s == word) {
+            out.push(word.to_owned());
+            if out.len() == 8 {
+                break;
+            }
+        }
+    }
+    out
 }
 
 fn parse(text: &str) -> Result<Vec<String>, serde_json::Error> {
@@ -74,6 +82,13 @@ fn parse(text: &str) -> Result<Vec<String>, serde_json::Error> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unusable_entries_do_not_consume_the_alternative_limit() {
+        let mut items = vec![String::new(); 8];
+        items.extend(["one".into(), "one".into(), "two".into()]);
+        assert_eq!(super::usable(items), ["one", "two"]);
+    }
+
     #[test]
     fn only_a_failed_structured_parse_may_strip_complete_leading_thinking() {
         assert_eq!(super::parse(r#"["<think>literal</think>"]"#).unwrap(), ["<think>literal</think>"]);

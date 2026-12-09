@@ -12,9 +12,9 @@ pub(super) fn unlabelled_sse(bytes: &[u8], scanned: &mut usize) -> Option<bool> 
     if bytes.is_empty() {
         return None;
     }
-    for field in [b":".as_slice(), b"data:", b"event:", b"id:", b"retry:"] {
+    for field in [b":".as_slice(), b"data", b"event", b"id", b"retry"] {
         if bytes.starts_with(field) {
-            return Some(true);
+            return bytes.get(field.len()).map(|next| field == b":" || matches!(next, b':' | b'\r' | b'\n'));
         }
         if field.starts_with(bytes) {
             return None;

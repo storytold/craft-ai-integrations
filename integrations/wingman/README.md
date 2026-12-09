@@ -23,6 +23,14 @@ Each editor has one patch under `editors/<app>/<app>.patch`. The builder applies
 
 Native project-format adapters live in each editor's `storage` directory and use
 the shared reader-budget validation where their native reader uses Serde JSON.
+New conversation state is stored separately in `<project filename>-wingman.json`
+beside the desktop project. These session files include a version, save timestamp,
+revision and portable thread snapshot; they never resume jobs or grant approvals.
+The first pane open imports an adjacent session or migrates legacy embedded chats,
+removing the embedded copy only after the sidecar is written. Untitled and browser
+projects can export/import session JSON through **Threads**. A small adjacent
+`.lock` file coordinates writers; incomplete writes use a unique sibling file
+and never overwrite malformed or newer sessions during normal saving.
 The read-only `wingman-project` maintenance binary uses the production matcher
 to inspect the enabled sources when reconciling an editor update.
 

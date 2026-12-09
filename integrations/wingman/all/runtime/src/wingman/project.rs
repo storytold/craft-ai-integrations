@@ -8,10 +8,13 @@ use std::collections::VecDeque;
 mod binding;
 mod merge;
 mod recovery;
+mod sidecar;
+mod transfer;
 mod ui;
 mod wire;
 pub(super) use binding::{Binding, Recovery};
 pub(super) use recovery::State as RecoveryExport;
+pub use sidecar::Target as SidecarTarget;
 
 pub use crate::project_data::{KEY, MAX_BYTES};
 const VERSION: u32 = 2;

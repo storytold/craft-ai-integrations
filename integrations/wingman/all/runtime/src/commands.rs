@@ -1,5 +1,6 @@
 //! Small, typed allowlists for hosts that already own a document command registry.
 use crate::Tool;
+use crate::arguments::finite;
 use serde_json::{Value, json};
 
 /// One explicitly admitted host command. The action's schema and invocation guard share a declaration.
@@ -81,20 +82,20 @@ impl Action {
                 return Err(format!("Missing {key}"));
             };
             let valid = match kind {
-                "rect" => v.as_array().is_some_and(|a| a.len() == 4 && a.iter().all(Value::is_number)),
+                "rect" => v.as_array().is_some_and(|a| a.len() == 4 && a.iter().all(finite)),
                 "series" => v.as_array().is_some_and(|a| {
                     a.len() <= 32
                         && a.iter().all(|s| {
                             s.as_object().is_some_and(|m| m.len() == 2)
                                 && s["name"].as_str().is_some_and(|s| s.chars().count() <= 256)
-                                && s["values"].as_array().is_some_and(|n| n.len() <= 256 && n.iter().all(Value::is_number))
+                                && s["values"].as_array().is_some_and(|n| n.len() <= 256 && n.iter().all(finite))
                         })
                 }),
                 "strings" => v.as_array().is_some_and(|a| a.len() <= 256 && a.iter().all(|s| s.as_str().is_some_and(|s| s.chars().count() <= 1024))),
                 "ids" => v.as_array().is_some_and(|a| a.len() <= 256 && a.iter().all(Value::is_u64)),
                 "index" => v.as_u64().is_some_and(|n| u32::try_from(n).is_ok()),
                 "integer" => v.is_i64(),
-                "number" => v.is_number(),
+                "number" => finite(v),
                 "boolean" => v.is_boolean(),
                 "object" => v.is_object(),
                 "text" => v.as_str().is_some_and(|s| s.chars().count() <= 65536),
@@ -102,7 +103,7 @@ impl Action {
                 _ => false,
             };
             if !valid {
-                return Err(format!("Invalid {key}"));
+                return Err(format!("Invalid {}", key.trim_end_matches('?')));
             }
         }
         Ok(())
@@ -124,7 +125,10 @@ pub fn ribbon_tile(ui: &mut egui::Ui, open: &mut bool, label: &str, compact: boo
     use egui::{Align2, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
     let width = if compact { 88.0 } else { 74.0 };
     let height = if compact { 28.0 } else { ui.available_height().clamp(60.0, 90.0) };
+    let focused = ui.memory(|m| m.focused());
     let (tile, mut response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    crate::dock::preserve_measured_focus(ui, &response, focused);
+    crate::dock::focus_launcher(ui, &response);
     if response.clicked() {
         *open = !*open;
         response.mark_changed();
@@ -174,6 +178,17 @@ pub fn ribbon_tile(ui: &mut egui::Ui, open: &mut bool, label: &str, compact: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn present_numeric_fields_cannot_fall_back_after_overflow() {
+        let huge: Value = serde_json::from_str("1e400").unwrap();
+        let action = Action::new("edit", "Edit", true, "size?:number rect?:rect series?:series");
+        assert!(action.validate(&json!({})).is_ok());
+        assert!(action.validate(&json!({"size":huge})).is_err());
+        assert!(action.validate(&json!({"rect":[0,0,huge,1]})).is_err());
+        assert!(action.validate(&json!({"series":[{"name":"A","values":[huge]}]})).is_err());
+        assert!(action.validate(&json!({"size":12.5,"rect":[0,0,100,200]})).is_ok());
+    }
 
     #[test]
     fn ambiguous_aliases_and_unknown_field_types_fail_closed() {

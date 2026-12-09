@@ -8,10 +8,15 @@ fn switching_only_the_active_saved_thread_is_not_an_unchanged_baseline() {
     pane.thread.line("You", "Second");
     let local = pane.project_snapshot().unwrap();
     let base = merge::versions(&local).unwrap();
-    let mut remote = merge::read(&local).unwrap();
-    std::mem::swap(&mut remote.current, &mut remote.archives[0]);
-    let remote = serde_json::to_value(remote).unwrap();
-    assert!(merge::reconcile(local, &remote, &base).unwrap_err().contains("selected a different"));
+    for edited in [false, true] {
+        let mut remote = merge::read(&local).unwrap();
+        std::mem::swap(&mut remote.current, &mut remote.archives[0]);
+        if edited {
+            remote.current.draft = "Updated after selecting".into();
+        }
+        let remote = serde_json::to_value(remote).unwrap();
+        assert!(merge::reconcile(local.clone(), &remote, &base).unwrap_err().contains("selected a different"));
+    }
 }
 
 #[test]

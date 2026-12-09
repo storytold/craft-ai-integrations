@@ -3,6 +3,15 @@
 use crate::Tool;
 use serde_json::{Value, json};
 
+pub(crate) fn finite(value: &Value) -> bool {
+    value.as_f64().is_some_and(f64::is_finite)
+}
+
+/// Charge an empty-array response envelope plus serialized rows and their separators.
+pub fn page_fits(envelope: &Value, row_bytes: usize, rows: usize, limit: usize) -> bool {
+    envelope.to_string().len().saturating_add(row_bytes).saturating_add(rows.saturating_sub(1)) <= limit
+}
+
 /// Version token for a paged tool's approved snapshot.
 pub fn snapshot_revision(value: &impl serde::Serialize) -> Result<String, String> {
     use sha2::{Digest, Sha256};
@@ -130,7 +139,7 @@ fn accepts(prop: &Value, value: &Value) -> bool {
     let valid = match prop["type"].as_str() {
         Some("object") => value.is_object() && value.to_string().len() <= 65536,
         Some("integer") => value.is_i64() || value.is_u64(),
-        Some("number") => value.is_number(),
+        Some("number") => finite(value),
         Some("string") => value.as_str().is_some_and(|s| {
             s.len() <= 65536
                 && (prop["minLength"].as_u64().unwrap_or(0)..=prop["maxLength"].as_u64().unwrap_or(u64::MAX)).contains(&(s.chars().count() as u64))
@@ -141,7 +150,7 @@ fn accepts(prop: &Value, value: &Value) -> bool {
                 && a.len() as u64 <= prop["maxItems"].as_u64().unwrap_or(256)
                 && a.iter().all(|v| match prop["items"]["type"].as_str() {
                     Some("integer") => v.is_u64(),
-                    Some("number") => v.is_number(),
+                    Some("number") => finite(v),
                     Some("object") => v.is_object(),
                     _ => false,
                 })
@@ -156,6 +165,19 @@ fn accepts(prop: &Value, value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_budget_includes_the_wrapper_and_array_separators() {
+        let rows = vec![json!({"text":"界\"\\".repeat(100)}); 6];
+        let row_bytes = rows.iter().map(|row| row.to_string().len()).sum();
+        let envelope = json!({"comments":[],"continue":{"start":6}});
+        let complete = json!({"comments":rows,"continue":{"start":6}}).to_string().len();
+        assert!(page_fits(&envelope, row_bytes, rows.len(), complete));
+        assert!(!page_fits(&envelope, row_bytes, rows.len(), complete - 1));
+        let huge: Value = serde_json::from_str("1e400").unwrap();
+        assert!(!accepts(&json!({"type":"number"}), &huge));
+        assert!(!accepts(&json!({"type":"array","items":{"type":"number"}}), &json!([huge])));
+    }
 
     #[test]
     fn resolution_requires_an_unambiguous_tool_and_bounded_named_arguments() {

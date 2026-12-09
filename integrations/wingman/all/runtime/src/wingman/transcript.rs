@@ -25,10 +25,15 @@ pub fn message_parts<'a>(text: &'a str, emit: impl FnMut(Option<&'a str>, usize,
 /// A visible fence keeps its complete body for copying. Once past it, skip the
 /// invisible suffix rather than scanning the rest of the message on repaint.
 pub(super) fn preview_parts<'a>(text: &'a str, end: usize, mut emit: impl FnMut(Option<&'a str>, usize, &'a str, bool)) {
+    render_parts(text, end, |language, start, original, _, closed| emit(language, start, original, closed));
+}
+
+pub(super) fn render_parts<'a>(text: &'a str, end: usize, mut emit: impl FnMut(Option<&'a str>, usize, &'a str, &str, bool)) {
     use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
     let end = end.min(text.len());
     let mut at = 0;
     let mut block = None;
+    let mut parsed = String::new();
     let normalized = super::references::normalized_source(text);
     for (event, range) in Parser::new(&normalized).into_offset_iter() {
         if block.is_none() && range.start >= end {
@@ -37,7 +42,7 @@ pub(super) fn preview_parts<'a>(text: &'a str, end: usize, mut emit: impl FnMut(
         match event {
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) => {
                 if at < range.start {
-                    emit(None, at, &text[at..range.start.min(end)], true);
+                    emit(None, at, &text[at..range.start.min(end)], &text[at..range.start.min(end)], true);
                 }
                 let line = &text[range.clone()];
                 let stop = line.find(['\r', '\n']).unwrap_or(line.len());
@@ -52,17 +57,19 @@ pub(super) fn preview_parts<'a>(text: &'a str, end: usize, mut emit: impl FnMut(
                     body += 1;
                 }
                 block = Some((range, body, body, language, mark, count));
+                parsed.clear();
             }
-            Event::Text(_) => {
+            Event::Text(value) => {
                 if let Some((_, _, last, _, _, _)) = &mut block {
                     *last = range.end;
+                    parsed.push_str(&value);
                 }
             }
             Event::End(TagEnd::CodeBlock) => {
                 if let Some((range, body, last, language, mark, count)) = block.take() {
                     let suffix = text[last..range.end].trim_start_matches(|c: char| c.is_whitespace() || c == '>');
                     let closed = suffix.bytes().take_while(|b| *b == mark).count() >= count;
-                    emit(Some(language), body, &text[body..last], closed);
+                    emit(Some(language), body, &text[body..last], &parsed, closed);
                     at = range.end;
                     if closed {
                         if text.as_bytes().get(at) == Some(&b'\r') {
@@ -81,13 +88,28 @@ pub(super) fn preview_parts<'a>(text: &'a str, end: usize, mut emit: impl FnMut(
         }
     }
     if at < end {
-        emit(None, at, &text[at..end], true);
+        emit(None, at, &text[at..end], &text[at..end], true);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::preview_parts;
+
+    #[test]
+    fn container_previews_use_parsed_code_but_copy_keeps_original_bytes() {
+        let text = "> ```mermaid\n> graph TD\n> A --> B\n> ```\n";
+        let mut found = false;
+        super::render_parts(text, text.len(), |language, _, original, parsed, closed| {
+            if language == Some("mermaid") {
+                assert!(closed);
+                assert!(original.contains("> graph TD"));
+                assert_eq!(parsed, "graph TD\nA --> B\n");
+                found = true;
+            }
+        });
+        assert!(found);
+    }
 
     #[test]
     fn list_container_fences_do_not_consume_the_following_paragraph() {

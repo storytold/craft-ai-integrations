@@ -144,8 +144,11 @@ fn block_slice(block: &Block, index: usize, offset: usize) -> Value {
 }
 
 impl Host for WordApp {
-    fn project_storage_notice(&self) -> &'static str {
-        "Save as DOCX or native JSON to retain chats. Text, Markdown and other exports may omit them. Sharing the document shares its chats."
+    fn project_sidecar(&self) -> Option<craft_ai_agents::wingman::project::SidecarTarget> {
+        self.has_document().then(|| craft_ai_agents::wingman::project::SidecarTarget { path: self.session.path.clone(), reset: false })
+    }
+    fn project_pane_open(&self) -> bool {
+        self.wingman_open
     }
     fn project_key(&self) -> Option<String> {
         self.has_document().then(|| self.session.document_id().to_string())
@@ -223,7 +226,7 @@ impl Host for WordApp {
                 let text = self.session.selected_text();
                 let chars = text.chars().count();
                 Some(json!({"range":self.session.sel,"text":text.chars().take(8192).collect::<String>(),"characters":chars,"truncated":chars>8192,
-                    "more":"Narrow the selection or use document_read_blocks and document_read_block_text for complete text."}))
+                    "more":"Narrow the selection or use document_readBlocks and document_readBlockText for complete text."}))
             }
             _ => None,
         }
@@ -293,16 +296,21 @@ impl Host for WordApp {
                     let more = text.chars().count() > end;
                     let row = json!({"id":id,"author":c.author.chars().take(256).collect::<String>(),"resolved":c.resolved,"text":chunk,"charOffset":skip,"truncated":more});
                     let size = row.to_string().len();
-                    if !rows.is_empty() && bytes + size > 48 * 1024 {
-                        break;
-                    }
-                    rows.push(row);
-                    bytes += size;
-                    next = if more {
+                    let candidate = if more {
                         Some(json!({"start":index,"charOffset":end}))
                     } else {
                         (index + 1 < comments.len()).then(|| json!({"start":index+1}))
                     };
+                    let envelope = json!({"comments":[],"total":comments.len(),"continue":&candidate});
+                    if !craft_ai_agents::wingman::arguments::page_fits(&envelope, bytes + size, rows.len() + 1, 48 * 1024) {
+                        if rows.is_empty() {
+                            return Err("This comment exceeds the page byte limit".into());
+                        }
+                        break;
+                    }
+                    rows.push(row);
+                    bytes += size;
+                    next = candidate;
                     if more {
                         break;
                     }

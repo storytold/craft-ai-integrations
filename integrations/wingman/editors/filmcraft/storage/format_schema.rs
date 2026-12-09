@@ -11,6 +11,9 @@ pub const MIGRATIONS: &[Migration] = &migrations();
 pub fn split_records(bytes: &[u8]) -> Result<ProjectRecords, FormatError> {
     let document: serde_json::Value = serde_json::from_slice(bytes).map_err(|error| FormatError::Corrupt(error.to_string()))?;
     let version = super::detect_version(&document)?;
+    if version <= craft_fcproj_format::SCHEMA_VERSION {
+        return ProjectRecords::split(bytes);
+    }
     let mut document = super::migrate_with(MIGRATIONS, document, version)?;
     document["schema_version"] = craft_fcproj_format::SCHEMA_VERSION.into();
     let bytes = serde_json::to_vec(&document).map_err(|error| FormatError::Corrupt(error.to_string()))?;
@@ -43,7 +46,8 @@ const fn migrations() -> [Migration; craft_fcproj_format::SCHEMA_VERSION as usiz
 }
 
 pub(super) fn encode(project: &Project, view: Option<&ProjectView>, generator: String, pretty: bool) -> Vec<u8> {
-    let envelope = EnvelopeOut { format: FORMAT_ID, schema_version: SCHEMA_VERSION, generator, project, view };
+    let schema_version = if project.extensions.is_empty() { craft_fcproj_format::SCHEMA_VERSION } else { SCHEMA_VERSION };
+    let envelope = EnvelopeOut { format: FORMAT_ID, schema_version, generator, project, view };
     let result = if pretty { serde_json::to_vec_pretty(&envelope) } else { serde_json::to_vec(&envelope) };
     result.unwrap_or_default()
 }
@@ -76,6 +80,15 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(EnvelopeIn<Project>, u32), FormatE
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sidecar_only_projects_keep_the_stock_schema_through_record_conversion() {
+        let project = Project::default();
+        let bytes = encode(&project, None, "fixture".into(), false);
+        assert!(craft_fcproj_format::decode::<Project>(&bytes).is_ok());
+        let document = join_records(split_records(&bytes).unwrap()).unwrap();
+        assert_eq!(document["schema_version"], craft_fcproj_format::SCHEMA_VERSION);
+        assert!(craft_fcproj_format::decode::<Project>(&serde_json::to_vec(&document).unwrap()).is_ok());
+    }
     #[test]
     fn native_record_boundaries_keep_extensions_and_refuse_future_schemas() {
         let mut project = Project::default();

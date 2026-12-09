@@ -31,6 +31,7 @@ pub(super) struct Fence<'a> {
     pub(super) start: usize,
     pub(super) language: &'a str,
     pub(super) body: &'a str,
+    pub(super) rendered: &'a str,
     pub(super) closed: bool,
     pub(super) finished: bool,
 }
@@ -41,11 +42,11 @@ fn without_line_ending(text: &str) -> &str {
 
 impl MessageView {
     pub(super) fn code_block<S: Default>(&mut self, host: &impl Host<S>, ui: &mut Ui, l: impl Labels, fence: Fence<'_>, left: &mut usize) {
-        let Fence { start, language, body, closed, finished } = fence;
+        let Fence { start, language, body, rendered, closed, finished } = fence;
         let diagram = language.eq_ignore_ascii_case("mermaid");
         let equation = ["math", "latex", "tex"].iter().any(|tag| language.eq_ignore_ascii_case(tag));
         let size_limit = if diagram { mermaid::MAX_SOURCE_BYTES } else { super::math::MAX_SOURCE_BYTES };
-        let preview = closed && (diagram || equation) && *left != 0 && body.len() <= size_limit;
+        let preview = closed && (diagram || equation) && *left != 0 && rendered.len() <= size_limit;
         if preview {
             *left -= 1;
         }
@@ -68,7 +69,7 @@ impl MessageView {
             }
         });
         if preview && !source {
-            let result = if diagram { mermaid::show(ui, body) } else { math_preview::draw(ui, body.trim(), true, l) };
+            let result = if diagram { mermaid::show(ui, rendered) } else { math_preview::draw(ui, rendered.trim(), true, l) };
             match result {
                 Ok(()) => return,
                 Err(reason) => {
@@ -76,14 +77,14 @@ impl MessageView {
                 }
             }
         } else if closed && (diagram || equation) && !preview {
-            ui.weak(l.tr(if body.len() > size_limit {
+            ui.weak(l.tr(if rendered.len() > size_limit {
                 "This block is too large to preview; showing source."
             } else {
                 "Preview limit reached; showing source."
             }));
         }
         let lang = if closed && language.len() <= 32 { language } else { "" };
-        draw_source(host, ui, l, lang, body);
+        draw_source(host, ui, l, lang, rendered);
     }
 }
 

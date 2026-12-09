@@ -1,6 +1,8 @@
 # Wingman
 
-Chats, drafts, earlier threads and context summaries are saved in `.deckcraft` and PPTX presentations. Use **Threads** to resume or delete them, then save. Sharing a presentation shares its chat text and tool receipts; rendered exports omit them. Credentials, provider configuration, approvals and preview pixels are not automatically embedded. Reopening never runs an action.
+Desktop chats, drafts, earlier threads, context summaries and tool receipts are saved as `<project filename>-wingman.json` beside the project, not inside it. The session loads when Wingman first opens; Save As follows the new project filename. Untitled projects retain chats in this window until saved. Browser builds use **Threads → Session JSON** to export or import chats explicitly. Session files contain private chat text, not credentials, provider configuration, approvals or preview pixels; reopening never runs an action.
+
+New chats leave the native project format unchanged, so stock apps can open and save the project without touching its separate session. Older embedded chats migrate to the session file before their embedded copy is removed; save the project afterward to finish migration.
 
 [Command index](wingman-commands.md) · [Capability map](wingman-parity.md)
 

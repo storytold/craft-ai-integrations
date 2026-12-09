@@ -51,8 +51,12 @@ impl PdfCraftApp {
 }
 
 impl Host for PdfHost<'_> {
-    fn project_storage_notice(&self) -> &'static str {
-        "Chats are saved in editable PDFs, not signed/read-only originals. Sharing the PDF shares its chats. Redaction and privacy cleanup remove saved chats."
+    fn project_sidecar(&self) -> Option<craft_ai_agents::wingman::project::SidecarTarget> {
+        let doc = self.app.session.get(self.app.active_ids()?.1)?;
+        Some(craft_ai_agents::wingman::project::SidecarTarget { path: doc.path.as_ref().map(Into::into), reset: doc.project_conversations_reset() })
+    }
+    fn project_pane_open(&self) -> bool {
+        self.app.wingman_open
     }
     fn project_key(&self) -> Option<String> {
         self.app.active_ids().and_then(|(_, id)| self.app.session.get(id)).map(|d| d.project_conversation_key())
@@ -104,7 +108,13 @@ impl Host for PdfHost<'_> {
         Err("Rendered scan exceeds the visual transfer limit".into())
     }
     fn initial_scope(&self) -> (String, String) {
-        (self.target(), self.app.active_ids().map_or_else(String::new, |(_, id)| id.0.to_string()))
+        (
+            self.target(),
+            self.app
+                .active_ids()
+                .and_then(|(_, id)| self.app.session.get(id).map(|doc| format!("{}:{}", id.0, doc.project_content_generation())))
+                .unwrap_or_default(),
+        )
     }
 
     fn target(&self) -> String {

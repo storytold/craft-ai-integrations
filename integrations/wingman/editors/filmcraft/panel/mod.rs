@@ -124,6 +124,12 @@ impl FilmcraftApp {
 }
 
 impl Host for FilmcraftApp {
+    fn project_sidecar(&self) -> Option<craft_ai_agents::wingman::project::SidecarTarget> {
+        Some(craft_ai_agents::wingman::project::SidecarTarget { path: self.session.path.as_ref().map(Into::into), reset: false })
+    }
+    fn project_pane_open(&self) -> bool {
+        self.wingman.open
+    }
     fn project_key(&self) -> Option<String> {
         Some(self.session.project_conversation_key())
     }

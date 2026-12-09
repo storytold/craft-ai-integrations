@@ -75,6 +75,25 @@ pub(in crate::wingman) struct State {
     export: Option<Export>,
 }
 
+impl State {
+    pub(in crate::wingman) fn forget(&mut self, key: &str) {
+        if self.key == key {
+            *self = Self::default();
+        }
+    }
+
+    fn follow(&mut self, count: usize, identity: &impl Fn(usize) -> String) {
+        if self.export.is_some() {
+            if let Some(index) = (0..count).find(|&index| identity(index) == self.key) {
+                self.selected = index;
+            } else {
+                *self = Self::default();
+            }
+        }
+        self.selected = self.selected.min(count.saturating_sub(1));
+    }
+}
+
 pub(super) fn menu(
     ui: &mut egui::Ui,
     labels: &impl Labels,
@@ -87,7 +106,7 @@ pub(super) fn menu(
     let mut copied = None;
     ui.menu_button(labels.tr("Copy recovery parts…"), |ui| {
         ui.label(labels.tr("The first copy freezes this thread for the entire export. Save every part and concatenate their json fields in order; only join matching sha256 values. Start a new export to include later messages."));
-        state.selected = state.selected.min(count.saturating_sub(1));
+        state.follow(count, &identity);
         egui::ComboBox::from_label(labels.tr("Thread")).selected_text(title(state.selected)).show_ui(ui, |ui| {
             for index in 0..count { ui.selectable_value(&mut state.selected, index, title(index)); }
         });
@@ -120,6 +139,25 @@ pub(super) fn menu(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frozen_export_follows_its_thread_into_the_archive() {
+        let mut pane = crate::wingman::Wingman::<()>::default();
+        pane.thread.line("You", "Before export");
+        let saved = pane.capture_current().unwrap();
+        pane.recovery_export = State { key: saved.id.clone(), selected: 0, number: 1, export: Some(Export::new(&saved, 17).unwrap()) };
+        let original = pane.recovery_export.export.as_ref().unwrap().part(0).unwrap();
+        pane.thread.line("Assistant", "After export");
+        pane.fresh();
+        let keys = ["new".to_owned(), pane.archives[0].id.get().unwrap().clone()];
+        pane.recovery_export.follow(keys.len(), &|index| keys[index].clone());
+        assert_eq!(pane.recovery_export.selected, 1);
+        assert_eq!(pane.recovery_export.export.as_ref().unwrap().part(0).unwrap(), original);
+        pane.recovery_export.forget("an unrelated thread");
+        assert!(pane.recovery_export.export.is_some());
+        pane.recovery_export.follow(1, &|_| "new".to_owned());
+        assert!(pane.recovery_export.export.is_none());
+    }
 
     #[test]
     fn one_snapshot_reassembles_exact_unicode_json() {

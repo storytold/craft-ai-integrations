@@ -9,8 +9,19 @@ pub trait Host<S: Default = ()>: Sized {
     fn project_key(&self) -> Option<String> {
         None
     }
+    /// Only the editor supplies this path; model arguments never select a session file.
+    fn project_sidecar(&self) -> Option<super::project::SidecarTarget> {
+        None
+    }
+    fn project_pane_open(&self) -> bool {
+        true
+    }
     fn project_storage_notice(&self) -> &'static str {
-        "Save in this editor's native project format to retain conversations. Sharing the project also shares its chats."
+        if cfg!(target_arch = "wasm32") {
+            "Browser files do not grant access to adjacent files. Use Threads → Session JSON to export or import chats separately from the project."
+        } else {
+            "Chats are saved separately as <project filename>-wingman.json beside the project. Save an untitled project first. Share the session file only if you want to share its chats."
+        }
     }
     /// Explicit privacy resets revoke recovery too; merely closing a project does not.
     fn project_conversations_revoked(&self, _key: &str) -> bool {

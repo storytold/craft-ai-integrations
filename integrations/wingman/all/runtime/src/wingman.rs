@@ -295,7 +295,10 @@ pub struct Wingman<S: Default = ()> {
     project_loaded: bool,
     project_binding: project::Binding,
     unsaved_projects: BTreeMap<String, project::Recovery>,
+    project_paths: BTreeMap<String, Option<std::path::PathBuf>>,
     recovery_export: project::RecoveryExport,
+    session_import: String,
+    sidecar_resets: std::collections::BTreeSet<String>,
     history_revision: u64,
     #[cfg(target_arch = "wasm32")]
     settings_revision: u64,
@@ -370,7 +373,6 @@ impl<S: Default> Wingman<S> {
         self.thread.assistant_line("Assistant (partial)", &turn.thinking, &turn.partial, false, turn.live_views);
     }
     fn fresh(&mut self) {
-        self.recovery_export = Default::default();
         self.history_revision = self.history_revision.wrapping_add(1);
         self.close();
         self.thread.draft = std::mem::take(&mut self.composer.text);

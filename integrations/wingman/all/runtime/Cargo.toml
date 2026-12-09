@@ -52,5 +52,5 @@ js-sys = { optional = true, version = "0.3" }
 web-sys = { optional = true, version = "0.3", features = [
     "AbortController", "AbortSignal", "Headers", "ReadableStream", "ReadableStreamDefaultReader",
     "ReferrerPolicy", "Request", "RequestCache", "RequestCredentials", "RequestInit", "RequestMode",
-    "RequestRedirect", "Response", "Storage", "Window",
+    "RequestRedirect", "Response", "Storage", "Window", "Blob", "Url", "Document", "HtmlAnchorElement", "HtmlElement", "Element", "Node",
 ] }

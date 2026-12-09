@@ -54,8 +54,11 @@ pub(super) struct WorkbookTurn {
     visual: Option<vision::Pending>,
 }
 impl Host<WorkbookTurn> for SheetApp {
-    fn project_storage_notice(&self) -> &'static str {
-        "Save as XLSX/XLSM or native JSON to retain chats. CSV and other exports omit them. Sharing the workbook shares its chats."
+    fn project_sidecar(&self) -> Option<craft_ai_agents::wingman::project::SidecarTarget> {
+        Some(craft_ai_agents::wingman::project::SidecarTarget { path: self.session.active()?.path.as_ref().map(Into::into), reset: false })
+    }
+    fn project_pane_open(&self) -> bool {
+        self.wingman.open
     }
     fn project_key(&self) -> Option<String> {
         self.session.active().map(|d| d.uid.to_string())

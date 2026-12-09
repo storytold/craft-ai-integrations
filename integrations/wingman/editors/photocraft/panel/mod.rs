@@ -309,8 +309,11 @@ fn layer_info(l: &photocraft_doc::Layer) -> Value {
 }
 
 impl Host for PhotocraftApp {
-    fn project_storage_notice(&self) -> &'static str {
-        "Save as .pcraft to retain chats. Ordinary image exports do not include them. Sharing the project shares its chats."
+    fn project_sidecar(&self) -> Option<craft_ai_agents::wingman::project::SidecarTarget> {
+        Some(craft_ai_agents::wingman::project::SidecarTarget { path: self.session.active()?.path.as_ref().map(Into::into), reset: false })
+    }
+    fn project_pane_open(&self) -> bool {
+        self.wingman_open
     }
     fn project_key(&self) -> Option<String> {
         self.session.active().map(|d| d.doc.id.0.to_string())

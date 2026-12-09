@@ -16,16 +16,21 @@ pub(super) fn page(doc: &pdfcraft_engine::Document, page: usize, start: usize, a
         let more = text.chars().count() > end;
         let row = json!({"index":a.index,"kind":a.subtype.chars().take(128).collect::<String>(),"author":a.author.as_deref().map(|s|s.chars().take(256).collect::<String>()),"rect":a.rect,"contents":chunk,"startChar":skip,"truncated":more});
         let size = row.to_string().len();
-        if !items.is_empty() && bytes + size > 48 * 1024 {
-            break;
-        }
-        items.push(row);
-        bytes += size;
-        next = if more {
+        let candidate = if more {
             Some(json!({"page":page+1,"start":position,"startChar":end}))
         } else {
             (position + 1 < count).then(|| json!({"page":page+1,"start":position+1}))
         };
+        let envelope = json!({"page":page+1,"comments":[],"continue":&candidate});
+        if !craft_ai_agents::wingman::arguments::page_fits(&envelope, bytes + size, items.len() + 1, 48 * 1024) {
+            if items.is_empty() {
+                return Err("This comment exceeds the page byte limit".into());
+            }
+            break;
+        }
+        items.push(row);
+        bytes += size;
+        next = candidate;
         if more {
             break;
         }

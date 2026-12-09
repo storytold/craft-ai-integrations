@@ -50,8 +50,11 @@ impl SlideApp {
 }
 
 impl Host for SlideApp {
-    fn project_storage_notice(&self) -> &'static str {
-        "Save as .deckcraft or PPTX to retain chats. Rendered exports omit them. Sharing the presentation shares its chats."
+    fn project_sidecar(&self) -> Option<craft_ai_agents::wingman::project::SidecarTarget> {
+        Some(craft_ai_agents::wingman::project::SidecarTarget { path: self.session.active()?.path.as_ref().map(Into::into), reset: false })
+    }
+    fn project_pane_open(&self) -> bool {
+        self.wingman_open
     }
     fn app_name(&self) -> &'static str {
         "DeckCraft"

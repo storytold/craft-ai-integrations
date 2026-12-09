@@ -23,7 +23,7 @@ pub(crate) struct Pane {
 impl Pane {
     pub(crate) fn document_replaced(&mut self) {
         self.chat.close();
-        *self = Self::default();
+        self.open = false;
     }
     pub(crate) fn hide_if_disabled(&mut self, enabled: bool) {
         if !enabled && self.open {
@@ -93,6 +93,12 @@ pub(crate) fn sync(app: &mut SoundApp) {
 const PAGE: usize = 40;
 
 impl Host for SoundApp {
+    fn project_sidecar(&self) -> Option<craft_ai_agents::wingman::project::SidecarTarget> {
+        Some(craft_ai_agents::wingman::project::SidecarTarget { path: self.engine.path.as_ref().map(Into::into), reset: false })
+    }
+    fn project_pane_open(&self) -> bool {
+        self.wingman.open
+    }
     fn app_name(&self) -> &'static str {
         "SoundCraft"
     }

@@ -2,6 +2,49 @@ use super::*;
 use std::collections::BTreeSet;
 
 #[test]
+fn positional_batches_invalidate_after_edits_but_not_reads() {
+    let mut app = PdfCraftApp::for_unit_tests();
+    let ctx = egui::Context::default();
+    let bytes = app.session.create_from_text("Batch scope", "A page").unwrap();
+    app.open_bytes(&ctx, "scope.pdf", None, bytes.to_vec()).unwrap();
+    let mut host = PdfHost { app: &mut app, ctx };
+    let before = host.initial_scope().1;
+    host.call("pdf_overview", &json!({})).unwrap();
+    assert_eq!(host.initial_scope().1, before);
+    let huge: Value = serde_json::from_str("1e400").unwrap();
+    assert_eq!(host.call("page_addText", &json!({"page":1,"rect":[20,20,180,60],"text":"invalid","size":huge})).unwrap_err(), "Invalid size");
+    assert_eq!(host.initial_scope().1, before);
+    host.call("page_insertBlank", &json!({"before":2,"width":612,"height":792})).unwrap();
+    assert_ne!(host.initial_scope().1, before);
+}
+
+#[test]
+fn comment_pages_budget_the_complete_response_and_do_not_skip_rows() {
+    let mut app = PdfCraftApp::for_unit_tests();
+    let ctx = egui::Context::default();
+    let bytes = app.session.create_from_text("Comments", "A page").unwrap();
+    app.open_bytes(&ctx, "comments.pdf", None, bytes.to_vec()).unwrap();
+    let mut host = PdfHost { app: &mut app, ctx };
+    for _ in 0..12 {
+        host.call("comment_create", &json!({"page":1,"x":20,"y":20,"text":"\\\"".repeat(1024)})).unwrap();
+    }
+    let mut request = json!({"page":1});
+    let mut returned = 0;
+    for _ in 0..12 {
+        let response = host.call("page_comments", &request).unwrap();
+        assert!(response.to_string().len() <= 48 * 1024);
+        let rows = response["comments"].as_array().unwrap();
+        assert!(!rows.is_empty());
+        returned += rows.len();
+        if response["continue"].is_null() {
+            break;
+        }
+        request = response["continue"].clone();
+    }
+    assert_eq!(returned, 12);
+}
+
+#[test]
 fn command_index_matches_the_advertised_host_contract() {
     let mut app = PdfCraftApp::for_unit_tests();
     let ctx = egui::Context::default();
@@ -55,7 +98,12 @@ fn home_ribbon_opens_the_pane_and_close_returns_focus() {
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Close Wingman").click();
     h.run_steps(2);
     assert!(!h.state().wingman_open);
-    assert!(h.state().wingman_launcher.is_some_and(|id| h.ctx.memory(|m| m.has_focus(id))));
+    assert!(
+        h.state().wingman_launcher.is_some_and(|id| h.ctx.memory(|m| m.has_focus(id))),
+        "launcher {:?}, focused {:?}",
+        h.state().wingman_launcher,
+        h.ctx.memory(|m| m.focused())
+    );
 }
 
 #[test]

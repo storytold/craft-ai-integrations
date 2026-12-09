@@ -12,12 +12,13 @@ pub(crate) struct Data {
     current: Option<Arc<Vec<u8>>>,
     saved: Option<Arc<Vec<u8>>>,
     force_save: bool,
+    privacy_reset: bool,
     revision: Option<(u64, u64)>,
 }
 
 impl Data {
     pub(crate) fn cleared() -> Self {
-        Self { current: None, saved: None, force_save: true, revision: None }
+        Self { current: None, saved: None, force_save: true, privacy_reset: true, revision: None }
     }
 }
 
@@ -32,6 +33,9 @@ fn read(cos: &pdfcraft_cos::Document) -> Result<Option<Arc<Vec<u8>>>, String> {
 }
 
 impl Document {
+    pub fn project_conversations_reset(&self) -> bool {
+        self.project_chats.as_ref().is_some_and(|data| data.privacy_reset)
+    }
     pub(crate) fn project_hidden_info(&self, which: &[crate::Hidden], mut counts: Vec<(crate::Hidden, usize)>) -> Vec<(crate::Hidden, usize)> {
         let present = self.project_chats.as_ref().map_or_else(
             || self.editor.as_ref().is_some_and(|e| e.cos.root().is_some_and(|r| e.cos.get(r).as_dict().is_some_and(|d| d.get(ENTRY).is_some()))),
@@ -100,7 +104,7 @@ impl Session {
         let doc = self.docs.iter().find(|d| d.project_conversation_key() == key).ok_or("The PDF is closed or replaced.")?;
         let bytes = match &doc.project_chats {
             Some(data) => data.current.clone(),
-            None => read(&doc.editor.as_ref().ok_or("The PDF cannot be read for editing.")?.cos)?,
+            None => doc.editor.as_ref().map(|editor| read(&editor.cos)).transpose()?.flatten(),
         };
         bytes.map(|b| serde_json::from_slice(&b).map_err(|e| format!("Cannot read the PDF's conversations: {e}"))).transpose()
     }
@@ -138,7 +142,7 @@ impl Session {
         doc.generation += 1;
         // A replacement may remove a single thread or edit private text. Incremental PDFs
         // retain old stream bytes even when the catalog points at the replacement.
-        doc.project_chats = Some(Data { current, saved, force_save: true, revision: Some((doc.generation, content)) });
+        doc.project_chats = Some(Data { current, saved, force_save: true, privacy_reset: false, revision: Some((doc.generation, content)) });
         Ok(())
     }
 }
@@ -292,6 +296,20 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_reload_and_revert_are_not_conversation_privacy_resets() {
+        let mut s = Session::default();
+        let id = s.open("Example.pdf", None, Arc::new(crate::tests::fixture(1)), None).unwrap();
+        let before = s.get(id).unwrap().project_conversation_key();
+        s.apply(id, Edit::SetInfo { key: "Title".into(), value: "Changed".into() }).unwrap();
+        s.revert(id).unwrap();
+        assert_ne!(s.get(id).unwrap().project_conversation_key(), before);
+        assert!(!s.get(id).unwrap().project_conversations_reset());
+        let bytes = s.save_bytes(id).unwrap();
+        s.reload(id, bytes).unwrap();
+        assert!(!s.get(id).unwrap().project_conversations_reset());
+    }
+
+    #[test]
     fn privacy_cleanup_cannot_resurrect_chats_on_save_or_undo() {
         let mut s = Session::default();
         let id = s.open("Example.pdf", None, Arc::new(crate::tests::fixture(1)), None).unwrap();
@@ -300,6 +318,7 @@ mod tests {
         let saved = s.save_bytes(id).unwrap();
         s.mark_saved(id, saved, None).unwrap();
         s.apply(id, Edit::Sanitize).unwrap();
+        assert!(s.get(id).unwrap().project_conversations_reset());
         let key = s.get(id).unwrap().project_conversation_key();
         assert_ne!(key, old_key);
         assert!(s.project_conversations_revoked(&old_key));
