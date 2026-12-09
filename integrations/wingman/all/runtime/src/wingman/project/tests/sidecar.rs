@@ -24,6 +24,59 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn retrying_deletion_keeps_a_new_draft_without_restoring_deleted_chats() {
+    let fixture = Fixture::new();
+    let mut host =
+        Projects { current: "A".into(), sidecar: true, pane_open: true, path: Some(fixture.project("scene.fcproj")), ..Default::default() };
+    let mut pane = Wingman::<()>::default();
+    pane.sync_project(&mut host);
+    pane.thread.line("You", "Delete this history");
+    pane.sync_project(&mut host);
+    pane.delete_project_chats();
+    let lock = fs::OpenOptions::new().read(true).write(true).open(fixture.0.join("scene.fcproj-wingman.json.lock")).unwrap();
+    lock.try_lock().unwrap();
+    pane.sync_project(&mut host);
+    assert!(pane.project_binding.failure.is_some());
+    pane.composer.text = "New draft after deletion".into();
+    drop(lock);
+    pane.sync_project(&mut host);
+    assert!(pane.project_binding.failure.is_none());
+    let saved = fs::read(fixture.sidecar("scene.fcproj")).unwrap();
+    let value = super::super::sidecar::decode(&saved).unwrap();
+    assert_eq!(value["current"]["draft"], "New draft after deletion");
+    assert!(value["current"]["transcript"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn sidecar_windows_fork_a_concurrently_edited_draft_only_once() {
+    let fixture = Fixture::new();
+    let mut host =
+        Projects { current: "A".into(), sidecar: true, pane_open: true, path: Some(fixture.project("shared.fcproj")), ..Default::default() };
+    let mut a = Wingman::<()>::default();
+    a.sync_project(&mut host);
+    a.composer.text = "Baseline".into();
+    a.sync_project(&mut host);
+    let mut b = Wingman::<()>::default();
+    b.sync_project(&mut host);
+    a.composer.text = "Draft A".into();
+    a.sync_project(&mut host);
+    b.composer.text = "Draft B".into();
+    b.sync_project(&mut host);
+    assert!(b.project_binding.failure.is_none());
+    let mut reopened = Wingman::<()>::default();
+    reopened.sync_project(&mut host);
+    assert_eq!(reopened.composer.text, "Draft B");
+    assert_eq!(reopened.archives.len(), 1);
+    assert_eq!(reopened.archives[0].draft, "Draft A");
+    b.composer.text.push('!');
+    b.sync_project(&mut host);
+    reopened = Wingman::<()>::default();
+    reopened.sync_project(&mut host);
+    assert_eq!(reopened.composer.text, "Draft B!");
+    assert_eq!(reopened.archives.len(), 1);
+}
+
+#[test]
 fn lazy_sidecars_follow_save_as_without_adding_chats_to_the_project() {
     let fixture = Fixture::new();
     let first = fixture.project("scene.fcproj");
@@ -97,6 +150,112 @@ fn save_as_after_switching_tabs_keeps_known_chats_even_with_the_pane_closed() {
         let value = super::super::sidecar::decode(&fs::read(fixture.sidecar("saved-as.fcproj")).unwrap()).unwrap();
         assert_eq!(value["current"]["draft"], "A's draft");
         assert_eq!(host.writes, 0);
+    }
+}
+
+#[test]
+fn save_as_preserves_both_sessions_and_uses_the_destinations_baseline() {
+    for same_id in [false, true] {
+        let fixture = Fixture::new();
+        let mut host =
+            Projects { current: "A".into(), sidecar: true, pane_open: true, path: Some(fixture.project("source.fcproj")), ..Default::default() };
+        let mut pane = Wingman::<()>::default();
+        pane.sync_project(&mut host);
+        pane.composer.text = "Source draft".into();
+        pane.sync_project(&mut host);
+        let original = fs::read(fixture.sidecar("source.fcproj")).unwrap();
+        let mut destination = if same_id { pane.project_snapshot().unwrap() } else { Wingman::<()>::default().project_snapshot().unwrap() };
+        destination["current"]["draft"] = "Destination draft".into();
+        fs::write(fixture.sidecar("destination.fcproj"), super::super::sidecar::export(&destination).unwrap()).unwrap();
+        host.path = Some(fixture.project("destination.fcproj"));
+        pane.sync_project(&mut host);
+        assert!(pane.project_binding.failure.is_none(), "{:?}", pane.project_binding.failure);
+        assert_eq!(fs::read(fixture.sidecar("source.fcproj")).unwrap(), original);
+        let mut reopened = Wingman::<()>::default();
+        reopened.sync_project(&mut host);
+        assert_eq!(reopened.composer.text, "Source draft");
+        assert_eq!(reopened.archives.len(), 1);
+        assert_eq!(reopened.archives[0].draft, "Destination draft");
+        pane.composer.text.push('!');
+        pane.sync_project(&mut host);
+        assert!(pane.project_binding.failure.is_none());
+        assert_eq!(pane.archives.len(), 1);
+    }
+}
+
+#[test]
+fn save_as_follows_an_existing_sidecar_without_ever_opening_the_pane() {
+    let fixture = Fixture::new();
+    let mut source = Wingman::<()>::default();
+    source.composer.text = "Not opened this time".into();
+    let text = super::super::sidecar::export(&source.project_snapshot().unwrap()).unwrap();
+    fs::write(fixture.sidecar("source.fcproj"), text.as_bytes()).unwrap();
+    let mut host = Projects { current: "A".into(), sidecar: true, path: Some(fixture.project("source.fcproj")), ..Default::default() };
+    let mut pane = Wingman::<()>::default();
+    pane.sync_project(&mut host);
+    pane.sync_project(&mut host);
+    assert!(pane.composer.text.is_empty());
+    host.path = Some(fixture.project("copy.fcproj"));
+    pane.sync_project(&mut host);
+    assert!(pane.project_binding.failure.is_none());
+    assert_eq!(fs::read(fixture.sidecar("source.fcproj")).unwrap(), text.as_bytes());
+    host.pane_open = true;
+    let mut reopened = Wingman::<()>::default();
+    reopened.sync_project(&mut host);
+    assert_eq!(reopened.composer.text, "Not opened this time");
+    assert_eq!(host.writes, 0);
+}
+
+#[test]
+fn migration_checks_the_session_lock_even_when_the_payload_is_unchanged() {
+    let fixture = Fixture::new();
+    let mut original = Wingman::<()>::default();
+    original.composer.text = "Identical saved history".into();
+    let value = original.project_snapshot().unwrap();
+    fs::write(fixture.sidecar("locked.fcproj"), super::super::sidecar::export(&value).unwrap()).unwrap();
+    let lock = fs::OpenOptions::new().read(true).write(true).create_new(true).open(fixture.0.join("locked.fcproj-wingman.json.lock")).unwrap();
+    lock.try_lock().unwrap();
+    let mut host =
+        Projects { current: "A".into(), sidecar: true, pane_open: true, path: Some(fixture.project("locked.fcproj")), ..Default::default() };
+    host.data.insert("A".into(), value.clone());
+    let mut pane = Wingman::<()>::default();
+    pane.sync_project(&mut host);
+    assert!(pane.project_binding.failure.is_some());
+    assert_eq!(host.data["A"], value);
+    assert_eq!(host.writes, 0);
+    drop(lock);
+    pane.retry_project_save();
+    pane.sync_project(&mut host);
+    assert!(pane.project_binding.failure.is_none());
+    assert!(host.data["A"].is_null());
+    assert_eq!(super::super::sidecar::decode(&fs::read(fixture.sidecar("locked.fcproj")).unwrap()).unwrap(), value);
+}
+
+#[test]
+fn migration_keeps_both_histories_but_does_not_resurrect_an_explicitly_cleared_session() {
+    for cleared in [false, true] {
+        let fixture = Fixture::new();
+        let mut embedded = Wingman::<()>::default();
+        embedded.composer.text = "Embedded draft".into();
+        let mut saved = Wingman::<()>::default();
+        saved.composer.text = "Sidecar draft".into();
+        let value = if cleared { Value::Null } else { saved.project_snapshot().unwrap() };
+        fs::write(fixture.sidecar("legacy.fcproj"), super::super::sidecar::export(&value).unwrap()).unwrap();
+        let mut host =
+            Projects { current: "A".into(), sidecar: true, pane_open: true, path: Some(fixture.project("legacy.fcproj")), ..Default::default() };
+        host.data.insert("A".into(), embedded.project_snapshot().unwrap());
+        let mut pane = Wingman::<()>::default();
+        pane.sync_project(&mut host);
+        assert!(pane.project_binding.failure.is_none());
+        assert!(host.data["A"].is_null());
+        let mut reopened = Wingman::<()>::default();
+        reopened.sync_project(&mut host);
+        if cleared {
+            assert!(reopened.composer.text.is_empty() && reopened.archives.is_empty());
+        } else {
+            assert_eq!(reopened.composer.text, "Sidecar draft");
+            assert_eq!(reopened.archives[0].draft, "Embedded draft");
+        }
     }
 }
 

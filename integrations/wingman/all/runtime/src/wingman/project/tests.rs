@@ -8,6 +8,37 @@ mod recovery;
 mod sidecar;
 
 #[test]
+fn a_full_snapshot_round_trips_with_its_export_envelope() {
+    let mut pane = Wingman::<()>::default();
+    pane.thread.line("Assistant", "");
+    let mut value = pane.project_snapshot().unwrap();
+    let used = serde_json::to_vec(&value).unwrap().len();
+    value["current"]["transcript"][0]["text"] = "\n".repeat((MAX_BYTES - used) / 2).into();
+    let text = super::sidecar::export(&value).unwrap();
+    assert!(text.len() > MAX_BYTES);
+    assert_eq!(super::sidecar::decode(text.as_bytes()).unwrap(), value);
+}
+
+#[test]
+fn explicit_deletion_clears_legacy_chats_even_without_a_native_sidecar_path() {
+    let mut host = Projects { current: "A".into(), sidecar: true, pane_open: true, ..Default::default() };
+    let mut original = Wingman::<()>::default();
+    original.composer.text = "Legacy browser draft".into();
+    host.data.insert("A".into(), original.project_snapshot().unwrap());
+    let mut pane = Wingman::<()>::default();
+    pane.sync_project(&mut host);
+    assert_eq!(pane.composer.text, "Legacy browser draft");
+    assert!(!host.data["A"].is_null());
+    pane.delete_project_chats();
+    pane.sync_project(&mut host);
+    assert!(pane.project_binding.failure.is_none());
+    assert!(host.data["A"].is_null());
+    let mut reopened = Wingman::<()>::default();
+    reopened.sync_project(&mut host);
+    assert!(reopened.composer.text.is_empty());
+}
+
+#[test]
 fn project_round_trip_keeps_all_threads_drafts_and_earlier_transcript_without_permissions() {
     let mut pane = Wingman::<()>::offline_test_fixture();
     pane.agents[0].endpoint = "http://private-endpoint.invalid/token-secret".into();

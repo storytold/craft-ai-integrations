@@ -17,7 +17,7 @@
       "base": "d69e50cb1d2922ed787e5daa0e26cc4c21cd503a",
       "feature": "bcfe123b2fcb0ef75fe559ac10f057ed42f8f602",
       "sha256": "8f265d1a34a15694ce5c77cd7afcdaa95887c08ec88f316c5aa466845496e0bb",
-      "integration_sha256": "0c810d3dc29de978805e32050b0fb8ec9997c726e57abba82825d617fdb62df8"
+      "integration_sha256": "93623ec61e0cf60c34654d9913dc19aec4a807c0850ec5c3d22603599c72334e"
     },
     "gridcraft": {
       "base": "44e40fd606f821a810d902dae104b74cb99406e0",
@@ -29,7 +29,7 @@
       "base": "dc3ad35f9cb282fb92bc0b36c32205bd4a61bbac",
       "feature": "bffa9c3e195e4c70e67d365cb37372afc3e2f4bb",
       "sha256": "2be6cb7a6fb2d5887133688e66b43434b773cd60b882696678239ef775351d1f",
-      "integration_sha256": "cbb975e6e80aa6bbab85e2eee1305229f041a0caa3da6a601f1f22d2be5014de"
+      "integration_sha256": "d0396286550fae7bed1694dce260381e58a0757a1deeae249cf4e3c36005fd03"
     },
     "photocraft": {
       "base": "eb20381039d5db9dd15b0c31481570b66be6eb69",

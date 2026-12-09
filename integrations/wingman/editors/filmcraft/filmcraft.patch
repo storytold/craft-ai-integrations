@@ -63,34 +63,34 @@ diff --git a/crates/engine/src/settings/schema.rs b/crates/engine/src/settings/s
              b("general.showEventIndicator", "Show Event Indicator", false),
              b("general.showToolTips", "Show Tool Tips", true),
              sub("general.showRichToolTips", "Show Rich Tool Tips", Kind::Bool, "general.showToolTips", false),
-diff --git a/crates/format/examples/project_folder/converter.rs b/crates/format/examples/project_folder/converter.rs
---- a/crates/format/examples/project_folder/converter.rs
-+++ b/crates/format/examples/project_folder/converter.rs
-@@ -115,7 +115,7 @@
+diff --git a/crates/format/src/project_folder/mod.rs b/crates/format/src/project_folder/mod.rs
+--- a/crates/format/src/project_folder/mod.rs
++++ b/crates/format/src/project_folder/mod.rs
+@@ -122,7 +122,7 @@
  /// makes of it (with its repairs, such as a raised `next_id`).
  fn decode_at(folder: &Path, mut records: ProjectRecords, destination: &Path) -> io::Result<(Vec<u8>, filmcraft_project::Project)> {
      paths::rebase(&mut records, &folder.join(ROOT), destination)?;
 -    let document = records.into_document().map_err(invalid)?;
-+    let document = filmcraft_format::join_records(records).map_err(invalid)?;
++    let document = crate::join_records(records).map_err(invalid)?;
      let bytes = serde_json::to_vec(&document)?;
-     let project = filmcraft_format::decode(&bytes).map_err(invalid)?.project;
+     let project = crate::decode(&bytes).map_err(invalid)?.project;
      Ok((bytes, project))
-@@ -138,7 +138,7 @@
+@@ -148,7 +148,7 @@
      let mut records = {
          let bytes = read_regular_file_bounded(source, MAX_PROJECT_BYTES)?;
-         filmcraft_format::decode(&bytes).map_err(invalid)?;
+         crate::decode(&bytes).map_err(invalid)?;
 -        ProjectRecords::split(&bytes).map_err(invalid)?
-+        filmcraft_format::split_records(&bytes).map_err(invalid)?
++        crate::split_records(&bytes).map_err(invalid)?
      };
-     if records.bins.len().saturating_add(records.items.len()) > RECORD_LIMIT {
-         return Err(invalid("too many project records"));
+     check_record_count(records.bins.len(), records.items.len())?;
+     let root = folder.join(ROOT);
 diff --git a/crates/format/src/lib.rs b/crates/format/src/lib.rs
 --- a/crates/format/src/lib.rs
 +++ b/crates/format/src/lib.rs
-@@ -53,6 +53,7 @@
- 
- pub mod atomic;
+@@ -55,6 +55,7 @@
  pub mod autosave;
+ #[cfg(not(target_arch = "wasm32"))]
+ pub mod project_folder;
 +craft_ai_agents::wingman::bind!(filmcraft_format_schema);
  
  use filmcraft_project::{Project, ProjectView};
@@ -195,14 +195,11 @@ diff --git a/crates/ui-egui/src/app/keys.rs b/crates/ui-egui/src/app/keys.rs
 diff --git a/crates/ui-egui/src/header.rs b/crates/ui-egui/src/header.rs
 --- a/crates/ui-egui/src/header.rs
 +++ b/crates/ui-egui/src/header.rs
-@@ -128,6 +128,7 @@
+@@ -151,3 +151,4 @@
              let mut guard = app.borrow_mut();
              let app: &mut FilmcraftApp = &mut guard;
              let ctx = ui.ctx().clone();
 +            crate::wingman::header(app, ui);
-             // Community: a labelled Discord button, always one click away.
-             let discord = Button::new("Discord")
-                 .icon(IconId::new("chat"))
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs

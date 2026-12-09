@@ -1,12 +1,11 @@
-use super::super::{MAX_BYTES, merge, wire};
+use super::super::{merge, wire};
+use super::LIMIT;
 use serde_json::Value;
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
 };
-
-const LIMIT: usize = MAX_BYTES + 4096;
 
 fn filename(project: &Path) -> Result<PathBuf, String> {
     let mut name = project.file_name().ok_or("The project has no filename.")?.to_os_string();
@@ -85,6 +84,7 @@ pub(super) fn store(project: &Path, expected: &Value, value: &Value, persisted: 
         Some(current) if &current != expected => {
             return Err("The adjacent Wingman session changed in another window. Retry saving chats to merge it.".into());
         }
+        Some(current) if &current == value => return Ok(()),
         None if persisted => return Err("The adjacent Wingman session was removed; it has not been recreated.".into()),
         _ => {}
     }
@@ -100,11 +100,11 @@ pub(super) fn clear(project: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn erase(project: &Path) -> Result<(), String> {
+pub(super) fn erase(project: &Path, value: &Value) -> Result<(), String> {
     let path = filename(project)?;
     regular(&path)?;
     let _lock = lock(&path)?;
-    write(&path, &Value::Null)
+    write(&path, value)
 }
 
 #[cfg(test)]

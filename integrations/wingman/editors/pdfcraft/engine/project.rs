@@ -302,11 +302,14 @@ mod tests {
         let before = s.get(id).unwrap().project_conversation_key();
         s.apply(id, Edit::SetInfo { key: "Title".into(), value: "Changed".into() }).unwrap();
         s.revert(id).unwrap();
-        assert_ne!(s.get(id).unwrap().project_conversation_key(), before);
+        assert_eq!(s.get(id).unwrap().project_conversation_key(), before);
+        assert!(!s.project_conversations_revoked(&before));
         assert!(!s.get(id).unwrap().project_conversations_reset());
         let bytes = s.save_bytes(id).unwrap();
         s.reload(id, bytes).unwrap();
         assert!(!s.get(id).unwrap().project_conversations_reset());
+        assert_eq!(s.get(id).unwrap().project_conversation_key(), before);
+        assert!(!s.project_conversations_revoked(&before));
     }
 
     #[test]

@@ -295,7 +295,7 @@ pub struct Wingman<S: Default = ()> {
     project_loaded: bool,
     project_binding: project::Binding,
     unsaved_projects: BTreeMap<String, project::Recovery>,
-    project_paths: BTreeMap<String, Option<std::path::PathBuf>>,
+    project_paths: BTreeMap<String, project::Association>,
     recovery_export: project::RecoveryExport,
     session_import: String,
     sidecar_resets: std::collections::BTreeSet<String>,

@@ -12,7 +12,7 @@ mod sidecar;
 mod transfer;
 mod ui;
 mod wire;
-pub(super) use binding::{Binding, Recovery};
+pub(super) use binding::{Association, Binding, Recovery};
 pub(super) use recovery::State as RecoveryExport;
 pub use sidecar::Target as SidecarTarget;
 

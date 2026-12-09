@@ -107,6 +107,21 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn project_folder_conversion_keeps_legacy_extensions() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source.fcproj");
+        let folder = root.path().join("folder");
+        let destination = root.path().join("copy.fcproj");
+        let mut project = Project::default();
+        project.extensions.insert("fixture".into(), std::sync::Arc::new(serde_json::json!({"draft":"Retained legacy data"})));
+        std::fs::write(&source, encode(&project, None, "fixture".into(), false)).unwrap();
+        crate::project_folder::pack(&source, &folder, crate::atomic_write_new).unwrap();
+        crate::project_folder::unpack(&folder, &destination).unwrap();
+        assert_eq!(decode(&std::fs::read(destination).unwrap()).unwrap().0.project.extensions, project.extensions);
+    }
+
+    #[test]
     fn native_extensions_require_a_reader_that_preserves_them() {
         let mut project = Project::default();
         project.extensions.insert("fixture".into(), std::sync::Arc::new(serde_json::json!({"draft":"Keep this chat"})));

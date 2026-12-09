@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
 
-const LIMIT: usize = super::MAX_BYTES + 4096;
+pub(super) const LIMIT: usize = super::MAX_BYTES + 4096;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,6 +67,8 @@ pub struct Target {
 pub(super) struct State {
     pub(super) path: Option<PathBuf>,
     pub(super) value: Value,
+    // Migration must not replace the disk observation used by compare-and-swap.
+    pub(super) initial: Option<Value>,
     pub(super) migrate: bool,
     pub(super) persisted: bool,
 }
@@ -101,10 +103,6 @@ impl State {
     }
 
     pub(super) fn store(&mut self, expected: &Value, value: Value) -> Result<(), String> {
-        if self.persisted && expected == &value {
-            self.value = value;
-            return Ok(());
-        }
         #[cfg(target_arch = "wasm32")]
         let _ = expected;
         #[cfg(not(target_arch = "wasm32"))]
@@ -116,13 +114,13 @@ impl State {
         Ok(())
     }
 
-    pub(super) fn erase(&mut self) -> Result<(), String> {
+    pub(super) fn erase(&mut self, value: Value) -> Result<(), String> {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = &self.path {
-            native::erase(path)?;
+            native::erase(path, &value)?;
             self.persisted = true;
         }
-        self.value = Value::Null;
+        self.value = value;
         Ok(())
     }
 
@@ -141,7 +139,13 @@ impl State {
             {
                 state.value = value;
                 state.persisted = true;
-                state.migrate = legacy().ok().flatten().is_some_and(|v| !v.is_null());
+                if let Some(legacy) = legacy()?.filter(|value| !value.is_null()) {
+                    // A persisted null records deletion; stale embedded chats must not revive it.
+                    if !state.value.is_null() {
+                        state.initial = Some(super::merge::reconcile(state.value.clone(), &legacy, &Default::default())?);
+                    }
+                    state.migrate = true;
+                }
                 return Ok(state);
             }
             state.value = legacy()?.unwrap_or(Value::Null);

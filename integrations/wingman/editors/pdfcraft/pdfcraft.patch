@@ -227,20 +227,19 @@ diff --git a/crates/engine/src/session/save.rs b/crates/engine/src/session/save.
          doc.generation += 1;
          let refreshed = if renumbered { Self::refresh_renumbered(doc) } else { Self::refresh(doc) };
          refreshed.inspect_err(|_| Self::show_released(doc))
-@@ -156,6 +160,8 @@
+@@ -156,6 +160,7 @@
          editor.keys = keys;
          editor.undo.clear();
          editor.redo.clear();
 +        doc.project_chats = None;
-+        doc.project_chat_epoch = doc.project_chat_epoch.wrapping_add(1);
          Self::adopt_keys(doc);
          Self::sync_dirty(doc);
          // The changes whose exits ran are gone with the rest: skip no exit.
-@@ -183,11 +189,13 @@
+@@ -183,11 +188,13 @@
              return Err(OpenError::Invalid("a script is still running in this document; retry the reload once it finishes".into()));
          }
          let (name, path, generation) = (doc.name.clone(), doc.path.clone(), doc.generation);
-+        let chat_epoch = doc.project_chat_epoch.wrapping_add(1);
++        let chat_epoch = doc.project_chat_epoch;
          let password = doc.editor.as_ref().and_then(|e| e.keys.reopen.clone()).or_else(|| doc.password.clone());
          let new_id = self.open(name, path, bytes, password.as_deref())?;
          let at = self.docs.iter().position(|d| d.id == new_id).ok_or_else(|| OpenError::Invalid("the new version was not kept".into()))?;
@@ -250,7 +249,7 @@ diff --git a/crates/engine/src/session/save.rs b/crates/engine/src/session/save.
          // How the document is shown is the reader's, not the file's: reading colours and hidden
          // comments stay as they were (#3443). `open` built the renderer with the defaults.
          if let Some(old) = self.docs.get(old)
-@@ -216,7 +224,9 @@
+@@ -216,7 +223,9 @@
          let d = self.get(id).filter(|d| d.dirty)?;
          // The working bytes hold typed Password-field values (#3926, #3944): a recovery file
          // is written from a copy without them, and none is written if that copy fails.
@@ -261,7 +260,7 @@ diff --git a/crates/engine/src/session/save.rs b/crates/engine/src/session/save.
              Some(e) => {
                  match writable(&e.cos).and_then(|c| write_incremental(&c, &SaveOptions::default()).map_err(|e| EditError::Write(e.to_string()))) {
                      Ok(b) => Arc::new(b),
-@@ -224,7 +234,7 @@
+@@ -224,7 +233,7 @@
                  }
              }
              None => d.bytes.clone(),

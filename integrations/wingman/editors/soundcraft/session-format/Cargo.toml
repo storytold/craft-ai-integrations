@@ -12,15 +12,15 @@ publish = false
 resolver = "3"
 
 [dependencies]
-craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "77ade517ecb2a6ad86feb2f9983a098ad5738fc6", features = ["lossless-encode", "peaks"] }
-craft-midi = { git = "https://github.com/storytold/craft-libs", rev = "77ade517ecb2a6ad86feb2f9983a098ad5738fc6", features = ["serde"] }
-craft-time = { git = "https://github.com/storytold/craft-libs", rev = "77ade517ecb2a6ad86feb2f9983a098ad5738fc6" }
-craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "77ade517ecb2a6ad86feb2f9983a098ad5738fc6" }
+craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "a841cab0cc5ddec1edde041ffb1cdb42de709d0a", features = ["lossless-encode", "peaks"] }
+craft-midi = { git = "https://github.com/storytold/craft-libs", rev = "a841cab0cc5ddec1edde041ffb1cdb42de709d0a", features = ["serde"] }
+craft-time = { git = "https://github.com/storytold/craft-libs", rev = "a841cab0cc5ddec1edde041ffb1cdb42de709d0a" }
+craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "a841cab0cc5ddec1edde041ffb1cdb42de709d0a" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 
 [dev-dependencies]
-craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "77ade517ecb2a6ad86feb2f9983a098ad5738fc6", features = ["decode", "serde"] }
-craft-testkit = { git = "https://github.com/storytold/craft-libs", rev = "77ade517ecb2a6ad86feb2f9983a098ad5738fc6" }
+craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "a841cab0cc5ddec1edde041ffb1cdb42de709d0a", features = ["decode", "serde"] }
+craft-testkit = { git = "https://github.com/storytold/craft-libs", rev = "a841cab0cc5ddec1edde041ffb1cdb42de709d0a" }
 proptest = "1"

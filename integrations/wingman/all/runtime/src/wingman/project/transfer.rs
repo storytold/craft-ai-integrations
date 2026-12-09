@@ -18,7 +18,7 @@ impl<S: Default> Wingman<S> {
             }
             ui.label(l.tr("Paste session JSON to import. This replaces the pane's chats, not the project. No action or approval is restored."));
             let label = ui.label(l.tr("Session JSON"));
-            ui.add(egui::TextEdit::multiline(&mut self.session_import).char_limit(super::MAX_BYTES).desired_rows(4)).labelled_by(label.id);
+            ui.add(egui::TextEdit::multiline(&mut self.session_import).char_limit(super::sidecar::LIMIT).desired_rows(4)).labelled_by(label.id);
             if ui
                 .add_enabled(self.turn.is_none() && !self.session_import.trim().is_empty(), egui::Button::new(l.tr("Replace chats from JSON")))
                 .clicked()
