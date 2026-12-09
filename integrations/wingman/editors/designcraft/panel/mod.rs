@@ -165,7 +165,7 @@ fn actions() -> Vec<Action> {
             "selection.set",
             "Layout",
             "Select exact layout item IDs in the document.",
-            json!({"ids":{"type":"array","items":{"type":"integer"},"maxItems":256}}),
+            json!({"ids":{"type":"array","items":{"type":"integer","minimum":0},"maxItems":256}}),
             &["ids"],
         ),
         action(

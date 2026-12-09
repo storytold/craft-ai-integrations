@@ -11,6 +11,7 @@ mod recovery;
 mod ui;
 mod wire;
 pub(super) use binding::{Binding, Recovery};
+pub(super) use recovery::State as RecoveryExport;
 
 pub use crate::project_data::{KEY, MAX_BYTES};
 const VERSION: u32 = 2;
@@ -139,7 +140,7 @@ impl SavedThread {
         let owner = self.profile.as_ref().and_then(|profile| agents.iter().find(|a| Profile::from(*a) == *profile)).map(AgentKey::from);
         let mut transcript = self.transcript.into_iter().map(SavedLine::restore).collect::<Result<VecDeque<_>, _>>()?;
         let log = transcript.split_off(transcript.len().saturating_sub(160));
-        Ok(Thread {
+        let mut thread = Thread {
             id: std::cell::OnceCell::from(self.id),
             title: self.title,
             draft: self.draft,
@@ -150,7 +151,9 @@ impl SavedThread {
             log,
             history: self.history.iter().map(|batch| wire::messages(batch)).collect::<Result<_, _>>()?,
             ..Default::default()
-        })
+        };
+        thread.trim_log();
+        Ok(thread)
     }
 }
 
@@ -194,7 +197,7 @@ impl<S: Default> Wingman<S> {
         let mut current = SavedThread::capture_recovery(&self.thread, &self.composer.text, &self.agents)?;
         if let Some(turn) = &self.turn {
             let messages = wire::messages(&turn.wire)?;
-            if !messages.is_empty() {
+            if messages.iter().any(|m| m["role"] == "assistant") {
                 current.history.push(messages);
             }
             for (speaker, text) in [("Thinking", &turn.thinking), ("Assistant (partial)", &turn.partial)] {
@@ -220,6 +223,7 @@ impl<S: Default> Wingman<S> {
         }
         let mut thread = project.current.restore(&self.agents)?;
         let archives = project.archives.into_iter().map(|t| t.restore(&self.agents)).collect::<Result<_, _>>()?;
+        self.recovery_export = Default::default();
         self.close();
         self.composer = Default::default();
         self.composer.text = std::mem::take(&mut thread.draft);

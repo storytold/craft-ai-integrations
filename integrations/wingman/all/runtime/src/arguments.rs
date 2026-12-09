@@ -4,14 +4,26 @@ use crate::Tool;
 use serde_json::{Value, json};
 
 /// Version token for a paged tool's approved snapshot.
-pub fn snapshot_revision(value: &Value) -> String {
+pub fn snapshot_revision(value: &impl serde::Serialize) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     use std::fmt::Write as _;
+    struct Hash(Sha256);
+    impl std::io::Write for Hash {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.update(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut hash = Hash(Sha256::new());
+    serde_json::to_writer(&mut hash, value).map_err(|e| e.to_string())?;
     let mut token = String::with_capacity(64);
-    for byte in Sha256::digest(value.to_string().as_bytes()) {
+    for byte in hash.0.finalize() {
         let _ = write!(token, "{byte:02x}");
     }
-    token
+    Ok(token)
 }
 
 fn object(properties: Value, required: &[&str]) -> Value {
@@ -154,7 +166,7 @@ mod tests {
                 "Edit",
                 "",
                 json!({
-                    "ids":{"type":"array","items":{"type":"integer"},"minItems":1,"maxItems":2},
+                    "ids":{"type":"array","items":{"type":"integer","minimum":0},"minItems":1,"maxItems":2},
                     "mode":{"type":"string","enum":["left","right"]}, "space":{"type":"number","minimum":0}
                 }),
                 &["ids", "mode"],

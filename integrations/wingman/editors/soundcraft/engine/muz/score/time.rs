@@ -62,7 +62,7 @@ impl Rat {
         self.0 as f64 / self.1 as f64
     }
     pub fn ticks(self) -> Result<i64, String> {
-        if self.0 < 0 || Self::int(1_000_000).lt(self) {
+        if self.0 < 0 || Self::int(super::MAX_TICKS / 960).lt(self) {
             return Err("position outside 0–1,000,000 beats".into());
         }
         Ok(((i128::from(self.0) * 960 + i128::from(self.1) / 2) / i128::from(self.1)) as i64)

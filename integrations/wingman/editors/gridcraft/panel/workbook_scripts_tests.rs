@@ -1,6 +1,61 @@
 use super::*;
 
 #[test]
+fn streamed_script_identity_matches_the_same_visible_json_without_a_second_full_projection() {
+    let steps = vec![json!({"command":"cell.set","params":{"sheet":"Sheet1","cell":"A1","input":"Δ","secret":"private"}})];
+    let expected = Json::Array(steps.iter().map(script_step).collect());
+    assert_eq!(
+        craft_ai_agents::wingman::arguments::snapshot_revision(&VisibleSteps(&steps)).unwrap(),
+        craft_ai_agents::wingman::arguments::snapshot_revision(&expected).unwrap()
+    );
+}
+
+#[test]
+fn dispatcher_continues_a_named_script_without_losing_its_identity() {
+    let mut session = gridcraft_engine::Session::new();
+    session.new_workbook();
+    let text = "Δ".repeat(12_000);
+    session
+        .execute(
+            "automate.newScript",
+            json!({"name":"Fill","commands":[{"command":"cell.set","params":{"sheet":"Sheet1","cell":"A1","input":text}}]}),
+        )
+        .unwrap();
+    let mut app = SheetApp::new(session, Default::default());
+    let mut args = json!({"name":"Fill"});
+    let mut chunks = String::new();
+    loop {
+        let page = super::execute(&mut app, "read_script", &args, false).unwrap();
+        assert_eq!(page["name"], "Fill");
+        chunks.push_str(page["items"][0]["argsJsonChunk"].as_str().unwrap());
+        if page["continue"].is_null() {
+            break;
+        }
+        args = page["continue"].clone();
+        assert_eq!(args["name"], "Fill");
+    }
+    assert_eq!(serde_json::from_str::<Json>(&chunks).unwrap()["input"], text);
+}
+
+#[test]
+fn saved_steps_keep_the_explicit_sheet_and_recheck_native_protection_when_run() {
+    let mut session = gridcraft_engine::Session::new();
+    session.new_workbook();
+    session.execute("home.insertSheet", json!({"name":"Locked"})).unwrap();
+    session.execute("review.protectSheet", json!({})).unwrap();
+    let mut app = SheetApp::new(session, Default::default());
+    let script = |sheet| json!({"name":"Fill","steps":[{"tool":"set_cell","args":{"sheet":sheet,"cell":"A1","input":"value"}}]});
+    assert!(super::execute(&mut app, "save_script", &script("Sheet1"), true).is_ok());
+    assert_eq!(app.run("automate.runScript", json!({"name":"Fill"})).unwrap()["ran"], 1);
+    let read = super::execute(&mut app, "read_script", &json!({"name":"Fill"}), false).unwrap();
+    assert_eq!(read["items"][0]["args"]["sheet"], "Sheet1");
+    let mut blocked = script("Locked");
+    blocked["name"] = json!("Blocked");
+    super::execute(&mut app, "save_script", &blocked, true).unwrap();
+    assert!(app.run("automate.runScript", json!({"name":"Blocked"})).is_err());
+}
+
+#[test]
 fn saved_script_projects_border_style_and_pages_only_allowed_arguments() {
     let border = script_step_page(&json!({"command":"home.borders","params":{"sheet":"Sheet1","range":"B1","preset":"all","style":"dashed"}}), 0, 0);
     assert_eq!(border["args"]["lineStyle"], "dashed");

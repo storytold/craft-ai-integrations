@@ -44,7 +44,7 @@ impl Inventory {
             ("data.validation", _, _) => ("direct", Some("set_validation")),
             ("dialog:comment", _, v) if v.contains("Note") => ("equivalent", Some("set_note")),
             ("dialog:comment", _, _) => ("equivalent", Some("set_comment")),
-            ("dialog:macroEditor", _, "New Macro" | "Create") => ("equivalent", Some("save_script")),
+            ("dialog:macroEditor", _, "New Macro" | "Create") => ("guide", None),
             ("dialog:macroEditor", _, "Edit") => ("equivalent", Some("edit_macro_draft")),
             ("chart.addElement", _, v) if v.starts_with("Data Table:") => ("guide", None),
             ("chart.set", _, "Horizontal Borders" | "Vertical Borders" | "Outline" | "Show Legend Keys") => ("guide", None),
@@ -163,10 +163,11 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     }
     surface::controls(&ui, "", &mut index)?;
     surface::controls(&panel, "wingman/", &mut index)?;
+    index.add("File", "Options / General", "Interface size", "view.interfaceScale");
     // These widgets render inside Grid's own dock. Do not scan the entire
     // runtime or other editors' tools and advertise controls Grid never shows.
     let shared = integration.join("../../all/runtime/src/wingman");
-    for widget in ["panel", "composer", "display", "context_meter", "message_view", "project/ui"] {
+    for widget in ["panel", "panel/settings", "composer", "display", "context_meter", "message_view", "project/ui"] {
         surface::control_file(&shared.join(format!("{widget}.rs")), format!("wingman/shared/{widget}"), &mut index)?;
     }
     // The thumbnails are painted at runtime; their names are static upstream metadata.

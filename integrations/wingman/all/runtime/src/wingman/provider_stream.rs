@@ -8,6 +8,7 @@ const MAX_CALLS: usize = 32;
 const ARG_LIMIT: usize = 512 * 1024;
 // A byte limit on raw SSE frames alone still permits a single enormous egui label.
 const TEXT_LIMIT: usize = 512 * 1024;
+const FRAME_LIMIT: usize = 4 * 1024 * 1024;
 
 // Apply the same recovery policy to HTTP error bodies and errors inside a successful stream.
 // Never echo the provider's text: even an error can contain the original prompt.
@@ -123,11 +124,15 @@ impl Assembly {
             }
             if !message["tool_calls"].is_null() {
                 let calls = message["tool_calls"].as_array().ok_or("Invalid provider tool-call list.")?;
+                let mut indices = BTreeSet::new();
                 for (i, c) in calls.iter().enumerate() {
                     let index = match &c["index"] {
                         Value::Null => partial.is_none().then_some(i),
                         n => Some(n.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("Invalid tool index.")?),
                     };
+                    if index.is_some_and(|index| !indices.insert(index)) {
+                        return Err("Duplicate tool index in one message delta; no calls were applied.".into());
+                    }
                     self.call(index, c, calls.len() == 1)?;
                 }
             }
@@ -377,11 +382,19 @@ impl Lines {
                 && (end == b'\n' || (sse && end == b'\r'))
             {
                 self.skip_lf = sse && end == b'\r';
+                self.check_pending(body.len())?;
                 self.pending.extend_from_slice(body);
                 self.line(a, notify)?;
             } else {
+                self.check_pending(segment.len())?;
                 self.pending.extend_from_slice(segment);
             }
+        }
+        Ok(())
+    }
+    fn check_pending(&self, added: usize) -> Result<(), String> {
+        if added > FRAME_LIMIT.saturating_sub(self.pending.len()) {
+            return Err("Provider stream line exceeds 4 MiB; no calls were applied.".into());
         }
         Ok(())
     }
@@ -404,7 +417,11 @@ impl Lines {
         } else if line.is_empty() {
             self.dispatch(a, notify)?;
         } else if let Some(s) = line.strip_prefix(b"data:") {
-            self.data.extend_from_slice(s.strip_prefix(b" ").unwrap_or(s));
+            let s = s.strip_prefix(b" ").unwrap_or(s);
+            if s.len().saturating_add(1) > FRAME_LIMIT.saturating_sub(self.data.len()) {
+                return Err("Provider stream event exceeds 4 MiB; no calls were applied.".into());
+            }
+            self.data.extend_from_slice(s);
             self.data.push(b'\n');
         }
         Ok(())

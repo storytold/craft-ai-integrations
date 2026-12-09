@@ -27,6 +27,8 @@ fn includes_input(stream: TokenStream, rust: bool) -> bool {
 
 #[derive(Default)]
 struct Refs {
+    directory: PathBuf,
+    scope: PathBuf,
     forwarding_macros: BTreeSet<String>,
     forwarding_rust: BTreeSet<String>,
     calls: BTreeMap<String, BTreeSet<PathBuf>>,
@@ -38,8 +40,18 @@ impl Refs {
         let literal = lit.to_string();
         let literal = literal.strip_prefix('r').map_or(literal.as_str(), |s| s.trim_matches('#'));
         let Some(value) = literal.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else { return };
-        let path = Path::new(value.trim_start_matches("./"));
-        if let Some(path) = candidates.get(path) {
+        let mut path = PathBuf::new();
+        for component in self.directory.join(value).components() {
+            match component {
+                std::path::Component::CurDir => {}
+                std::path::Component::Normal(part) => path.push(part),
+                std::path::Component::ParentDir if path.pop() => {}
+                _ => return,
+            }
+        }
+        if let Ok(path) = path.strip_prefix(&self.scope)
+            && let Some(path) = candidates.get(path)
+        {
             self.calls.entry(caller.into()).or_default().insert(path.clone());
         }
     }
@@ -107,7 +119,7 @@ pub(super) fn referenced(
         .filter(|p| p.extension().is_some_and(|e| e == "rs"))
         .cloned()
         .collect();
-    let mut refs = Refs::default();
+    let mut refs = Refs { scope: rel.to_path_buf(), ..Default::default() };
     let mut scanned = BTreeSet::new();
     while !scan.is_empty() {
         for file in std::mem::take(&mut scan) {
@@ -125,6 +137,7 @@ pub(super) fn referenced(
                 &disk
             };
             if let Some(tokens) = std::str::from_utf8(bytes).ok().and_then(|s| s.parse().ok()) {
+                refs.directory = file.parent().unwrap_or(rel).to_path_buf();
                 refs.scan(tokens, &candidates);
             }
         }

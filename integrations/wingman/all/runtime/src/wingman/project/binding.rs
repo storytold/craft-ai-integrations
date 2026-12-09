@@ -70,6 +70,13 @@ impl<S: Default> Wingman<S> {
             super::merge::reconcile(value.clone(), &remote, &self.project_binding.versions)?
         };
         let changed = (value != merged && !merged.is_null()).then(|| super::merge::read(&merged)).transpose()?;
+        let retained_deletion = changed.as_ref().is_some_and(|project| {
+            project.archives.iter().any(|t| {
+                self.project_binding.versions.contains(&t.id)
+                    && !value["archives"].as_array().into_iter().flatten().any(|saved| saved["id"] == t.id)
+                    && self.archives.iter().all(|saved| saved.id.get() != Some(&t.id))
+            })
+        });
         let versions = super::merge::versions(&merged)?;
         let adopted = if let Some(project) = &changed {
             (value["current"]["id"] == merged["current"]["id"] && value["current"] != merged["current"])
@@ -100,6 +107,9 @@ impl<S: Default> Wingman<S> {
         self.project_binding.stamp = Some(self.project_stamp());
         self.project_binding.failure = None;
         self.project_binding.delete_all = false;
+        if retained_deletion {
+            self.note = "A newer saved chat from another window was retained. Review saved threads before deleting it again.".into();
+        }
         Ok(())
     }
 
@@ -111,9 +121,14 @@ impl<S: Default> Wingman<S> {
 
     /// Run even for a hidden pane. Conversation data belongs to the document, not its paint cycle.
     pub fn sync_project(&mut self, host: &mut impl Host<S>) {
+        let parked = self.unsaved_projects.len();
         self.unsaved_projects.retain(|key, _| !host.project_conversations_revoked(key));
+        if self.unsaved_projects.len() != parked {
+            self.recovery_export = Default::default();
+        }
         let key = host.project_key();
         if key != self.project_binding.key {
+            self.recovery_export = Default::default();
             let revoked = self.project_binding.key.as_ref().is_some_and(|key| host.project_conversations_revoked(key));
             self.close();
             // The host may still own the previous project in another tab. Never write to the
@@ -129,10 +144,6 @@ impl<S: Default> Wingman<S> {
             };
             if !revoked
                 && previous.binding.failure.is_some()
-                && (previous.thread.has_content()
-                    || !previous.archives.is_empty()
-                    || !previous.composer.text.is_empty()
-                    || previous.binding.delete_all)
                 && let Some(key) = &previous.binding.key
             {
                 self.unsaved_projects.insert(key.clone(), previous);
@@ -146,6 +157,14 @@ impl<S: Default> Wingman<S> {
                 self.archives = recovered.archives;
                 self.composer = recovered.composer;
                 self.project_binding = recovered.binding;
+                if self.project_binding.blocked
+                    && host
+                        .load_project_conversations(key.as_deref().unwrap_or_default())
+                        .and_then(|v| super::merge::versions(&v.unwrap_or(Value::Null)))
+                        .is_ok()
+                {
+                    self.project_binding.blocked = false;
+                }
                 self.project_loaded = true;
                 self.project_binding.stamp = None;
             } else if let Some(key) = &key {
@@ -170,6 +189,7 @@ impl<S: Default> Wingman<S> {
     }
 
     pub(in crate::wingman) fn delete_project_chats(&mut self) {
+        self.recovery_export = Default::default();
         self.close();
         self.thread = Default::default();
         self.archives.clear();

@@ -5,7 +5,16 @@ use std::collections::{BTreeMap, hash_map::RandomState};
 use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub(super) type Versions = BTreeMap<String, [u8; 32]>;
+#[derive(Default, PartialEq, Eq)]
+pub(super) struct Versions {
+    current: String,
+    threads: BTreeMap<String, [u8; 32]>,
+}
+impl Versions {
+    pub(super) fn contains(&self, id: &str) -> bool {
+        self.threads.contains_key(id)
+    }
+}
 
 pub(super) fn new_id() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -57,10 +66,16 @@ pub(super) fn read(value: &Value) -> Result<Project, String> {
 
 pub(super) fn versions(value: &Value) -> Result<Versions, String> {
     if value.is_null() {
-        return Ok(Versions::new());
+        return Ok(Versions::default());
     }
     let project = read(value)?;
-    std::iter::once(&project.current).chain(&project.archives).map(|t| Ok((t.id.clone(), fingerprint(t)?))).collect()
+    Ok(Versions {
+        current: project.current.id.clone(),
+        threads: std::iter::once(&project.current)
+            .chain(&project.archives)
+            .map(|t| Ok((t.id.clone(), fingerprint(t)?)))
+            .collect::<Result<_, String>>()?,
+    })
 }
 
 /// Independent windows may add threads, but must not overwrite another window's newer history.
@@ -69,20 +84,23 @@ pub(super) fn reconcile(local: Value, remote: &Value, base: &Versions) -> Result
     if &remote_versions == base {
         return Ok(local);
     }
+    if remote_versions.threads == base.threads && remote_versions.current != base.current {
+        return Err("Another window selected a different saved chat. Your conversation is retained; reload saved chats before saving.".into());
+    }
     if local.is_null() {
         return Err(
             "Another window changed saved chats. Clearing this pane cannot delete that newer history; reload it or use Delete all chats explicitly."
                 .into(),
         );
     }
-    if base.keys().any(|id| !remote_versions.contains_key(id)) {
+    if base.threads.keys().any(|id| !remote_versions.threads.contains_key(id)) {
         return Err("Another window deleted saved chats. Your unsaved conversation is retained; copy it or discard it before reloading.".into());
     }
     let mut local = read(&local)?;
     let remote = read(remote)?;
     for mut incoming in std::iter::once(remote.current).chain(remote.archives) {
         let next = fingerprint(&incoming)?;
-        if base.get(&incoming.id) == Some(&next) {
+        if base.threads.get(&incoming.id) == Some(&next) {
             continue;
         }
         if incoming.id == local.current.id {
@@ -90,7 +108,7 @@ pub(super) fn reconcile(local: Value, remote: &Value, base: &Versions) -> Result
             if current == next {
                 continue;
             }
-            if base.get(&incoming.id) == Some(&current) {
+            if base.threads.get(&incoming.id) == Some(&current) {
                 local.current = incoming;
                 continue;
             }
@@ -101,7 +119,7 @@ pub(super) fn reconcile(local: Value, remote: &Value, base: &Versions) -> Result
             if current == next {
                 continue;
             }
-            if base.get(&incoming.id) == Some(&current) {
+            if base.threads.get(&incoming.id) == Some(&current) {
                 *existing = incoming;
                 continue;
             }

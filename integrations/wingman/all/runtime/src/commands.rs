@@ -42,7 +42,7 @@ impl Action {
                 }
                 "strings" => json!({"type":"array","items":{"type":"string","maxLength":1024},"maxItems":256}),
                 "ids" => json!({"type":"array","items":{"type":"integer","minimum":0},"maxItems":256}),
-                "index" => json!({"type":"integer","minimum":0}),
+                "index" => json!({"type":"integer","minimum":0,"maximum":u32::MAX}),
                 "text" => json!({"type":"string","maxLength":65536}),
                 "string" => json!({"type":"string","maxLength":1024}),
                 "integer" | "number" | "boolean" | "object" => json!({"type":kind}),

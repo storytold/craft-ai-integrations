@@ -273,6 +273,9 @@ pub fn project(body: &mut Value, native: bool, request_limit: usize, model: &str
 }
 
 pub(super) fn project_saving(body: &mut Value, native: bool, request_limit: usize, model: &str, cache: Option<&mut Cache>, needed: usize) -> usize {
+    if needed == 0 {
+        return 0;
+    }
     struct Counter(usize);
     impl std::io::Write for Counter {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {

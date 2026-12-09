@@ -4,7 +4,7 @@ Native sessions, bundles and recovery snapshots retain chats, drafts, earlier th
 
 [Command index](wingman-commands.md) · [Capability map](wingman-parity.md)
 
-Enable **Preferences → Display → Show Wingman pane**, then select the **Wingman** tile at the right of the Edit toolbar or Mix ribbon. The chat docks on the right; drag its left edge to resize it. **Open JSON** opens the current desktop profile’s configuration.
+Enable **Preferences → Display → Show Wingman pane**, then select the **Wingman** tile at the right of the Edit toolbar or Mix ribbon. In a detached Mix window the tile opens the one shared chat in the main Edit window and brings it forward. The chat docks on the right; drag its left edge to resize it. **Open JSON** opens the current desktop profile’s configuration.
 
 `@session` includes the sample rate and playhead. `@selection` includes the edit range and selected track and clip IDs. The model can inspect tracks, active playlists, memory locations and volume automation in pages of 40. An edit position is an **absolute sample offset**, not a video frame or beat: at 48 kHz, sample 96,000 is two seconds.
 
@@ -28,12 +28,13 @@ The same compiler works without the editor. Save the example as `windowlight.muz
 ```sh
 soundcraft-cli muz check windowlight.muz
 soundcraft-cli muz check - < windowlight.muz
+soundcraft-cli muz inspect windowlight.muz --view score --limit 32
 soundcraft-cli muz apply windowlight.muz --at-tick 0 --save windowlight.scraft
 ```
 
-The engine IDs are `muz.check`, `muz.read`, and `muz.apply`. For example,
-`soundcraft-cli run --in windowlight.scraft --cmd 'muz.read={"clip":1}'`
-reads clip 1 (use the ID printed by Apply). A `soundcraft-cli script` command
+The engine IDs are `muz.check`, `muz.inspect`, `muz.read`, and `muz.apply`. For example,
+`soundcraft-cli run --in windowlight.scraft --cmd 'muz.read={"clip":2}'`
+reads the fresh example's first clip (always use the actual ID printed by Apply). A `soundcraft-cli script` command
 file uses one `ID JSON` per line and accepts the same inline source and
 revision as Wingman. Only the local CLI accepts a file path or stdin;
 the agent tools accept source text or a clip ID.

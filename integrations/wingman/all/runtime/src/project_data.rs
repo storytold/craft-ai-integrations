@@ -10,6 +10,27 @@ pub fn check_json(bytes: &[u8]) -> Result<(), String> {
 pub const KEY: &str = "wingman.conversations";
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
+/// Move opaque uses of our reserved transport name aside without overwriting any value.
+/// A subsequent import recognizes only the new canonical payload; retained values stay inert.
+pub fn preserve_reserved_names<'a>(reserved: &str, names: impl IntoIterator<Item = &'a mut String>) {
+    let names: Vec<_> = names.into_iter().collect();
+    let mut occupied: std::collections::BTreeSet<_> = names.iter().map(|name| name.to_ascii_lowercase()).collect();
+    let mut next = 0usize;
+    for name in names {
+        if !name.eq_ignore_ascii_case(reserved) {
+            continue;
+        }
+        loop {
+            next += 1;
+            let candidate = format!("{reserved}.retained.{next}");
+            if occupied.insert(candidate.to_ascii_lowercase()) {
+                *name = candidate;
+                break;
+            }
+        }
+    }
+}
+
 pub fn check_size(value: &Value) -> Result<(), String> {
     fn visit(value: &Value, depth: usize, bytes: &mut usize) -> Result<(), String> {
         if depth > 64 {
@@ -61,6 +82,13 @@ pub fn check_size(value: &Value) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn opaque_reserved_values_keep_unique_inert_names() {
+        let mut names = ["payload".to_owned(), "PAYLOAD".to_owned(), "payload.retained.1".to_owned(), "other".to_owned()];
+        preserve_reserved_names("payload", names.iter_mut());
+        assert_eq!(names, ["payload.retained.2", "payload.retained.3", "payload.retained.1", "other"]);
+    }
 
     #[test]
     fn native_json_validation_enforces_the_readers_nesting_budget() {

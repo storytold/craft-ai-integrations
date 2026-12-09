@@ -89,7 +89,7 @@ def run(apps_dir):
             raise ValueError(f"{app}: unexpectedly empty native patch")
         dest = EDITORS / app / f"{app}.patch"
         payload = git(repo, "-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false", "diff", "--no-ext-diff", "--no-textconv",
-                      "--diff-algorithm=myers", "--no-indent-heuristic", "--no-renames", "--binary",
+                      "--diff-algorithm=myers", "--no-indent-heuristic", "--no-renames", "--binary", "-O", os.devnull,
                       "--full-index", "--unified=3", "--inter-hunk-context=0", "--no-color", "--src-prefix=a/", "--dst-prefix=b/",
                       base, feature, "--", *paths)
         if hashlib.sha256(payload).hexdigest() != record["sha256"]:

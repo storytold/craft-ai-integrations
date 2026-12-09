@@ -4,6 +4,7 @@ use crate::Labels;
 
 impl<S: Default> Wingman<S> {
     pub(in crate::wingman) fn project_recovery_ui(&mut self, ui: &mut egui::Ui, l: impl Labels) {
+        let mut export = std::mem::take(&mut self.recovery_export);
         if let Some(error) = &self.project_binding.failure {
             ui.colored_label(ui.visuals().error_fg_color, l.tr("Chat history is not saved:"));
             ui.label(error);
@@ -20,8 +21,13 @@ impl<S: Default> Wingman<S> {
                 if let Some(result) = recovery::menu(
                     ui,
                     &l,
+                    &mut export,
                     self.archives.len() + 1,
                     |index| if index == 0 { l.tr("Current thread").to_owned() } else { format!("{}: {}", index, self.archives[index - 1].title) },
+                    |index| {
+                        let thread = if index == 0 { &self.thread } else { &self.archives[index - 1] };
+                        format!("{}:{}", self.project_binding.key().unwrap_or_default(), thread.id.get_or_init(super::merge::new_id))
+                    },
                     |index| {
                         if index == 0 {
                             self.capture_current()
@@ -39,6 +45,7 @@ impl<S: Default> Wingman<S> {
                 ui.menu_button(l.tr("Reload saved chats…"), |ui| {
                     ui.label(l.tr("Discard unsaved changes and reload this project's saved conversations? Copy them first if needed."));
                     if ui.button(l.tr("Discard unsaved changes and reload")).clicked() {
+                        export = Default::default();
                         self.close();
                         self.thread = Default::default();
                         self.archives.clear();
@@ -82,6 +89,7 @@ impl<S: Default> Wingman<S> {
                             if let Some(result) = recovery::menu(
                                 ui,
                                 &l,
+                                &mut export,
                                 recovery.archives.len() + 1,
                                 |index| {
                                     if index == 0 {
@@ -89,6 +97,10 @@ impl<S: Default> Wingman<S> {
                                     } else {
                                         format!("{}: {}", index, recovery.archives[index - 1].title)
                                     }
+                                },
+                                |index| {
+                                    let thread = if index == 0 { &recovery.thread } else { &recovery.archives[index - 1] };
+                                    format!("{key}:{}", thread.id.get_or_init(super::merge::new_id))
                                 },
                                 |index| {
                                     if index == 0 {
@@ -117,7 +129,9 @@ impl<S: Default> Wingman<S> {
             });
             if let Some(key) = discard {
                 self.unsaved_projects.remove(&key);
+                export = Default::default();
             }
         }
+        self.recovery_export = export;
     }
 }

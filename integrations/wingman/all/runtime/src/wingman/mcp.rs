@@ -96,6 +96,7 @@ impl ServerConfig {
                     | "origin"
                     | "cookie"
                     | "proxy-authorization"
+                    | "last-event-id"
             ) || key.as_str().starts_with("mcp-")
             {
                 return Err("Cannot override transport-owned MCP headers.".into());

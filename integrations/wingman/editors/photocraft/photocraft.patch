@@ -639,7 +639,24 @@ diff --git a/crates/format/src/manifest.rs b/crates/format/src/manifest.rs
 diff --git a/crates/format/src/store.rs b/crates/format/src/store.rs
 --- a/crates/format/src/store.rs
 +++ b/crates/format/src/store.rs
-@@ -268,6 +268,10 @@
+@@ -19,6 +19,16 @@
+ 
+ use crate::convert::{self, Fetch, Loader, Sink, swap_to_le};
+ use crate::manifest::{ContentM, FORMAT_VERSION, Hash, LayerM, Manifest};
++
++// A private capability version prevents stock readers from silently dropping opaque metadata.
++const WINGMAN_FORMAT_VERSION: u32 = 0x574D_0001;
++
++fn reader_version(raw: &[u8]) -> Result<u32> {
++    #[derive(serde::Deserialize)]
++    struct Header { format_version: u32 }
++    let header: Header = serde_json::from_slice(raw)?;
++    Ok(if header.format_version == WINGMAN_FORMAT_VERSION { WINGMAN_FORMAT_VERSION } else { FORMAT_VERSION })
++}
+ #[cfg(test)]
+ use crate::zip::ZipReader;
+ use crate::{FormatError, LoadOptions, Result, SaveOptions};
+@@ -268,6 +278,10 @@
  /// The manifest as a save writes it: `manifest`, followed by a `full_composite` member naming
  /// [`FULL_COMPOSITE`] when `full_composite` is set. Without it the bytes are `manifest`'s own.
  fn manifest_json(manifest: &Manifest, full_composite: bool) -> Result<Vec<u8>> {
@@ -650,7 +667,7 @@ diff --git a/crates/format/src/store.rs b/crates/format/src/store.rs
      #[derive(serde::Serialize)]
      struct WithFullComposite<'a> {
          #[serde(flatten)]
-@@ -280,13 +284,20 @@
+@@ -280,13 +294,20 @@
          crate::finite::Problem::NonFinite { path } => FormatError::NonFinite { path },
          crate::finite::Problem::Other(m) => FormatError::Unsupported(format!("manifest: {m}")),
      })?;
@@ -674,7 +691,16 @@ diff --git a/crates/format/src/store.rs b/crates/format/src/store.rs
      Ok(json)
  }
  
-@@ -687,9 +698,9 @@
+@@ -308,7 +329,7 @@
+     // nesting and the items in one pass, then parses without that limit.
+     let limits = manifest_limits(opts.max_manifest_bytes);
+     let mut layers = Vec::new();
+-    let mut m: Manifest = craft_pcraft_format::read_manifest_with(&raw, &limits, crate::migrate::STEPS, FORMAT_VERSION, |mut document| {
++    let mut m: Manifest = craft_pcraft_format::read_manifest_with(&raw, &limits, crate::migrate::STEPS, reader_version(&raw)?, |mut document| {
+         layers = take_array(&mut document, "/layers");
+         Ok::<_, FormatError>(serde_json::from_value(document)?)
+     })?;
+@@ -687,9 +708,9 @@
      fn match_previews(&mut self, previews: &[(&str, Vec<u8>)]) -> Result<()> {
          if self.full_composite && !previews.iter().any(|(name, _)| *name == FULL_COMPOSITE) {
              self.full_composite = false;
@@ -687,7 +713,14 @@ diff --git a/crates/format/src/store.rs b/crates/format/src/store.rs
          Ok(())
      }
  }
-@@ -1133,7 +1144,7 @@
+@@ -1130,10 +1151,14 @@
+         // This is writer provenance only, never a format-version bump or a migration trigger.
+         let writer_version = option_env!("PHOTOCRAFT_OVERRIDE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+         let mut model = Manifest::new(format!("photocraft-format {writer_version}"), document);
++        if !model.document.metadata.extensions.is_empty() {
++            model.format_version = WINGMAN_FORMAT_VERSION;
++            model.generator.push_str(" + Wingman retained metadata");
++        }
          model.thumbnail = opts.thumbnail.as_ref().map(|_| THUMB.to_owned());
          model.composite = opts.composite.as_ref().map(|_| COMPOSITE.to_owned());
          let full_composite = opts.full_composite.is_some();
@@ -696,7 +729,7 @@ diff --git a/crates/format/src/store.rs b/crates/format/src/store.rs
          let stats = SaveStats { tiles_total: c.tiles.len(), blobs_total: c.blobs.len(), manifest_bytes: manifest.len(), ..Default::default() };
          let invalid = |h: &str| FormatError::corrupt(format!("invalid object hash `{h}`"));
          let mut objects = BTreeMap::new();
-@@ -1805,3 +1816,14 @@
+@@ -1805,3 +1830,31 @@
      assert!(matches!(e, FormatError::LimitExceeded(_)), "{e}");
      assert_eq!(decompress_bounded(&frame(0), 100, None, "tile").unwrap(), Vec::<u8>::new());
  }
@@ -710,6 +743,23 @@ diff --git a/crates/format/src/store.rs b/crates/format/src/store.rs
 +    assert!(compact.len() < prepared.manifest.len());
 +    assert_eq!(manifest_json_with_limit(&prepared.model, false, compact.len()).unwrap(), compact);
 +    assert!(manifest_json_with_limit(&prepared.model, false, compact.len() - 1).is_err());
++}
++
++#[cfg(test)]
++#[test]
++fn opaque_metadata_requires_a_preserving_reader_without_changing_plain_files() {
++    let mut doc = Document::new("retained", photocraft_geom::Size::new(1, 1), photocraft_color::ColorMode::Rgb, SampleType::U8);
++    let plain = PcraftWriter::new().prepare(&doc, &SaveOptions::default()).unwrap();
++    assert_eq!(reader_version(&plain.manifest).unwrap(), FORMAT_VERSION);
++    assert_eq!(serde_json::from_slice::<serde_json::Value>(&plain.manifest).unwrap()["format_version"], FORMAT_VERSION);
++    doc.metadata.extensions.insert("wingman.conversations".into(), Arc::new("{\"draft\":\"Keep this\"}".into()));
++    let prepared = PcraftWriter::new().prepare(&doc, &SaveOptions::default()).unwrap();
++    let limits = manifest_limits(LoadOptions::default().max_manifest_bytes);
++    assert_eq!(reader_version(&prepared.manifest).unwrap(), WINGMAN_FORMAT_VERSION);
++    let stock = craft_pcraft_format::read_manifest::<crate::manifest::DocM, FormatError>(&prepared.manifest, &limits, crate::migrate::STEPS, FORMAT_VERSION);
++    assert!(stock.is_err());
++    let aware = craft_pcraft_format::read_manifest::<crate::manifest::DocM, FormatError>(&prepared.manifest, &limits, crate::migrate::STEPS, reader_version(&prepared.manifest).unwrap()).unwrap();
++    assert_eq!(aware.document.metadata.extensions["wingman.conversations"], "{\"draft\":\"Keep this\"}");
 +}
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
 --- a/crates/ui-egui/src/app.rs

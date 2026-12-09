@@ -78,7 +78,10 @@ pub(super) fn at(text: &str, pos: usize, app: &SheetApp) -> Option<Completion> {
 
 fn sheet_at(text: &str, pos: usize, app: &SheetApp) -> Option<Completion> {
     let before = &text[..pos];
-    let start = before.rfind('@')?;
+    let start = before.match_indices('@').rev().find_map(|(at, _)| {
+        let after = &before[at + 1..];
+        (references::boundary(&before[..at]) && after.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("read"))).then_some(at)
+    })?;
     let typed = &before[start + 1..];
     let tail = typed.get(..4).filter(|prefix| prefix.eq_ignore_ascii_case("read")).map(|_| &typed[4..])?;
     let target = tail.strip_prefix(' ').or_else(|| tail.strip_prefix(':'))?;
@@ -204,6 +207,8 @@ mod reference_tests {
         let q = sheet_at(text, 9, &app).unwrap();
         assert_eq!(q.span, 0..text.len());
         assert_eq!(q.prefix, "q1");
+        let text = "@read 'Ops@East'";
+        assert_eq!(sheet_at(text, text.chars().count(), &app).unwrap().span, 0..text.len());
         let unfinished = "@read 'Sales old\nnext line";
         assert!(sheet_at(unfinished, "@read 'Sales".len(), &app).is_none());
         let end = "@read 'Sales old".len();

@@ -1,6 +1,6 @@
 # Wingman
 
-`.pcraft` projects retain chats, drafts, earlier threads and context summaries. Use **Threads** to resume or delete them, then save. Sharing a project shares its chat text and tool receipts. Ordinary image exports do not include chats. Credentials, provider configuration, approvals and preview pixels are not automatically embedded. Reopening never runs an action.
+`.pcraft` projects retain chats, drafts, earlier threads and context summaries. Use **Threads** to resume or delete them, then save. Sharing a project shares its chat text and tool receipts. A project carrying this metadata requires the adjacent Wingman integration when reopening; older readers refuse it rather than silently dropping conversations on save. Projects without retained extensions keep the ordinary format version. Ordinary image exports do not include chats. Credentials, provider configuration, approvals and approved chat-preview pixels are not automatically embedded. Native project thumbnails and composites are unaffected. Reopening never runs an action.
 
 [Command index](wingman-commands.md) · [Capability map](wingman-parity.md)
 

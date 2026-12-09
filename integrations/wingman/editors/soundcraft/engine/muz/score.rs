@@ -1,5 +1,5 @@
 //! SoundCraft's score-authoring profile of the .muz language. Semantics reference:
-//! apage43/muz, docs/language.md (units, patterns, songs); no external runtime or host I/O.
+//! CommanderTurtle/muzstatic, muz-runtime, docs/language.md; no external runtime or host I/O.
 #[cfg(test)]
 mod behavior;
 mod parse;
@@ -10,6 +10,7 @@ use time::Rat;
 const MAX_NOTES: usize = 16_384;
 const MAX_WORK: usize = 262_144;
 const MAX_TRACKS: usize = 64;
+pub(super) const MAX_TICKS: i64 = 1_000_000 * 960;
 type Res<T> = Result<T, String>;
 
 #[derive(Debug)]
@@ -37,7 +38,7 @@ struct Tone {
     at: Rat,
     len: Rat,
     pitch: u8,
-    velocity: f64,
+    log_velocity: f64,
 }
 #[derive(Default, Clone)]
 struct Pattern {
@@ -171,7 +172,7 @@ fn phrase(mut text: &str, budget: &mut Budget) -> Res<Pattern> {
             return Err("too many notes in phrase".into());
         }
         for p in pitches {
-            pat.notes.push(Tone { at: pat.span, len, pitch: p, velocity: 0.72 });
+            pat.notes.push(Tone { at: pat.span, len, pitch: p, log_velocity: 0.72f64.ln() });
         }
         pat.span = pat.span.add(len)?;
     }
@@ -211,7 +212,7 @@ impl Budget {
                     Val::Str(s) => pitch(s)?,
                     v => midi(i32::try_from(v.num()?.as_int()?).map_err(|_| "invalid pitch")?)?,
                 };
-                Pattern { span: len, notes: vec![Tone { at: Rat::ZERO, len, pitch, velocity: 0.72 }] }
+                Pattern { span: len, notes: vec![Tone { at: Rat::ZERO, len, pitch, log_velocity: 0.72f64.ln() }] }
             }
             ("seq" | "stack", [v]) => {
                 let mut out = Pattern::default();
@@ -304,7 +305,7 @@ impl Budget {
                     return Err("velocity outside 0–1".into());
                 }
                 for n in &mut out.notes {
-                    n.velocity = velocity.value();
+                    n.log_velocity = velocity.value().ln();
                 }
             }
             "gain" => {
@@ -313,7 +314,7 @@ impl Budget {
                     return Err("negative gain".into());
                 }
                 for n in &mut out.notes {
-                    n.velocity = (n.velocity * k).min(1.0);
+                    n.log_velocity = (n.log_velocity + k.ln()).min(0.0);
                 }
             }
             "slice" => {
@@ -418,13 +419,13 @@ pub(super) fn compile(source: &str) -> Res<Score> {
                         return Err(format!("duplicate track: {name}"));
                     }
                     let mut notes = Vec::with_capacity(p.notes.len());
-                    for n in p.notes.iter().filter(|n| n.velocity > 0.0) {
+                    for n in p.notes.iter().filter(|n| n.log_velocity > f64::NEG_INFINITY) {
                         let tick = n.at.ticks()?;
                         let duration = n.at.add(n.len)?.ticks()? - tick;
                         if duration <= 0 {
                             return Err("note shorter than MIDI tick resolution".into());
                         }
-                        notes.push(Event { tick, duration, pitch: n.pitch, velocity: (n.velocity * 127.).round().clamp(1., 127.) as u8 });
+                        notes.push(Event { tick, duration, pitch: n.pitch, velocity: (n.log_velocity.exp() * 127.).round().clamp(1., 127.) as u8 });
                     }
                     notes.sort_by_key(|n| (n.tick, n.pitch));
                     score.tracks.push(Voice { name: name.to_string(), preset: preset.to_string(), span, notes });

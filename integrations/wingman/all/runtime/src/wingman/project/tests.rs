@@ -1,6 +1,9 @@
 use super::*;
 use serde_json::json;
 
+#[path = "tests/recovery.rs"]
+mod recovery;
+
 #[test]
 fn project_round_trip_keeps_all_threads_drafts_and_earlier_transcript_without_permissions() {
     let mut pane = Wingman::<()>::offline_test_fixture();

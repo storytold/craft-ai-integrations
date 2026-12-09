@@ -168,9 +168,9 @@ pub(super) fn call(app: &mut FilmcraftApp, name: &str, p: &Value) -> Result<Valu
                 let e = filmcraft_project::find_effect(id).ok_or("Unknown effect")?;
                 return Ok(json!({"effect":e.id,"total":e.params.len(),"parameters":e.params.iter().skip(skip).take(16).collect::<Vec<_>>()}));
             }
-            let m = filmcraft_project::effect_defs()
-                .iter()
-                .filter(|d| d.name.to_lowercase().contains(&query) || d.id.contains(&query) || d.category.iter().any(|s| s.to_lowercase().contains(&query)));
+            let m = filmcraft_project::effect_defs().iter().filter(|d| {
+                d.name.to_lowercase().contains(&query) || d.id.contains(&query) || d.category.iter().any(|s| s.to_lowercase().contains(&query))
+            });
             Ok(
                 json!({"total":m.clone().count(),"effects":m.skip(skip).take(32).map(|d|json!({"id":d.id,"name":d.name,"kind":d.kind,"category":d.category})).collect::<Vec<_>>()}),
             )
@@ -183,7 +183,8 @@ pub(super) fn call(app: &mut FilmcraftApp, name: &str, p: &Value) -> Result<Valu
                     json!({"total":c.effects.len(),"effects":c.effects.iter().enumerate().skip(skip).take(32).map(|(i,e)|json!({"index":i,"id":e.effect,"enabled":e.enabled,"masks":e.masks.len()})).collect::<Vec<_>>()}),
                 );
             }
-            let e = c.effects.get(id(p, "index")? as usize).ok_or("Unknown effect index")?;
+            let index = usize::try_from(id(p, "index")?).map_err(|_| "Effect index is out of range")?;
+            let e = c.effects.get(index).ok_or("Unknown effect index")?;
             if let Some(key) = p["param"].as_str() {
                 let a = e.params.get(key).ok_or("Unknown parameter")?;
                 return Ok(
@@ -223,7 +224,9 @@ pub(super) fn call(app: &mut FilmcraftApp, name: &str, p: &Value) -> Result<Valu
                 if key == "mask" && (command.starts_with("masks.") || command.starts_with("effects.")) && !v.is_u64() {
                     return Err("mask must be a nonnegative index".into());
                 }
-                if (key == "effect" || (key == "layer" && command.starts_with("graphics."))) && !(v.is_u64() || v.as_str().is_some_and(|s| !s.is_empty())) {
+                if (key == "effect" || (key == "layer" && command.starts_with("graphics.")))
+                    && !(v.is_u64() || v.as_str().is_some_and(|s| !s.is_empty()))
+                {
                     return Err(format!("{key} must be a name or a nonnegative index"));
                 }
                 if key == "target" && command.starts_with("markers.") && !matches!(v.as_str(), Some("source" | "program")) {
@@ -235,7 +238,8 @@ pub(super) fn call(app: &mut FilmcraftApp, name: &str, p: &Value) -> Result<Valu
             }
             if command == "file.newColorMatte"
                 && a.get("color").is_some_and(|v| {
-                    !v.as_str().is_some_and(|s| s.strip_prefix('#').is_some_and(|h| matches!(h.len(), 6 | 8) && h.bytes().all(|b| b.is_ascii_hexdigit())))
+                    !v.as_str()
+                        .is_some_and(|s| s.strip_prefix('#').is_some_and(|h| matches!(h.len(), 6 | 8) && h.bytes().all(|b| b.is_ascii_hexdigit())))
                 })
             {
                 return Err("Use a hex color such as #305588".into());

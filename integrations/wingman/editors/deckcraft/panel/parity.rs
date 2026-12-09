@@ -2,6 +2,17 @@ use super::*;
 use std::collections::BTreeSet;
 
 #[test]
+fn positional_batches_survive_content_edits_but_not_slide_order_changes() {
+    let session = deckcraft_engine::Session::with_new();
+    let mut h = crate::test_harness::harness(session, crate::Services::default());
+    let scope = h.state().initial_scope().1;
+    h.state_mut().call("slide_notes", &json!({"index":0,"text":"updated"})).unwrap();
+    assert_eq!(h.state().initial_scope().1, scope);
+    h.state_mut().session.execute("slide.delete", &json!({"index":0})).unwrap();
+    assert_ne!(h.state().initial_scope().1, scope);
+}
+
+#[test]
 fn ribbon_opens_a_writable_composer_and_sends_without_editing_the_document() {
     use egui_kittest::kittest::{NodeT, Queryable};
     let mut h = crate::test_harness::harness(deckcraft_engine::Session::with_new(), crate::Services::default());

@@ -33,9 +33,7 @@ pub(crate) fn write(doc: &Presentation, model: &mut craft_pptx::Presentation) ->
         if tags.len() >= 10_000 {
             return Err(PptxError::Write("project data would exceed the PPTX reader's tag count limit".into()));
         }
-        if tags.iter().any(|(name, _)| name == TAG) {
-            return Err(PptxError::Write("project data tag is already in use".into()));
-        }
+        craft_ai_agents::wingman::project_data::preserve_reserved_names(TAG, tags.iter_mut().map(|(name, _)| name));
         let text = serde_json::to_string(&doc.extensions)
             .map_err(|e| PptxError::Write(e.to_string()))?
             .replace('\u{fffe}', "\\ufffe")
@@ -124,9 +122,14 @@ mod tests {
         let mut doc = Presentation::default();
         doc.tags.push((TAG.into(), "not JSON".into()));
         let bytes = crate::export(&doc).unwrap();
-        let reopened = crate::import(&bytes).unwrap();
+        let mut reopened = crate::import(&bytes).unwrap();
         assert!(reopened.extensions.is_empty());
         assert_eq!(reopened.tags, doc.tags);
+        let chat = Arc::new(serde_json::json!({"draft":"new chat"}));
+        reopened.extensions.insert("fixture".into(), chat.clone());
+        let reopened = crate::import(&crate::export(&reopened).unwrap()).unwrap();
+        assert_eq!(reopened.extensions.get("fixture"), Some(&chat));
+        assert!(reopened.tags.iter().any(|(name, value)| name.starts_with(TAG) && name != TAG && value == "not JSON"));
         doc.tags.push((TAG.into(), "{}".into()));
         read(&mut doc).unwrap();
         assert_eq!(doc.tags.len(), 2);

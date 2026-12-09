@@ -1,3 +1,11 @@
+#[path = "provider_transport/discovery.rs"]
+mod discovery;
+pub use discovery::{Discovery, discover};
+#[cfg(test)]
+use discovery::{ListingCache, merge_alias_limits, reconcile_listing, served_context};
+#[path = "provider_transport/framing.rs"]
+mod framing;
+use framing::unlabelled_sse;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -15,11 +23,10 @@ mod browser_fetch;
 use browser_fetch::{Client, Response, client, open};
 use serde_json::{Value, json};
 
-use super::settings::{self, Agent, Host, Protocol};
+use super::settings::{self, Agent, Protocol};
 use super::stream::{Assembly, Completion, Delta, Frames, Lines, Reply, decode};
 
 const REPLY_LIMIT: usize = 16 * 1024 * 1024;
-const CATALOG_LIMIT: usize = 2 * 1024 * 1024;
 const REQUEST_LIMIT: usize = 8 * 1024 * 1024;
 
 struct Task<T> {
@@ -372,25 +379,6 @@ async fn chat(
     }
 }
 
-fn unlabelled_sse(bytes: &[u8]) -> Option<bool> {
-    if bytes.len() < 3 && b"\xef\xbb\xbf".starts_with(bytes) {
-        return None;
-    }
-    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes).trim_ascii_start();
-    if bytes.is_empty() {
-        return None;
-    }
-    for field in [b":".as_slice(), b"data:", b"event:", b"id:", b"retry:"] {
-        if bytes.starts_with(field) {
-            return Some(true);
-        }
-        if field.starts_with(bytes) {
-            return None;
-        }
-    }
-    Some(false)
-}
-
 async fn receive(mut r: Response, native: bool, reasoning: bool, notify: impl Fn(Delta<'_>)) -> Result<Completion, String> {
     #[cfg(not(target_arch = "wasm32"))]
     let content_type = r.headers().get("content-type").and_then(|h| h.to_str().ok()).unwrap_or("");
@@ -408,6 +396,7 @@ async fn receive(mut r: Response, native: bool, reasoning: bool, notify: impl Fn
     let mut size = 0;
     let mut lines = frames.map(|f| Lines::new(f, native));
     let mut raw = Vec::new();
+    let mut scanned = 0;
     let mut json = false;
     while let Some(chunk) = next(&mut r, REPLY_LIMIT - size).await? {
         let chunk: &[u8] = chunk.as_ref();
@@ -423,7 +412,7 @@ async fn receive(mut r: Response, native: bool, reasoning: bool, notify: impl Fn
         } else {
             raw.extend_from_slice(chunk);
             if !json {
-                match unlabelled_sse(&raw) {
+                match unlabelled_sse(&raw, &mut scanned) {
                     Some(true) => {
                         let mut detected = Lines::new(Frames::Sse, false);
                         detected.push(&raw, &mut a, &notify)?;
@@ -499,267 +488,11 @@ fn launch(
     Ok(Job { task: spawn(ctx, run)?, progress })
 }
 
-type Listings = (Vec<Agent>, Vec<String>);
-
 pub fn summarize(a: &Agent, messages: Vec<Value>, limit: u32, ctx: egui::Context) -> Result<Job, String> {
     let mut a = a.clone();
     a.max_output_tokens = Some(a.max_output_for_summary(limit));
     launch(&a, messages, Vec::new(), ctx, None, false)
 }
-type ModelList = Vec<(String, Option<u32>)>;
-
-fn merge_alias_limits(protocol: Protocol, models: ModelList) -> ModelList {
-    let mut seen = HashMap::<String, usize>::new();
-    let mut combined = ModelList::new();
-    for (id, cap) in models {
-        let key = protocol.model_key(&id);
-        if let Some(&index) = seen.get(key) {
-            let old = &mut combined[index].1;
-            *old = (*old).into_iter().chain(cap).min();
-        } else {
-            seen.insert(key.to_owned(), combined.len());
-            combined.push((key.to_owned(), cap));
-        }
-    }
-    combined
-}
-#[derive(Clone)]
-struct LastListing {
-    config: [u8; 32],
-    account: [u8; 32],
-    protocol: Protocol,
-    endpoint: String,
-    models: Arc<ModelList>,
-}
-type ListingCache = HashMap<String, LastListing>;
-pub struct Discovery {
-    task: Task<(Listings, ListingCache)>,
-    ctx: egui::Context,
-    key: egui::Id,
-}
-impl Discovery {
-    pub fn poll(&mut self) -> Option<Result<Listings, String>> {
-        self.task.poll().map(|result| {
-            result.map(|(listing, cache)| {
-                self.ctx.data_mut(|d| d.insert_temp(self.key, cache));
-                listing
-            })
-        })
-    }
-}
-// Only serving limits belong here. Training context and output-token limits
-// do not describe the current slot (notably when a server splits its KV pool).
-fn served_context(model: &Value) -> Option<u32> {
-    [&model["max_model_len"], &model["context_length"], &model["meta"]["n_ctx"]]
-        .into_iter()
-        .filter_map(|v| u32::try_from(v.as_u64()?).ok().filter(|n| *n > 0))
-        .min()
-}
-
-async fn list(h: &Host) -> Result<ModelList, String> {
-    let a = &h.template;
-    let native = a.protocol == Protocol::Ollama;
-    let url = format!("{}/{}", a.endpoint, if native { "api/tags" } else { "models" });
-    let entries = decode(&bytes(send(&client(a)?, a, &url, None).await?, CATALOG_LIMIT).await?)?;
-    let models = entries[if native { "models" } else { "data" }].as_array().ok_or("Provider returned no model list.")?;
-    if models.len() > 2048 {
-        return Err("Provider advertised more than 2048 models.".into());
-    }
-    Ok(models
-        .iter()
-        .filter_map(|v| {
-            let id = v[if native { "name" } else { "id" }].as_str().filter(|n| !n.is_empty() && n.len() <= 512)?;
-            Some((id.to_owned(), served_context(v)))
-        })
-        .collect())
-}
-fn reconcile_listing(
-    host: &Host,
-    reply: Result<ModelList, String>,
-    old: &ListingCache,
-    cache: &mut ListingCache,
-    declared: &mut Vec<Agent>,
-    issues: &mut Vec<String>,
-) {
-    let template = &host.template;
-    let name = &template.provider;
-    let listing = match reply {
-        Ok(models) => LastListing {
-            config: host.config_digest,
-            account: template.credential_identity,
-            protocol: template.protocol,
-            endpoint: template.endpoint.clone(),
-            models: Arc::new(merge_alias_limits(template.protocol, models)),
-        },
-        Err(e) => {
-            let previous = old.get(name).filter(|c| {
-                c.config == host.config_digest
-                    && c.account == template.credential_identity
-                    && c.protocol == template.protocol
-                    && c.endpoint == template.endpoint
-            });
-            issues.push(if previous.is_some() { format!("{name}: {e} Keeping the last model list.") } else { format!("{name}: {e}") });
-            let Some(previous) = previous else { return };
-            previous.clone()
-        }
-    };
-    for (id, limit) in listing.models.iter() {
-        let mut existing = declared.iter_mut().filter(|a| a.provider == *name && a.matches_model(id)).peekable();
-        if existing.peek().is_some() {
-            for a in existing {
-                a.reported_context = *limit;
-                if a.input_token_budget() == 0 {
-                    issues.push(format!("{name} / {id}: the served window leaves no room for input and output."));
-                } else if a.output_limit() != a.max_output_tokens
-                    && let Some(reserve) = a.output_limit()
-                {
-                    issues.push(format!("{name} / {id}: limiting the reply reserve to {reserve} tokens to fit the served window."));
-                }
-            }
-        } else {
-            let mut a = template.clone();
-            a.name.clone_from(id);
-            a.model.clone_from(id);
-            a.reported_context = *limit;
-            declared.push(a);
-        }
-    }
-    cache.insert(name.clone(), listing);
-}
-/// Discovery can cap a context budget; it never grants capabilities or changes credentials.
-pub fn discover(ctx: egui::Context) -> Result<Discovery, String> {
-    let mut catalog = settings::catalog()?;
-    let key = egui::Id::unique(("wingman-discovery", ctx.viewport_id()));
-    let old = ctx.data(|d| d.get_temp::<ListingCache>(key)).unwrap_or_default();
-    let task = spawn(ctx.clone(), async move {
-        let mut issues = Vec::new();
-        let mut cache = ListingCache::new();
-        for h in catalog.hosts.iter().filter(|h| h.discover) {
-            reconcile_listing(h, list(h).await, &old, &mut cache, &mut catalog.declared, &mut issues);
-        }
-        catalog.sort();
-        if catalog.declared.is_empty() && issues.is_empty() {
-            issues.push(
-                if catalog.hosts.iter().any(|h| h.discover) {
-                    "The provider returned no models. Load a model on the server, then choose Find models again."
-                } else {
-                    "No discovery provider is configured. Open JSON, set api_url and auto_discover, save, then choose Find models."
-                }
-                .into(),
-            );
-        }
-        Ok(((catalog.declared, issues), cache))
-    })?;
-    Ok(Discovery { task, ctx, key })
-}
-
 #[cfg(test)]
-mod vision_tests {
-    use super::*;
-
-    #[test]
-    fn credentials_only_follow_the_configured_origin() {
-        for base in ["https://provider.example:443", "http://localhost:11434", "http://127.0.0.2:8080", "http://[::1]"] {
-            assert!(header_destination(base, &format!("{base}/v1/models")).is_ok());
-        }
-        for (base, next) in [
-            ("http://provider.example", "http://provider.example/v1/models"),
-            ("http://localhost", "http://provider.example/v1/models"),
-            ("https://provider.example", "https://other.example/v1/models"),
-            ("http://localhost:9090", "http://localhost:8080/models"),
-        ] {
-            assert!(header_destination(base, next).is_err());
-        }
-    }
-
-    #[test]
-    fn unlabelled_event_stream_accepts_a_bom_but_never_json() {
-        assert_eq!(unlabelled_sse(b"\xef\xbb\xbfdata: {}\n\n"), Some(true));
-        assert_eq!(unlabelled_sse(b"\n: keepalive\n\ndata: {}\n\n"), Some(true));
-        assert_eq!(unlabelled_sse(b"\xef\xbb\xbf{\"data\":1}"), Some(false));
-        assert_eq!(unlabelled_sse(b"\xef\xbb"), None);
-        assert_eq!(unlabelled_sse(b"dat"), None);
-    }
-
-    #[test]
-    fn discovery_reuses_only_matching_listings_and_keeps_declared_model_policy() {
-        let configured = |url: &str| {
-            settings::fixture_catalog(json!({
-                "language_models":{"ollama":{"api_url":url,"context_window":8192,
-                    "available_models":[{"name":"toolsmith","supports_tools":false,"max_output_tokens":4096}]}}
-            }))
-        };
-        let offer = |mut c: settings::Catalog, reply, previous: &ListingCache| {
-            let mut issues = vec![];
-            let mut cache = ListingCache::new();
-            reconcile_listing(&c.hosts[0], reply, previous, &mut cache, &mut c.declared, &mut issues);
-            (c.declared, cache, issues)
-        };
-        let local = "http://localhost:11434";
-        let (first, cache, notes) = offer(
-            configured(local),
-            Ok(vec![
-                ("toolsmith:latest".into(), Some(4096)),
-                ("toolsmith".into(), None),
-                ("toolsmith".into(), Some(8192)),
-                ("toolsmith:q4".into(), None),
-            ]),
-            &ListingCache::new(),
-        );
-        assert_eq!(first.len(), 2);
-        assert!(!first[0].supports_tools);
-        assert_eq!(first[0].model, "toolsmith");
-        assert!(first[0].input_token_budget() > 0);
-        assert!(first[0].output_limit().unwrap() < 4096 && !notes.is_empty());
-        let wire = payload(&first[0], vec![], vec![]).unwrap();
-        assert_eq!(wire["options"]["num_predict"], first[0].output_limit().unwrap());
-        assert_eq!(wire["options"]["num_ctx"], 4096);
-        let transient = || Err("timeout".into());
-        let (retained, _, _) = offer(configured(local), transient(), &cache);
-        assert_eq!(retained[1].model, "toolsmith:q4");
-        let mut switched = configured(local);
-        switched.hosts[0].template.credential_identity[0] ^= 1;
-        assert_eq!(offer(switched, transient(), &cache).0.len(), 1);
-        assert_eq!(offer(configured("http://localhost:11435"), transient(), &cache).0.len(), 1);
-        let (fresh, _, _) = offer(configured(local), Ok(vec![("toolsmith".into(), Some(8192))]), &cache);
-        assert_eq!(fresh.len(), 1);
-        assert_eq!(fresh[0].output_limit(), Some(4096));
-    }
-
-    #[test]
-    fn discovery_keeps_ollama_identity_when_the_server_changes_alias_order() {
-        let bare = ("registry:5000/team/toolsmith".to_owned(), Some(8192));
-        let tagged = (format!("{}:latest", bare.0), Some(4096));
-        for listed in [vec![tagged.clone(), bare.clone()], vec![bare.clone(), tagged.clone()], vec![tagged.clone()]] {
-            let mut catalog = settings::fixture_catalog(json!({"language_models":{"ollama":{"api_url":"http://localhost:11434"}}}));
-            reconcile_listing(&catalog.hosts[0], Ok(listed), &ListingCache::new(), &mut ListingCache::new(), &mut catalog.declared, &mut vec![]);
-            let [agent] = catalog.declared.as_slice() else { panic!("expected one discovered model") };
-            assert_eq!(agent.name, bare.0);
-            assert_eq!(agent.model, bare.0);
-            assert_eq!(agent.reported_context, Some(4096));
-        }
-        assert_eq!(merge_alias_limits(Protocol::Completions, vec![tagged.clone(), bare.clone()]), vec![tagged, bare]);
-    }
-
-    #[test]
-    fn discovery_uses_the_loaded_slot_not_architecture_or_output_size() {
-        assert_eq!(served_context(&json!({"id":"local","meta":{"n_ctx":262144,"n_ctx_train":1048576},"max_output_tokens":8192})), Some(262144));
-        assert_eq!(served_context(&json!({"max_model_len":128000,"meta":{"n_ctx":64000}})), Some(64000));
-        assert_eq!(served_context(&json!({"meta":{"n_ctx":0,"n_ctx_train":262144},"max_output_tokens":8192})), None);
-    }
-
-    #[test]
-    fn native_vision_keeps_tool_receipts_and_places_pixels_only_on_the_user_message() {
-        let mut messages = [
-            json!({"role":"assistant","tool_calls":[{"id":"c","function":{"name":"inspect_visual","arguments":"{}"}}]}),
-            json!({"role":"tool","tool_call_id":"c","content":"prepared"}),
-            json!({"role":"user","content":[{"type":"text","text":"The selected chart"},
-                {"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]}),
-        ];
-        native_history(&mut messages).unwrap();
-        assert_eq!(messages[1], json!({"role":"tool","tool_name":"inspect_visual","content":"prepared"}));
-        assert_eq!(messages[2], json!({"role":"user","content":"The selected chart","images":["AA=="]}));
-        let mut linked = [json!({"role":"user","content":[{"type":"image_url","image_url":{"url":"https://external.invalid/picture.png"}}]})];
-        assert!(native_history(&mut linked).is_err());
-    }
-}
+#[path = "provider_transport/tests.rs"]
+mod vision_tests;

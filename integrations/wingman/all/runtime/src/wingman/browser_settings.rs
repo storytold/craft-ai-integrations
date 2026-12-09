@@ -70,7 +70,7 @@ impl BrowserSettings {
         let catalog = build_catalog(decode_config::<Config>(self.text.as_bytes())?)?;
         let providers: BTreeMap<_, _> = catalog.hosts.into_iter().map(|h| (h.template.provider, h.template.endpoint)).collect();
         let change_key = if self.forget || !self.token.is_empty() {
-            let name = self.provider.trim();
+            let name = if providers.contains_key(&self.provider) { self.provider.as_str() } else { self.provider.trim() };
             let name = if name.is_empty() && providers.len() == 1 { providers.first_key_value().unwrap().0 } else { name };
             let endpoint = providers.get(name).ok_or("Enter the configured provider name for this tab key.")?;
             if !self.forget {

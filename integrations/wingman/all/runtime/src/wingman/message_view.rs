@@ -188,9 +188,15 @@ fn draw_source<S: Default>(host: &impl Host<S>, ui: &mut Ui, l: impl Labels, lan
             .desired_rows(1)
             .cursor_at_end(false)
             .layouter(&mut |ui, buf, width| {
-                let mut job = host
-                    .highlight(ui, &language, buf.as_str(), &font, width)
-                    .unwrap_or_else(|| highlight(ui.ctx(), ui.style(), &CodeTheme::from_style(ui.style()), buf.as_str(), &language));
+                let mut job = host.highlight(ui, &language, buf.as_str(), &font, width).unwrap_or_else(|| {
+                    highlight(
+                        ui.ctx(),
+                        ui.style(),
+                        &CodeTheme::from_style(ui.style()),
+                        buf.as_str(),
+                        if language == "muz" { "rust" } else { &language },
+                    )
+                });
                 job.wrap.max_width = width;
                 job.keep_trailing_whitespace = true;
                 ui.fonts_mut(|f| f.layout_job(job))

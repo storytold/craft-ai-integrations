@@ -134,11 +134,17 @@ fn lint(d: &DocState, sh: &Sheet, p: &Json) -> Result<Json, String> {
     if let Some(e) = &strict {
         out["positionInExpression"] = json!(e.pos);
     }
+    if as_text {
+        out["message"] = json!("The target uses the Text number format: entry would store the input literally, not evaluate it as a formula.");
+    }
     let expr = match cmd::edit::validate_formula_entry(f) {
         Ok(e) => e,
         Err(e) => {
             out["acceptedAsFormula"] = json!(false);
-            out["message"] = json!(e.to_string());
+            out["formulaDiagnostic"] = json!(e.to_string());
+            if !as_text {
+                out["message"] = json!(e.to_string());
+            }
             return Ok(out);
         }
     };

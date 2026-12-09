@@ -36,6 +36,15 @@ fn zero_gain_is_a_rest_but_positive_gain_still_sounds() {
 }
 
 #[test]
+fn repeated_positive_gains_keep_notes_and_can_recover_before_midi_quantization() {
+    let tiny = ".gain(1/1000000000000000000)".repeat(19);
+    let recovered = format!("{tiny}{}", ".gain(1000000000000000000)".repeat(19));
+    let make = |gain: &str| compile(&format!("song({{tracks:[track(\"v\",note(60,1b){gain},synth(\"bell\"))]}})")).unwrap();
+    assert_eq!(make(&tiny).tracks[0].notes[0].velocity, 1);
+    assert_eq!(make(&recovered).tracks[0].notes[0].velocity, make("").tracks[0].notes[0].velocity);
+}
+
+#[test]
 fn native_score_preserves_chords_rests_triplets_and_quarter_beat_bars() {
     let score = compile(STUDY).expect("valid native score");
     assert_eq!(score.tempo, Some(108.0));

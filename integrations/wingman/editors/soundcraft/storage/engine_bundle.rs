@@ -6,6 +6,7 @@ use std::io::{Cursor, Write};
 impl ProjectData {
     /// Copy native stored audio without decoding or re-encoding it; replace only the JSON member.
     pub(crate) fn bundle(&self, bytes: Vec<u8>, session: &Session) -> Result<Vec<u8>> {
+        self.check_muz_change(session, None, &[])?;
         if self.is_empty() {
             return Ok(bytes);
         }

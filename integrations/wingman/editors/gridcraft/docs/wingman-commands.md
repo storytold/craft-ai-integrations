@@ -15,11 +15,11 @@ A few controls share an engine command but have different routes:
 
 ## Coverage by section
 
-1996 entries in 25 sections. A command can appear in more than one menu.
+1997 entries in 25 sections. A command can appear in more than one menu.
 
 | Section | Direct | Equivalent | Inspect | Guide |
 |---|---:|---:|---:|---:|
-| Automate | 1 | 3 | 5 | 77 |
+| Automate | 1 | 1 | 5 | 79 |
 | Chart Design | 20 | 5 | 7 | 10 |
 | Data | 20 | 10 | 2 | 56 |
 | Desktop | 0 | 0 | 0 | 27 |
@@ -27,7 +27,7 @@ A few controls share an engine command but have different routes:
 | Dialogs | 0 | 7 | 13 | 153 |
 | Draw | 2 | 5 | 2 | 2 |
 | Edit | 0 | 0 | 0 | 3 |
-| File | 0 | 0 | 0 | 44 |
+| File | 0 | 0 | 0 | 45 |
 | Format | 2 | 0 | 2 | 0 |
 | Formulas | 1 | 2 | 32 | 36 |
 | Grid context | 9 | 13 | 0 | 36 |
@@ -61,7 +61,7 @@ A few controls share an engine command but have different routes:
 | Automate | Command Palette | `dialog:commandSearch` | inspect | `find_commands` |
 | Automate | Macros | `dialog:macros` | inspect | `list_scripts` |
 | Automate | Macros… | `dialog:macros` | inspect | `list_scripts` |
-| Automate | New Macro | `dialog:macroEditor` | equivalent | `save_script` |
+| Automate | New Macro | `dialog:macroEditor` | guide | — |
 | Automate | Run Macro | — | guide | — |
 | Body | Save | — | guide | — |
 | Command Fields | Add | — | guide | — |
@@ -78,7 +78,7 @@ A few controls share an engine command but have different routes:
 | Inspector | Inputs | — | guide | — |
 | Inspector | Output | — | guide | — |
 | Macros Dialog | Cancel | — | guide | — |
-| Macros Dialog | Create | `dialog:macroEditor` | equivalent | `save_script` |
+| Macros Dialog | Create | `dialog:macroEditor` | guide | — |
 | Macros Dialog | Delete | — | guide | — |
 | Macros Dialog | Edit | `dialog:macroEditor` | equivalent | `edit_macro_draft` |
 | Macros Dialog | Options… | — | guide | — |
@@ -562,6 +562,7 @@ A few controls share an engine command but have different routes:
 | Options | Show page breaks | `view.showPageBreaks` | guide | — |
 | Options | Show sheet tabs | `view.showSheetTabs` | guide | — |
 | Options | Show vertical scroll bar | `view.showVerticalScrollBar` | guide | — |
+| Options / General | Interface size | `view.interfaceScale` | guide | — |
 | Print | Fit Sheet on One Page | — | guide | — |
 | Print | Page Setup… | `dialog:pageSetup` | guide | — |
 | Print | ▶ | — | guide | — |

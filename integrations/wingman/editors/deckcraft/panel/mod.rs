@@ -87,7 +87,10 @@ impl Host for SlideApp {
     }
 
     fn initial_scope(&self) -> (String, String) {
-        (self.target(), self.session.active().map_or_else(String::new, |d| d.uid.to_string()))
+        (
+            self.target(),
+            self.session.active().map_or_else(String::new, |d| format!("{}:{:?}", d.uid, d.doc.slides.iter().map(|s| s.id).collect::<Vec<_>>())),
+        )
     }
 
     fn target(&self) -> String {

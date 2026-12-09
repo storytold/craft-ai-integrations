@@ -1,9 +1,23 @@
 use pulldown_cmark::{Event, Parser, Tag};
 use std::ops::Range;
 
+/// Normalize standalone carriage returns without changing any UTF-8 byte offsets.
+pub(super) fn normalized_source(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.as_bytes().iter().enumerate().any(|(i, b)| *b == b'\r' && text.as_bytes().get(i + 1) != Some(&b'\n')) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut bytes = text.as_bytes().to_vec();
+    for i in 0..bytes.len() {
+        if bytes[i] == b'\r' && bytes.get(i + 1) != Some(&b'\n') {
+            bytes[i] = b'\n';
+        }
+    }
+    std::borrow::Cow::Owned(String::from_utf8(bytes).unwrap_or_else(|_| text.to_owned()))
+}
+
 /// Original byte ranges that Markdown renders as code, including code in lists or quotes.
 pub fn markdown_code_ranges(text: &str) -> Vec<Range<usize>> {
-    Parser::new(text)
+    Parser::new(&normalized_source(text))
         .into_offset_iter()
         .filter_map(|(event, range)| matches!(event, Event::Start(Tag::CodeBlock(_)) | Event::Code(_)).then_some(range))
         .collect()
@@ -16,7 +30,7 @@ pub fn reference_tokens(text: &str, mut visit: impl FnMut(Range<usize>)) {
     }
     let mut ranges = Vec::new();
     let mut labels = Vec::new();
-    for (event, range) in Parser::new(text).into_offset_iter() {
+    for (event, range) in Parser::new(&normalized_source(text)).into_offset_iter() {
         match event {
             Event::Start(Tag::CodeBlock(_)) | Event::Code(_) => ranges.push(range),
             Event::Text(_) => labels.push(range),
@@ -32,7 +46,10 @@ pub fn reference_tokens(text: &str, mut visit: impl FnMut(Range<usize>)) {
         while visible.next_if(|range| range.end <= at).is_some() {}
         if code.peek().is_some_and(|r| r.contains(&at))
             || !visible.peek().is_some_and(|r| r.contains(&at))
-            || !text[..at].chars().next_back().is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{' | '`' | '"' | '\'' | '“' | '‘'))
+            || !text[..at]
+                .chars()
+                .next_back()
+                .is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{' | '`' | '"' | '\'' | '“' | '‘' | '*' | '_' | '~'))
         {
             continue;
         }

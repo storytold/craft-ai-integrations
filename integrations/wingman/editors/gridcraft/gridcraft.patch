@@ -1235,6 +1235,15 @@ diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
 diff --git a/crates/ui-egui/src/app/commands.rs b/crates/ui-egui/src/app/commands.rs
 --- a/crates/ui-egui/src/app/commands.rs
 +++ b/crates/ui-egui/src/app/commands.rs
+@@ -8,6 +8,8 @@
+     pub fn run(&mut self, id: &str, params: Json) -> Result<Json, String> {
++        self.follow_active_window();
+         let r = self.run_command(id, params);
++        self.follow_active_window();
+         // This copy leaves the system clipboard alone: note what it holds, so Paste can tell
+         // that GridCraft's copy is newer while that text is still there.
+         if matches!(id, "edit.copy" | "edit.cut") && r.is_ok() {
+             self.clipboard_text_at_copy = self.system_clipboard_text();
 @@ -17,6 +17,22 @@
      }
  
@@ -1403,11 +1412,10 @@ diff --git a/crates/ui-egui/src/code_editor.rs b/crates/ui-egui/src/code_editor.
 diff --git a/crates/ui-egui/src/control.rs b/crates/ui-egui/src/control.rs
 --- a/crates/ui-egui/src/control.rs
 +++ b/crates/ui-egui/src/control.rs
-@@ -110,8 +110,10 @@
+@@ -110,8 +110,9 @@
  /// window afterwards unless the command itself switched windows.
  fn run_in(app: &mut SheetApp, target: gridcraft_engine::Target, id: &str, params: Json) -> Result<Json, String> {
      let guard = app.session.enter_target(target).map_err(|e| e.to_string())?;
-+    app.follow_active_window();
      let r = run(app, id, params);
      app.session.leave_target(guard);
 +    app.follow_active_window();
@@ -1954,7 +1962,7 @@ diff --git a/crates/ui-egui/tests/it/file_menu.rs b/crates/ui-egui/tests/it/file
  #[test]
  fn file_account_shows_the_version_and_opens_about() {
      let mut h = harness(Services::default());
-@@ -1177,3 +1218,44 @@
+@@ -1177,3 +1218,43 @@
          assert_eq!((names.len(), names.first().map(|n| n.ends_with(kind.unwrap_or_default()))), (usize::from(kind.is_some()), kind.map(|_| true)));
      }
  }
@@ -1965,13 +1973,13 @@ diff --git a/crates/ui-egui/tests/it/file_menu.rs b/crates/ui-egui/tests/it/file
 +#[test]
 +fn options_scroll_sideways_in_a_small_window_at_a_large_size() {
 +    let app = crate::common::prepare(SheetApp::new(crate::support::blank_session(), Services::default()));
-+    let mut h = crate::common::harness_with(crate::common::builder().with_size(egui::vec2(320.0, 420.0)), app, 4);
++    let mut h = crate::common::harness_with(crate::common::builder().with_size(egui::vec2(420.0, 420.0)), app, 4);
 +    h.state_mut().run("file.options", serde_json::json!({})).unwrap();
 +    h.run_steps(3);
 +    let size = |h: &egui_kittest::Harness<'static, SheetApp>| {
 +        h.query_all_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.label().as_deref() == Some("Interface size")).next().unwrap().rect()
 +    };
-+    assert!(size(&h).right() > 320.0, "the drop-down starts past the edge: {:?}", size(&h));
++    assert!(size(&h).right() > 420.0, "the drop-down starts past the edge: {:?}", size(&h));
 +    // Scroll the page sideways, over its content (the navigation pane is 196 wide).
 +    h.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(260.0, 300.0)));
 +    h.run_steps(2);
@@ -1984,10 +1992,9 @@ diff --git a/crates/ui-egui/tests/it/file_menu.rs b/crates/ui-egui/tests/it/file
 +    });
 +    h.run_steps(30);
 +    let r = size(&h);
-+    let content = egui::Rect::from_min_max(egui::pos2(196.0, 0.0), egui::pos2(320.0, 420.0));
-+    let visible = r.intersect(content);
-+    assert!(visible.is_positive(), "the drop-down has no visible hit target: {r:?}");
-+    let pos = visible.center();
++    let content = egui::Rect::from_min_max(egui::pos2(196.0, 0.0), egui::pos2(420.0, 420.0));
++    assert!(content.contains_rect(r), "the entire control must be visible after scrolling: {r:?}");
++    let pos = r.center();
 +    h.input_mut().events.push(egui::Event::PointerMoved(pos));
 +    for pressed in [true, false] {
 +        h.input_mut().events.push(egui::Event::PointerButton {

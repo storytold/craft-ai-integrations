@@ -1,16 +1,17 @@
+#[path = "provider_settings/io.rs"]
+mod io;
+use io::config;
+#[cfg(target_arch = "wasm32")]
+use io::decode_config;
+#[cfg(not(target_arch = "wasm32"))]
+pub use io::open_config;
+pub use io::set_config_dir;
+#[path = "provider_settings/policy.rs"]
+mod policy;
 use std::collections::{BTreeMap, BTreeSet};
-#[cfg(not(target_arch = "wasm32"))]
-use std::fs::{self, File, OpenOptions};
-#[cfg(not(target_arch = "wasm32"))]
-use std::io::{Read, Write};
-#[cfg(not(target_arch = "wasm32"))]
-use std::path::Path;
-use std::path::PathBuf;
-use std::sync::OnceLock;
 
 use http::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use url::Url;
 
 use super::thinking::{Levels, Thinking};
@@ -20,7 +21,6 @@ use crate::wingman::mcp::ServerConfig;
 #[path = "browser_settings.rs"]
 pub(super) mod browser;
 
-static SETTINGS_ROOT: OnceLock<PathBuf> = OnceLock::new();
 const SETTINGS_LIMIT: u64 = 1024 * 1024;
 const EXAMPLE: &str = r#"{
   "language_models": {
@@ -36,55 +36,6 @@ const EXAMPLE: &str = r#"{
   "wingman": { "agents": {} }
 }
 "#;
-
-/// The desktop supplies its already validated profile directory, including nightly isolation.
-pub fn set_config_dir(dir: PathBuf) {
-    let _ = SETTINGS_ROOT.set(dir);
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn path() -> Result<PathBuf, String> {
-    SETTINGS_ROOT.get().map(|dir| dir.join("wingman.json")).ok_or_else(|| "No desktop settings directory is available.".into())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub fn open_config() -> Result<(), String> {
-    let path = path()?;
-    let root = path.parent().ok_or("No settings directory is available.")?;
-    fs::create_dir_all(root).map_err(|e| format!("Cannot create settings directory: {e}"))?;
-    let mut options = OpenOptions::new();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    match options.open(&path) {
-        Ok(mut file) => {
-            if let Err(error) = file.write_all(EXAMPLE.as_bytes()).and_then(|()| file.flush()) {
-                drop(file);
-                return Err(match fs::remove_file(&path) {
-                    Ok(()) => format!("Cannot write wingman.json: {error}"),
-                    Err(cleanup) => format!("Cannot write wingman.json: {error}; cannot remove partial template: {cleanup}"),
-                });
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(format!("Cannot create wingman.json: {e}")),
-    }
-    open_editor(&path).map_err(|e| format!("Cannot open {}: {e}", path.display()))
-}
-#[cfg(windows)]
-fn open_editor(path: &Path) -> std::io::Result<()> {
-    let root = std::env::var_os("SystemRoot").ok_or_else(|| std::io::Error::other("SystemRoot is missing"))?;
-    std::process::Command::new(PathBuf::from(root).join("System32/notepad.exe")).arg(path).spawn().map(|_| ())
-}
-#[cfg(target_os = "macos")]
-fn open_editor(path: &Path) -> std::io::Result<()> {
-    let result = std::process::Command::new("/usr/bin/open").arg("-t").arg(path).status()?;
-    if result.success() { Ok(()) } else { Err(std::io::Error::other(format!("open exited with {result}"))) }
-}
-#[cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))]
-fn open_editor(path: &Path) -> std::io::Result<()> {
-    open::that_detached(path)
-}
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -205,77 +156,6 @@ pub(super) enum Protocol {
     Ollama,
 }
 
-impl Protocol {
-    pub(super) fn model_key(self, id: &str) -> &str {
-        if self == Self::Ollama {
-            id.strip_suffix(":latest")
-                .filter(|base| base.rsplit('/').next().is_some_and(|name| !name.is_empty() && !name.contains(':')))
-                .unwrap_or(id)
-        } else {
-            id
-        }
-    }
-}
-
-impl Agent {
-    pub(crate) fn chat_url(&self) -> String {
-        format!("{}/{}", self.endpoint, if self.protocol == Protocol::Ollama { "api/chat" } else { "chat/completions" })
-    }
-
-    pub(super) fn matches_model(&self, id: &str) -> bool {
-        self.protocol.model_key(&self.model) == self.protocol.model_key(id)
-    }
-
-    pub(super) fn output_limit(&self) -> Option<u32> {
-        self.max_output_tokens.map(|configured| match self.reported_context {
-            Some(cap) if cap > 1 && configured >= cap => (cap / 4).max(1),
-            _ => configured,
-        })
-    }
-
-    pub(crate) fn max_output_for_summary(&self, limit: u32) -> u32 {
-        self.output_limit().unwrap_or(limit).min(limit)
-    }
-    pub(super) fn retain_reasoning(&self) -> bool {
-        self.thinking.supports_reasoning_history() && (self.reasoning_history || self.protocol == Protocol::Ollama)
-    }
-
-    pub fn known_context(&self) -> Option<u32> {
-        // num_ctx on the native request is an actual window, even without discovery metadata.
-        self.max_tokens.or((self.protocol == Protocol::Ollama).then_some(4096)).into_iter().chain(self.reported_context).min()
-    }
-
-    pub fn default_context(&self) -> u32 {
-        self.known_context().unwrap_or_else(|| 32768.max(self.max_output_tokens.unwrap_or(0).saturating_mul(2)))
-    }
-
-    pub fn context_tokens(&self) -> u32 {
-        self.context_choice.map_or_else(|| self.default_context(), |n| n.min(self.known_context().unwrap_or(u32::MAX)))
-    }
-
-    pub fn input_token_budget(&self) -> usize {
-        let context = self.context_tokens();
-        context.saturating_sub(self.output_limit().unwrap_or(context / 4)) as usize
-    }
-
-    /// Include the actual served window even when it is not a power of two.
-    /// These choices describe the whole window; compaction reserves room for a reply.
-    pub fn context_choices(&self) -> Vec<u32> {
-        let mut choices: Vec<_> = [2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152]
-            .into_iter()
-            .chain(self.known_context())
-            .filter(|&n| self.allows_context_choice(n))
-            .collect();
-        choices.sort_unstable();
-        choices.dedup();
-        choices
-    }
-
-    pub fn allows_context_choice(&self, n: u32) -> bool {
-        n > self.output_limit().unwrap_or(0) && self.known_context().is_none_or(|cap| n <= cap)
-    }
-}
-
 #[derive(Clone)]
 pub(super) struct Host {
     pub(super) template: Agent,
@@ -287,29 +167,6 @@ pub(super) struct Catalog {
     pub(super) hosts: Vec<Host>,
     pub(super) declared: Vec<Agent>,
     preferred: Option<ModelRef>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn config<T: DeserializeOwned + Default>() -> Result<T, String> {
-    let path = path()?;
-    let file = match File::open(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
-        other => other.map_err(|e| format!("Cannot read wingman.json: {e}"))?,
-    };
-    let mut data = Vec::new();
-    file.take(SETTINGS_LIMIT + 1).read_to_end(&mut data).map_err(|e| format!("Cannot read wingman.json: {e}"))?;
-    decode_config(&data)
-}
-#[cfg(target_arch = "wasm32")]
-fn config<T: DeserializeOwned + Default>() -> Result<T, String> {
-    browser::current().map_or_else(|| Ok(T::default()), |s| decode_config(s.as_bytes()))
-}
-fn decode_config<T: DeserializeOwned>(data: &[u8]) -> Result<T, String> {
-    if data.len() as u64 > SETTINGS_LIMIT {
-        return Err("wingman.json exceeds 1 MiB.".into());
-    }
-    serde_json::from_slice(data.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(data))
-        .map_err(|e| format!("Invalid wingman.json at line {}, column {}.", e.line(), e.column()))
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -633,288 +490,5 @@ pub fn load() -> Result<Vec<Agent>, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::build_catalog;
-
-    #[test]
-    fn offline_catalog_never_reads_account_credentials_and_aliases_have_distinct_identities() {
-        let config = json!({"language_models":{"openai_compatible":{"fixture":{"api_url":"http://localhost:8000/v1","api_key_env":"PATH","available_models":[{"name":"demo"}]}}}});
-        let fixture = super::fixture_catalog(config.clone());
-        assert!(!fixture.declared[0].headers.contains_key(http::header::AUTHORIZATION));
-        let mut duplicate = config;
-        duplicate["wingman"] = json!({"agents":{"demo":{"provider":"fixture","model":"demo"}}});
-        assert!(super::build_catalog_inner(serde_json::from_value(duplicate).unwrap(), false).err().unwrap().contains("occurs twice"));
-    }
-
-    #[test]
-    fn browser_remember_does_not_persist_opaque_headers_or_process_environments() {
-        use super::contains_credentials;
-        assert!(!contains_credentials(&serde_json::from_str(super::EXAMPLE).unwrap()));
-        assert!(!contains_credentials(&json!({"provider":{"api_key_env":"LOCAL_API_KEY","custom_headers":{}}})));
-        assert!(contains_credentials(&json!({"providers":[{"custom_headers":{"x-tenant":"test-value"}}]})));
-        assert!(contains_credentials(&json!({"context_servers":{"local":{"env":{"TOKEN":"test-value"}}}})));
-        assert!(contains_credentials(&json!({"provider":{"api_key":"test-value"}})));
-    }
-
-    #[test]
-    fn suffixes_are_only_trimmed_from_paths_and_credentials_partition_accounts() {
-        for (raw, root) in [
-            ("https://v1", "https://v1"),
-            ("https://api", "https://api"),
-            ("https://v1:8081/models/api/chat", "https://v1:8081/models"),
-            ("https://[::1]:8000/v1/", "https://[::1]:8000"),
-        ] {
-            assert_eq!(super::base_url(raw, true).unwrap(), root);
-        }
-        assert_eq!(super::base_url("https://chat/completions", false).unwrap(), "https://chat/completions");
-        let custom = std::collections::BTreeMap::new();
-        let a = super::auth_snapshot(&custom, Some("account-a".into())).unwrap();
-        let b = super::auth_snapshot(&custom, Some("account-b".into())).unwrap();
-        assert_ne!(a.1, b.1);
-        assert_eq!(a.1, super::auth_snapshot(&custom, Some("account-a".into())).unwrap().1);
-        assert_ne!(a.1, super::auth_snapshot(&[("X-Tenant".into(), "other".into())].into(), Some("account-a".into())).unwrap().1);
-    }
-    use serde_json::json;
-
-    #[test]
-    fn context_choice_reserves_output_and_cannot_expand_the_served_window() {
-        let parse = |model| {
-            build_catalog(
-                serde_json::from_value(json!({"language_models":{"openai_compatible":{"desk":{
-                    "api_url":"http://localhost:8000/v1","available_models":[model]
-                }}}}))
-                .unwrap(),
-            )
-        };
-        let mut catalog = parse(json!({"name":"local","context_window":8192,"max_output_tokens":1024})).unwrap();
-        let a = &mut catalog.declared[0];
-        a.reported_context = Some(6000);
-        assert!(a.allows_context_choice(4096));
-        assert!(!a.allows_context_choice(8192) && !a.allows_context_choice(1024));
-        assert_eq!(a.context_choices().last(), Some(&6000));
-        a.context_choice = Some(4096);
-        assert_eq!(a.input_token_budget(), 4096 - 1024);
-        a.reported_context = Some(3000);
-        assert_eq!(a.input_token_budget(), 3000 - 1024);
-        let full = parse(json!({"name":"local","context_window":262144,"max_output_tokens":52429})).unwrap();
-        let full = &full.declared[0];
-        assert_eq!(full.context_choices().last(), Some(&262144));
-        assert_eq!((full.context_tokens(), full.input_token_budget()), (262144, 209715));
-        assert!(parse(json!({"name":"local","max_tokens":2048,"max_output_tokens":2048})).is_err());
-    }
-
-    #[test]
-    #[cfg(not(target_arch = "wasm32"))]
-    fn native_chat_posts_the_draft_and_delivers_the_stream_to_the_thread() {
-        use crate::{Host, Tool, Wingman};
-        use std::{
-            io::{BufRead, BufReader, Read, Write},
-            net::TcpListener,
-            time::{Duration, Instant},
-        };
-        struct Document;
-        impl Host for Document {
-            fn app_name(&self) -> &'static str {
-                "Editor"
-            }
-            fn target(&self) -> String {
-                "test document".into()
-            }
-            fn reference(&self, _: &str) -> Option<serde_json::Value> {
-                None
-            }
-            fn references(&self) -> &'static [&'static str] {
-                &["document", "selection"]
-            }
-            fn tools(&self) -> Vec<Tool> {
-                vec![]
-            }
-            fn call(&mut self, _: &str, _: &serde_json::Value) -> Result<serde_json::Value, String> {
-                Err("No editing tools".into())
-            }
-        }
-        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let origin = format!("http://{}/v1", listener.local_addr().unwrap());
-        listener.set_nonblocking(true).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let worker = std::thread::spawn(move || {
-            let mut conn = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(2)),
-                    Err(e) => panic!("No chat request: {e}"),
-                }
-            };
-            conn.set_nonblocking(false).unwrap();
-            conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            let mut reader = BufReader::new(&conn);
-            let mut header = String::new();
-            reader.read_line(&mut header).unwrap();
-            assert!(header.starts_with("POST /v1/chat/completions "));
-            let mut length = None;
-            loop {
-                header.clear();
-                assert_ne!(reader.read_line(&mut header).unwrap(), 0);
-                if header.trim().is_empty() {
-                    break;
-                }
-                if let Some((name, value)) = header.split_once(':')
-                    && name.eq_ignore_ascii_case("Content-Length")
-                {
-                    length = value.trim().parse().ok();
-                }
-            }
-            let mut body = vec![0; length.unwrap()];
-            reader.read_exact(&mut body).unwrap();
-            let msg: serde_json::Value = serde_json::from_slice(&body).unwrap();
-            assert_eq!(msg["messages"].as_array().unwrap().last().unwrap()["content"], "Hello editor");
-            let sse = ": keepalive\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"Local reply\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
-            // DONE completes the application stream even without a terminal HTTP body chunk.
-            write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{sse}\r\n", sse.len())
-                .unwrap();
-        });
-        let config = json!({"language_models":{"openai_compatible":{"fixture":{"api_url":origin,"api_key_env":"WINGMAN_TEST_UNUSED_KEY",
-            "available_models":[{"name":"fixture","supports_tools":false}]}}}});
-        let mut pane = Wingman { loaded: true, ..Wingman::default() };
-        pane.catalog(build_catalog(serde_json::from_value(config).unwrap()).unwrap().declared);
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        let mut doc = Document;
-        let mut frame = |pane: &mut Wingman, events| {
-            let raw = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(960., 680.))),
-                events,
-                ..Default::default()
-            };
-            let mut output = ctx.run_ui(raw, |ui| {
-                egui::Panel::right("wingman").default_size(330.).show(ui, |ui| assert!(!pane.show(ui, &mut doc)));
-            });
-            output.textures_delta.clear();
-            output.platform_output.accesskit_update.and_then(|tree| {
-                tree.nodes.into_iter().find_map(|(_, n)| {
-                    let b = n.bounds()?;
-                    (n.label() == Some("Send") && !n.is_disabled()).then(|| egui::pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32))
-                })
-            })
-        };
-        frame(&mut pane, vec![]);
-        assert!(pane.composer_focused(&ctx));
-        frame(&mut pane, vec![egui::Event::Text("/help".into())]);
-        // Let both the scroll area and its suggestions settle before a normal mouse click.
-        let _ = frame(&mut pane, vec![]);
-        let pos = frame(&mut pane, vec![]).expect("enabled Send button");
-        let click = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
-        let down = frame(&mut pane, vec![egui::Event::PointerMoved(pos), click(true)]);
-        let up = frame(&mut pane, vec![click(false)]);
-        assert!(
-            pane.composer.text.is_empty() && pane.thread.log.iter().any(|l| l.text.starts_with("References:")),
-            "clicking Send must run /help; at {pos:?}, down {down:?}, up {up:?}, draft={}, note={}",
-            pane.composer.text,
-            pane.note
-        );
-        pane.focus_composer();
-        frame(&mut pane, vec![]);
-        let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
-        frame(&mut pane, vec![egui::Event::Text("@".into())]);
-        frame(&mut pane, vec![key(egui::Key::ArrowDown, egui::Modifiers::NONE)]);
-        assert!(pane.composer.selected_row.is_some_and(|row| ctx.memory(|m| m.has_focus(row))));
-        frame(&mut pane, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
-        assert_eq!(pane.composer.text, "@selection ", "Enter on a suggestion accepts it without sending a request");
-        assert!(pane.composer_focused(&ctx) && pane.turn.is_none());
-        frame(
-            &mut pane,
-            vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE }],
-        );
-        frame(&mut pane, vec![key(egui::Key::A, egui::Modifiers::COMMAND)]);
-        frame(&mut pane, vec![egui::Event::Text("Hello editor".into())]);
-        assert_eq!(pane.composer.text, "Hello editor");
-        frame(&mut pane, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
-        assert!(pane.composer.text.is_empty(), "Enter must send the typed draft");
-        while pane.turn.is_some() && Instant::now() < deadline {
-            frame(&mut pane, vec![]);
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        worker.join().unwrap();
-        assert!(pane.turn.is_none(), "turn did not complete");
-        assert!(pane.thread.log.iter().any(|line| line.speaker == "Assistant" && line.text == "Local reply"), "{}", pane.note);
-    }
-
-    #[test]
-    fn external_agent_settings_are_not_discoverable_models_or_mcp_servers() {
-        let mut config = json!({"agent_servers":{"external":{"type":"custom","command":"acp-example"}},
-                                "context_servers":{"tools":{"url":"https://example.org/mcp"}}});
-        let parsed = |v| build_catalog(serde_json::from_value(v).unwrap());
-        assert!(parsed(config.clone()).err().is_some_and(|e| e.contains("ACP") && e.contains("language_models")));
-        config["language_models"] = json!({"ollama":{}});
-        let catalog = parsed(config).unwrap();
-        assert!(catalog.declared.is_empty());
-        assert_eq!(catalog.hosts.len(), 1);
-        assert!(catalog.hosts[0].discover);
-    }
-
-    #[test]
-    fn unannotated_and_discovery_only_models_leave_effort_to_the_server_until_chosen() {
-        let catalog = build_catalog(
-            serde_json::from_value(json!({
-                "language_models":{"openai_compatible":{"local":{"api_url":"http://localhost:8080/v1","available_models":[{"name":"configured"}]}}},
-                "wingman":{"agents":{"Maximum":{"provider":"local","model":"configured","effort":"max"}}}
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-        let request = |a: &super::Agent| super::super::transport::payload(a, Vec::new(), Vec::new()).unwrap();
-        let model = catalog.declared.iter().find(|a| a.name == "configured").unwrap();
-        let mut discovered = catalog.hosts[0].template.clone();
-        discovered.model = "discovered".into();
-        for mut a in [model.clone(), discovered] {
-            assert!(request(&a).get("reasoning_effort").is_none());
-            for (chosen, sent) in [("med", "medium"), ("Extra-High", "xhigh"), ("max", "max"), ("none", "none")] {
-                a.thinking.preference(a.protocol, None, Some(chosen)).unwrap();
-                assert_eq!(request(&a)["reasoning_effort"], sent);
-            }
-            a.thinking.preference(a.protocol, None, Some("default")).unwrap();
-            assert!(request(&a).get("reasoning_effort").is_none());
-        }
-        assert_eq!(request(catalog.declared.iter().find(|a| a.name == "Maximum").unwrap())["reasoning_effort"], "max");
-    }
-
-    #[test]
-    fn model_ref_and_alias_preferences_reach_separate_requests_for_the_same_model() {
-        let catalog = build_catalog(
-            serde_json::from_value(json!({
-                "language_models": {"openai_compatible": {"desk": {
-                    "api_url":"http://localhost:8000/v1",
-                    "available_models":[{"name":"demo","reasoning_effort_levels":"none,low,high"}]
-                }}},
-                "agent":{"default_model":{"provider":"desk","model":"demo","effort":"low","enable_thinking":true}},
-                "wingman":{"agents":{
-                    "Deliberate":{"provider":"desk","model":"demo","effort":"high"},
-                    "Fast":{"provider":"desk","model":"demo","enable_thinking":false}
-                }}
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-        let effort = |name: &str| {
-            let a = catalog.declared.iter().find(|a| a.name == name).unwrap();
-            super::super::transport::payload(a, Vec::new(), Vec::new()).unwrap()["reasoning_effort"].clone()
-        };
-        assert_eq!(effort("demo"), "low");
-        assert_eq!(effort("Deliberate"), "high");
-        assert_eq!(effort("Fast"), "none");
-    }
-
-    #[test]
-    fn protocol_changes_rebind_live_and_saved_destination_identity() {
-        use super::super::super::{AgentKey, project::Profile};
-        let pane = super::super::super::Wingman::<()>::offline_test_fixture();
-        let mut agent = pane.agents[0].clone();
-        let live = AgentKey::from(&agent);
-        let saved = Profile::from(&agent);
-        let old_route = agent.chat_url();
-        agent.protocol = super::Protocol::Ollama;
-        assert_ne!(agent.chat_url(), old_route);
-        assert!(AgentKey::from(&agent) != live);
-        assert_ne!(Profile::from(&agent), saved);
-    }
-}
+#[path = "provider_settings/tests.rs"]
+mod tests;

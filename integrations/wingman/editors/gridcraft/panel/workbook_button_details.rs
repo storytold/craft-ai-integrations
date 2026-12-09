@@ -124,6 +124,22 @@ fn threshold(v: &Json) -> Result<f64, String> {
     Ok(n)
 }
 
+fn integral_token(value: &Json) -> bool {
+    let text = value.to_string();
+    let (mantissa, exponent) = text.split_once(['e', 'E']).map_or((text.as_str(), Some(0)), |(m, e)| (m, e.parse::<i32>().ok()));
+    let Some(exponent) = exponent else { return false };
+    let fraction = mantissa.split_once('.').map_or(0, |(_, fraction)| fraction.len());
+    let required = (fraction as i64 - i64::from(exponent)).max(0) as usize;
+    mantissa.bytes().filter(u8::is_ascii_digit).rev().take(required).all(|digit| digit == b'0')
+}
+
+#[test]
+fn whole_number_admission_uses_the_original_decimal_not_rounded_float() {
+    for (raw, expected) in [("1.0000000000000001", false), ("100e-2", true), ("1e-99", false), ("0e-999", true), ("2.5e1", true)] {
+        assert_eq!(integral_token(&serde_json::from_str::<Json>(raw).unwrap()), expected, "{raw}");
+    }
+}
+
 pub(super) fn validation(name: &str, sh: &Sheet, r: RangeRef, p: &mut Json) -> Result<(), String> {
     if name == "clear_validation" {
         *p = json!({"sheet":sh.name,"range":r.a1(),"clear":true});
@@ -183,8 +199,8 @@ pub(super) fn validation(name: &str, sh: &Sheet, r: RangeRef, p: &mut Json) -> R
             return Err("The upper bound is below the lower bound.".into());
         }
         if std::iter::once(f1).chain(f2).any(|n| match v["type"].as_str() {
-            Some("whole") => n.fract() != 0.0,
-            Some("textLength") => n < 0.0 || n.fract() != 0.0,
+            Some("whole") => !integral_token(&v["value"]) || v.get("value2").is_some_and(|v| !integral_token(v)),
+            Some("textLength") => n < 0.0 || !integral_token(&v["value"]) || v.get("value2").is_some_and(|v| !integral_token(v)),
             Some("time") => !(0.0..1.0).contains(&n),
             _ => false,
         }) {

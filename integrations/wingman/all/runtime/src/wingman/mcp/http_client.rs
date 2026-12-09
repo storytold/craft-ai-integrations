@@ -134,7 +134,14 @@ impl StreamableHttpClient for BoundedClient {
             if status.is_redirection() || matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
                 return Err(rejected("The MCP endpoint refused the request."));
             }
-            let body = bounded_body(response, ERROR_LIMIT).await?;
+            let discovery = matches!(&message, ClientJsonRpcMessage::Request(r) if matches!(r.request, ClientRequest::DiscoverRequest(_)))
+                && session.is_none()
+                && status.is_client_error();
+            let body = match bounded_body(response, ERROR_LIMIT).await {
+                Ok(body) => body,
+                Err(_) if discovery => Vec::new(),
+                Err(error) => return Err(error),
+            };
             let error = serde_json::from_slice::<ServerJsonRpcMessage>(&body).ok().and_then(|reply| match reply {
                 ServerJsonRpcMessage::Error(e) => Some(e),
                 _ => None,
@@ -142,14 +149,13 @@ impl StreamableHttpClient for BoundedClient {
             // Older endpoints reject server/discover with an empty HTTP 4xx.
             // Only a control-plane discovery request gets this fallback, never tools/call.
             if let ClientJsonRpcMessage::Request(r) = &message
-                && matches!(r.request, ClientRequest::DiscoverRequest(_))
-                && session.is_none()
-                && status.is_client_error()
+                && discovery
             {
                 let error = error.map_or_else(|| ErrorData::invalid_request("Server does not support discovery.", None), |e| e.error);
                 return Ok(StreamableHttpPostResponse::Json(ServerJsonRpcMessage::error(error, Some(r.id.clone())), None));
             }
             return error
+                .filter(|e| matches!(&message, ClientJsonRpcMessage::Request(r) if e.id.as_ref() == Some(&r.id)))
                 .map(|e| StreamableHttpPostResponse::Json(ServerJsonRpcMessage::Error(e), None))
                 .ok_or_else(|| rejected("The MCP endpoint returned an HTTP error."));
         }
@@ -185,10 +191,11 @@ mod tests {
     use futures_util::StreamExt;
     use serde_json::json;
 
-    async fn fixture(method: &str, reply: &'static str) -> Result<StreamableHttpPostResponse, Failure> {
+    async fn fixture(method: &str, reply: &str) -> Result<StreamableHttpPostResponse, Failure> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
+        let reply = reply.to_owned();
         let server = tokio::spawn(async move {
             let (mut sock, _) = listener.accept().await.unwrap();
             let mut request = [0; 8192];
@@ -214,6 +221,13 @@ mod tests {
             let refused = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
             assert!(matches!(fixture("server/discover", refused).await, Ok(StreamableHttpPostResponse::Json(ServerJsonRpcMessage::Error(_), None))));
             assert!(fixture("tools/list", refused).await.is_err());
+            let oversized_error = "HTTP/1.1 404 Not Found\r\nContent-Length: 16385\r\nConnection: close\r\n\r\n";
+            assert!(matches!(fixture("server/discover", oversized_error).await, Ok(StreamableHttpPostResponse::Json(ServerJsonRpcMessage::Error(_), None))));
+            assert!(fixture("tools/list", oversized_error).await.is_err());
+            for id in ["null", "8", "7"] {
+                let reply = format!("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32600,\"message\":\"invalid\"}}}}");
+                assert_eq!(fixture("tools/list", &reply).await.is_ok(), id == "7");
+            }
             let sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: hello\n\n";
             let StreamableHttpPostResponse::Sse(mut stream, _) = fixture("tools/list", sse).await.unwrap() else { panic!("expected an event stream"); };
             assert!(stream.next().await.unwrap().is_ok());

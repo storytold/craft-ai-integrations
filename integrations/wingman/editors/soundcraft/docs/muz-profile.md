@@ -47,3 +47,21 @@ manual note edits. Apply is a single Undo step and is blocked while recording.
 The authored text lives on the MIDI clip, independently of track comments,
 and travels with the session. Saving through an older editor may drop that
 source; the notes remain editable in the piano roll.
+
+`muz_inspect` reviews either unapplied `source` or an existing `clip`, including
+imported MIDI that has no authored source. Choose `summary` for pitch-class counts,
+`score` for exact native notes and their pitch/timing/velocity Muz expressions, or `overview` for up to 128
+pitch-contour/occupancy bins per voice. Pass `next` as `offset` with `revision`.
+These are read-only commands, also available through `muz inspect score.muz --view score`
+or `run --cmd 'muz.inspect={"clip":2,"view":"overview"}'` in the CLI.
+Native channel and release-velocity values are retained separately. Imported pre-roll or timing beyond the
+authoring profile returns null code rather than an expression that would fail to compile;
+the original numeric MIDI fields are still returned unchanged.
+Code, colored code fences and the native piano roll remain views of the same notes;
+the native mixer, effects and export commands provide production controls.
+
+The preserved v1 workflow reference is
+[`muzstatic`, `muz-runtime`](https://github.com/CommanderTurtle/muzstatic/tree/muz-runtime).
+SoundCraft implements this self-contained score profile against its own MIDI and
+audio engine; it does not silently install that runtime, load its plugins or claim
+identical synthesis. All tools above ship with the adjacent integration itself.

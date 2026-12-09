@@ -33,9 +33,7 @@ pub(crate) fn properties(doc: &Document) -> Result<Vec<CustomProp>, DocxError> {
         if props.iter().filter(|p| !p.name.is_empty()).count() >= 10_000 {
             return Err(DocxError::Xml("project data would exceed the DOCX reader's custom-property limit".into()));
         }
-        if props.iter().any(|p| p.name.eq_ignore_ascii_case(PROPERTY)) {
-            return Err(DocxError::Xml("project data property is already in use".into()));
-        }
+        craft_ai_agents::wingman::project_data::preserve_reserved_names(PROPERTY, props.iter_mut().map(|p| &mut p.name));
         let value = serde_json::to_string(&doc.extensions)
             .map_err(|e| DocxError::Xml(e.to_string()))?
             .replace('\u{fffe}', "\\ufffe")
@@ -57,9 +55,14 @@ mod tests {
     fn malformed_optional_metadata_does_not_block_the_document() {
         let mut doc = Document::default();
         doc.custom_props.push(CustomProp { name: PROPERTY.into(), kind: "lpwstr".into(), value: "not JSON".into(), ..Default::default() });
-        let reopened = crate::read(&crate::write(&doc).unwrap()).unwrap();
+        let mut reopened = crate::read(&crate::write(&doc).unwrap()).unwrap();
         assert!(reopened.extensions.is_empty());
         assert_eq!(reopened.custom_prop(PROPERTY), Some("not JSON"));
+        let chat = Arc::new(serde_json::json!({"draft":"new chat"}));
+        reopened.extensions.insert("fixture".into(), chat.clone());
+        let reopened = crate::read(&crate::write(&reopened).unwrap()).unwrap();
+        assert_eq!(reopened.extensions.get("fixture"), Some(&chat));
+        assert!(reopened.custom_props.iter().any(|p| p.name.starts_with(PROPERTY) && p.name != PROPERTY && p.value == "not JSON"));
         doc.custom_props.push(CustomProp { name: PROPERTY.into(), kind: "lpwstr".into(), value: "{}".into(), ..Default::default() });
         read(&mut doc).unwrap();
         assert_eq!(doc.custom_props.len(), 2);

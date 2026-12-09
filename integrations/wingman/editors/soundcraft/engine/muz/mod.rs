@@ -1,4 +1,5 @@
 //! Compile editable .muz into ordinary instrument tracks. The command boundary is one undo step.
+mod inspection;
 mod score;
 mod voicing;
 
@@ -23,6 +24,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(query "muz.check", "Check muz Score", [], None, "{source}: validate without changing the session; durations use 960 ticks per quarter", always, check),
         cmd!(query "muz.read", "Read muz Source", [], None, "{clip}: original editable .muz, its voice and session revision", always, read),
+        cmd!(query "muz.inspect", "Inspect muz and MIDI", [], None, "{clip|source,view?:summary|score|overview,offset?,limit?,revision?}: bounded musical inspection without playback", always, inspect),
         cmd!(
             "muz.apply",
             "Apply muz Score",
@@ -33,6 +35,10 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             apply
         ),
     ]
+}
+
+fn inspect(e: &mut Engine, p: &Value) -> Result<Value> {
+    inspection::run(e, p)
 }
 
 fn fields(cmd: &str, params: &Value, allowed: &[&str]) -> Result<()> {
@@ -182,6 +188,8 @@ fn apply(e: &mut Engine, p: &Value) -> Result<Value> {
         return Err(bad(APPLY, "too many tracks or source too large to attach to each voice"));
     }
     let session = e.session();
+    let sources = score.tracks.iter().map(|voice| source_record(&voice.name, src)).collect::<Vec<_>>();
+    e.project_data.check_muz_change(session, None, &sources)?;
     session.ensure_ids(2 * score.tracks.len() as u64).map_err(|err| bad(APPLY, err.to_string()))?;
     let map = conductor(session, &score, tick, end_tick(tick, longest)?)?;
     let rate = session.sample_rate;
@@ -245,6 +253,7 @@ fn update(e: &mut Engine, p: &Value, src: &str, score: &Score) -> Result<Value> 
     }
     let id = track.id;
     let instrument = track.instrument.as_ref().map(|insert| insert.plugin.clone());
+    e.project_data.check_muz_change(s, Some(cid.0), &[source_record(&voice.name, src)])?;
     let s = e.session_mut();
     let c = s.find_clip_mut(cid).ok_or_else(|| bad(APPLY, "clip unavailable"))?;
     let ClipContent::Midi { sequence } = &mut c.content else { return Err(bad(APPLY, "a MIDI clip is required")) };

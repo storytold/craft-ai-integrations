@@ -25,62 +25,79 @@ pub fn message_parts<'a>(text: &'a str, emit: impl FnMut(Option<&'a str>, usize,
 /// A visible fence keeps its complete body for copying. Once past it, skip the
 /// invisible suffix rather than scanning the rest of the message on repaint.
 pub(super) fn preview_parts<'a>(text: &'a str, end: usize, mut emit: impl FnMut(Option<&'a str>, usize, &'a str, bool)) {
-    let mut fence: Option<(u8, usize, &str)> = None;
-    let (mut start, mut offset) = (0, 0);
-    let mut lines = text.split_inclusive(['\r', '\n']).peekable();
-    while let Some(piece) = lines.next() {
-        let length = piece.len()
-            + if piece.ends_with('\r') && lines.peek() == Some(&"\n") {
-                lines.next();
-                1
-            } else {
-                0
-            };
-        let line = &text[offset..offset + length];
-        if offset >= end && fence.is_none() {
-            if start < end {
-                emit(None, start, &text[start..end], true);
-            }
-            return;
+    use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
+    let end = end.min(text.len());
+    let mut at = 0;
+    let mut block = None;
+    let normalized = super::references::normalized_source(text);
+    for (event, range) in Parser::new(&normalized).into_offset_iter() {
+        if block.is_none() && range.start >= end {
+            break;
         }
-        let bare = line.trim_end_matches(['\r', '\n']);
-        let rest = bare.trim_start_matches(' ');
-        let next = offset + line.len();
-        if bare.len() - rest.len() < 4
-            && let Some(&mark @ (b'`' | b'~')) = rest.as_bytes().first()
-        {
-            let count = rest.bytes().take_while(|&b| b == mark).count();
-            let info = rest[count..].trim();
-            match fence {
-                Some((open, n, lang)) if open == mark && count >= n && info.is_empty() => {
-                    emit(Some(lang), start, &text[start..offset], true);
-                    fence = None;
-                    start = next;
+        match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) => {
+                if at < range.start {
+                    emit(None, at, &text[at..range.start.min(end)], true);
                 }
-                None if count >= 3 && (mark != b'`' || !info.contains('`')) => {
-                    if offset > start {
-                        emit(None, start, &text[start..offset], true);
+                let line = &text[range.clone()];
+                let stop = line.find(['\r', '\n']).unwrap_or(line.len());
+                let mark = line.as_bytes()[0];
+                let count = line.bytes().take_while(|b| *b == mark).count();
+                let language = line[count..stop].split_whitespace().next().unwrap_or("");
+                let mut body = range.start + stop;
+                if text.as_bytes().get(body) == Some(&b'\r') {
+                    body += 1;
+                }
+                if text.as_bytes().get(body) == Some(&b'\n') {
+                    body += 1;
+                }
+                block = Some((range, body, body, language, mark, count));
+            }
+            Event::Text(_) => {
+                if let Some((_, _, last, _, _, _)) = &mut block {
+                    *last = range.end;
+                }
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                if let Some((range, body, last, language, mark, count)) = block.take() {
+                    let suffix = text[last..range.end].trim_start_matches(|c: char| c.is_whitespace() || c == '>');
+                    let closed = suffix.bytes().take_while(|b| *b == mark).count() >= count;
+                    emit(Some(language), body, &text[body..last], closed);
+                    at = range.end;
+                    if closed {
+                        if text.as_bytes().get(at) == Some(&b'\r') {
+                            at += 1;
+                        }
+                        if text.as_bytes().get(at) == Some(&b'\n') {
+                            at += 1;
+                        }
                     }
-                    fence = Some((mark, count, info.split_whitespace().next().unwrap_or("")));
-                    start = next;
+                    if at >= end {
+                        return;
+                    }
                 }
-                _ => {}
             }
-        }
-        offset = next;
-        if start >= end {
-            return;
+            _ => {}
         }
     }
-    let stop = if fence.is_some() { text.len() } else { end.min(text.len()) };
-    if start < stop {
-        emit(fence.map(|(_, _, lang)| lang), start, &text[start..stop], fence.is_none());
+    if at < end {
+        emit(None, at, &text[at..end], true);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::preview_parts;
+
+    #[test]
+    fn list_container_fences_do_not_consume_the_following_paragraph() {
+        let text = "- ```rust\n  let x = 1;\n  ```\n\nFollowing prose.\n";
+        let mut parts = Vec::new();
+        preview_parts(text, text.len(), |lang, _, body, closed| parts.push((lang, body, closed)));
+        assert!(parts.iter().any(|(lang, body, closed)| *lang == Some("rust") && body.contains("let x = 1;") && *closed));
+        assert!(parts.iter().any(|(lang, body, _)| lang.is_none() && body.contains("Following prose.")));
+        assert!(parts.iter().all(|(lang, body, _)| lang.is_none() || !body.contains("Following prose.")));
+    }
 
     #[test]
     fn final_prose_line_stops_at_the_preview_boundary() {

@@ -258,6 +258,7 @@ impl Flow {
         }
         // Work in (rank axis, cross axis), then map to screen x/y at the end.
         let mut centers = vec![Vec2::ZERO; self.slots.len()];
+        let mut boundaries = vec![(0.0, 0.0); self.slots.len()];
         let mut major: f32 = 0.0;
         let mut minor: f32 = 0.0;
         for layer in &self.layers {
@@ -266,6 +267,7 @@ impl Flow {
             for &i in layer {
                 let breadth = self.axes(sizes[i]).y;
                 centers[i] = vec2(major + depth / 2.0, across + breadth / 2.0);
+                boundaries[i] = (major, major + depth);
                 across += breadth + 16.0;
             }
             across -= 16.0;
@@ -287,14 +289,18 @@ impl Flow {
         canvas(ui, size, &self.nodes[0].label, &self.summary, |ink, origin| {
             let center = |i: usize| (centers[i] + origin).to_pos2();
             for (e, route) in self.edges.iter().zip(&self.routes) {
-                let mut path: Vec<_> = route.iter().map(|&i| center(i)).collect();
                 let sign = self.axes(centers[e.to] - centers[e.from]).x.signum();
                 let side = self.axes(vec2(sign, 0.0));
-                if let Some(p) = path.first_mut() {
-                    *p += side * self.axes(sizes[e.from]).x * 0.5;
-                }
-                if let Some(p) = path.last_mut() {
-                    *p -= side * self.axes(sizes[e.to]).x * 0.5;
+                let mut path = Vec::with_capacity(route.len() * 3);
+                for pair in route.windows(2) {
+                    let (a, b) = (pair[0], pair[1]);
+                    let start = center(a) + if a == e.from { side * self.axes(sizes[a]).x * 0.5 } else { Vec2::ZERO };
+                    let end = center(b) - if b == e.to { side * self.axes(sizes[b]).x * 0.5 } else { Vec2::ZERO };
+                    let forward = boundaries[a].0 < boundaries[b].0;
+                    let gap = if forward { (boundaries[a].1 + boundaries[b].0) / 2.0 } else { (boundaries[a].0 + boundaries[b].1) / 2.0 };
+                    let gap = if self.reverse { major - gap } else { gap };
+                    let (from, to) = (self.axes((start - origin).to_vec2()), self.axes((end - origin).to_vec2()));
+                    path.extend([start, (self.axes(vec2(gap, from.y)) + origin).to_pos2(), (self.axes(vec2(gap, to.y)) + origin).to_pos2(), end]);
                 }
                 ink.line(&path, e.dashed, e.thick, e.arrow);
             }

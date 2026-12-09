@@ -68,6 +68,19 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
     }
 }
 
+pub(crate) fn separate_launcher(app: &mut SoundApp, ui: &mut egui::Ui) {
+    if !app.ui.show_wingman_pane {
+        return;
+    }
+    let opened = app.wingman.open;
+    egui::Panel::top("wingman-detached-mix-ribbon").exact_size(32.).frame(egui::Frame::NONE.fill(ui.visuals().panel_fill)).show(ui, |ui| {
+        ribbon(app, ui, true);
+    });
+    if !opened && app.wingman.open {
+        ui.ctx().send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+    }
+}
+
 pub(crate) fn sync(app: &mut SoundApp) {
     let mut chat = std::mem::take(&mut app.wingman.chat);
     if !app.ui.show_wingman_pane {

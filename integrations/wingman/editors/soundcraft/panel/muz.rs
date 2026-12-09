@@ -4,7 +4,7 @@ use super::{SoundApp, Tool, Value, integer, json, offset, schema};
 const EXAMPLE: &str = include_str!("../examples/windowlight.muz");
 const REFERENCE: &str = include_str!("../docs/muz-profile.md");
 
-pub(super) fn tools() -> [Tool; 4] {
+pub(super) fn tools() -> [Tool; 5] {
     let source = json!({"type":"string","minLength":1,"maxLength":soundcraft_engine::cmd::MAX_MUZ_SOURCE_BYTES,
         "description":"Complete UTF-8 .muz source, not a path. Limit 64 KiB."});
     let clip = json!({"type":"integer","minimum":1,"description":"Clip ID returned by muz_apply or list_clips."});
@@ -12,6 +12,8 @@ pub(super) fn tools() -> [Tool; 4] {
         Tool::new("muz_reference", "Read the built-in .muz score profile and a runnable two-track example before composing.", schema(&[], &[]), false),
         Tool::new("muz_check", "Lint a complete .muz score without editing. Returns tempo, meter and note counts/spans by voice, or a diagnostic.", schema(&[("source", source.clone())], &["source"]), false),
         Tool::new("muz_read", "Read the original .muz and voice. For a long score, pass next_offset as offset, with the returned revision, until next_offset is null.", schema(&[("clip", clip.clone()), ("offset", integer()), ("revision", integer())], &["clip"]), false),
+        Tool::new("muz_inspect", "Review a source score OR any native/imported MIDI clip without playback. summary shows pitch-class statistics, score pages exact notes and Muz expressions, overview bins pitch contours/occupancy/onsets. Pass next as offset and the returned revision; no terminal or extra install is needed.",
+            schema(&[("source",source.clone()),("clip",clip.clone()),("view",json!({"type":"string","enum":["summary","score","overview"]})),("offset",integer()),("limit",json!({"type":"integer","minimum":1,"maximum":256})),("revision",integer())], &[]), false),
         Tool::new("muz_apply", "Create one instrument track per score voice at at_tick (default 0), OR revise a single clip using its ID and fresh revision from muz_read. One native Undo step.",
             schema(&[("source", source), ("at_tick", integer()), ("clip", clip), ("revision", integer()), ("voice", json!({"type":"string","minLength":1,"maxLength":128}))], &["source"]), true),
     ].map(|tool| tool.section("Composition"))
@@ -22,6 +24,7 @@ pub(super) fn call(app: &mut SoundApp, name: &str, args: &Value) -> Option<Resul
         "muz_reference" if args.as_object().is_some_and(serde_json::Map::is_empty) => Ok(json!({"profile":REFERENCE,"example":EXAMPLE})),
         "muz_reference" => Err("muz_reference takes no arguments".into()),
         "muz_check" => app.run("muz.check", args.clone()),
+        "muz_inspect" => app.run("muz.inspect", args.clone()),
         "muz_read" => read_page(app, args),
         "muz_apply" => app.run("muz.apply", args.clone()),
         _ => return None,

@@ -45,8 +45,10 @@ impl Sequence {
                 plain(alias.trim())?
             };
             let i = self.person(id)?;
-            self.people[i].label = alias.to_owned();
-            self.people[i].actor = kind == "actor";
+            if !tail.is_empty() {
+                self.people[i].label = alias.to_owned();
+            }
+            self.people[i].actor |= kind == "actor";
             return Ok(());
         }
         let (from, tail) = take_id(s)?;
@@ -168,5 +170,12 @@ mod tests {
         let diagram = parse(&["Reader->Ledger: Open", "Ledger-->>Reader: Confirm"]).unwrap();
         assert!(diagram.summary.contains("Reader — Ledger: Open"));
         assert!(diagram.summary.contains("Ledger → Reader: Confirm"));
+    }
+
+    #[test]
+    fn bare_participant_redeclaration_preserves_actor_and_alias() {
+        let diagram = parse(&["actor A as Reader", "participant A", "A->>B: Open"]).unwrap();
+        assert!(diagram.people[0].actor);
+        assert_eq!(diagram.people[0].label, "Reader");
     }
 }

@@ -5,7 +5,7 @@ diff --git a/apps/soundcraft-cli/src/args.rs b/apps/soundcraft-cli/src/args.rs
      Convert(ConvertArgs),
      Run(RunArgs),
      Script(ScriptArgs),
-+    /// Check or apply a .muz score without starting the audio device
++    /// Check, inspect or apply a .muz score without starting the audio device
 +    Muz {
 +        #[command(subcommand)]
 +        action: MuzAction,
@@ -29,7 +29,7 @@ diff --git a/apps/soundcraft-cli/src/args.rs b/apps/soundcraft-cli/src/args.rs
 -            Self::Script(a) => a.engine.check_outputs(Some(&a.file)),
 +            Self::Script(a) => a.engine.check_outputs(Some((&a.file, "script"))),
 +            Self::Muz { action: MuzAction::Apply { file, engine, .. } } => engine.check_outputs(Some((file, "score"))),
-+            Self::Muz { action: MuzAction::Check { .. } } => Ok(()),
++            Self::Muz { action: MuzAction::Check { .. } | MuzAction::Inspect { .. } } => Ok(()),
              Self::Info(_)
              | Self::Convert(_)
              | Self::Commands(_)
@@ -121,7 +121,7 @@ diff --git a/apps/soundcraft-cli/tests/it/man_and_completions.rs b/apps/soundcra
      let completions = ["soundcraft-cli.bash", "_soundcraft-cli", "soundcraft-cli.fish", "soundcraft-cli.elv", "_soundcraft-cli.ps1"];
 -    let subcommands = ["info", "convert", "run", "script", "commands", "describe", "app", "mcp", "parity", "plugins"];
 +    let subcommands =
-+        ["info", "convert", "run", "script", "muz", "muz-check", "muz-apply", "commands", "describe", "app", "mcp", "parity", "plugins"];
++        ["info", "convert", "run", "script", "muz", "muz-check", "muz-inspect", "muz-apply", "commands", "describe", "app", "mcp", "parity", "plugins"];
      let mut expected: Vec<String> = completions.map(String::from).into();
      expected.push("soundcraft-cli.1".into());
      expected.extend(subcommands.iter().map(|s| format!("soundcraft-cli-{s}.1")));
@@ -461,7 +461,7 @@ diff --git a/crates/engine/src/cmd/plugin_state.rs b/crates/engine/src/cmd/plugi
      .ok_or_else(|| bad(CMD, "empty slot"))?;
      match state {
 -        Some(bytes) => ins.set_state_bytes(&bytes),
-+        Some(bytes) if !ins.set_state_bytes(&bytes) => return Err(bad(CMD, "plugin state exceeds 64 MiB")),
++        Some(bytes) if !ins.try_set_state_bytes(&bytes) => return Err(bad(CMD, "plugin state exceeds 64 MiB")),
 +        Some(_) => (),
          None => ins.state = None,
      }
@@ -637,7 +637,7 @@ diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
 +        } else {
 +            data.extensions.insert(name.to_owned(), Arc::new(value));
 +        }
-+        data.check_size()?;
++        data.check_muz_change(self.session(), None, &[])?;
 +        self.project_data = if data == *self.saved_project_data { Arc::clone(&self.saved_project_data) } else { Arc::new(data) };
 +        self.project_data_revision = self.project_data_revision.wrapping_add(1);
 +        Ok(())
@@ -1059,6 +1059,17 @@ diff --git a/crates/ui-egui/src/menus.rs b/crates/ui-egui/src/menus.rs
          }
          "ui.reduce_visual_effects" => {
              let Some(mode) = p.get("mode").and_then(Value::as_str) else {
+diff --git a/crates/ui-egui/src/mix_window.rs b/crates/ui-egui/src/mix_window.rs
+--- a/crates/ui-egui/src/mix_window.rs
++++ b/crates/ui-egui/src/mix_window.rs
+@@ -44,6 +44,7 @@
+         if std::mem::take(&mut app.focus_mix) {
+             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+         }
++        crate::wingman::separate_launcher(app, ui);
+         show(app, ui);
+         if ui.ctx().input(|i| i.viewport().close_requested()) {
+             separate_closed(app);
 diff --git a/crates/ui-egui/src/panels/extra_windows.rs b/crates/ui-egui/src/panels/extra_windows.rs
 --- a/crates/ui-egui/src/panels/extra_windows.rs
 +++ b/crates/ui-egui/src/panels/extra_windows.rs

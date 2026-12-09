@@ -33,21 +33,7 @@ impl Suggestions {
             match self.0.poll()? {
                 provider::Event::Done(r) => {
                     return Some(r.and_then(|reply| {
-                        let (_, answer) =
-                            super::display::assistant_parts(reply.message["reasoning_content"].as_str().unwrap_or(""), &reply.content, true);
-                        let text = answer.trim();
-                        let text = text
-                            .strip_prefix("```")
-                            .and_then(|body| {
-                                let (language, body) = body.split_once(['\r', '\n'])?;
-                                (language.trim().is_empty() || language.trim().eq_ignore_ascii_case("json"))
-                                    .then(|| body.strip_suffix("```"))
-                                    .flatten()
-                            })
-                            .unwrap_or(text)
-                            .trim();
-                        let items: Vec<String> =
-                            serde_json::from_str(text).map_err(|_| "The agent did not return a list of alternatives.".to_string())?;
+                        let items = parse(&reply.content).map_err(|_| "The agent did not return a list of alternatives.".to_string())?;
                         let mut out = Vec::new();
                         for item in items.into_iter().take(8) {
                             let word = item.trim();
@@ -65,5 +51,33 @@ impl Suggestions {
                 _ => continue,
             }
         }
+    }
+}
+
+fn parse(text: &str) -> Result<Vec<String>, serde_json::Error> {
+    fn raw(text: &str) -> Result<Vec<String>, serde_json::Error> {
+        let text = text.trim();
+        let body = text
+            .strip_prefix("```")
+            .and_then(|body| {
+                let (language, body) = body.split_once(['\r', '\n'])?;
+                (language.trim().is_empty() || language.trim().eq_ignore_ascii_case("json")).then(|| body.strip_suffix("```")).flatten()
+            })
+            .unwrap_or(text)
+            .trim();
+        serde_json::from_str(body)
+    }
+    raw(text).or_else(|error| {
+        text.trim_start().strip_prefix("<think>").and_then(|s| s.split_once("</think>")).map_or(Err(error), |(_, answer)| raw(answer))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_a_failed_structured_parse_may_strip_complete_leading_thinking() {
+        assert_eq!(super::parse(r#"["<think>literal</think>"]"#).unwrap(), ["<think>literal</think>"]);
+        assert_eq!(super::parse("<think>draft</think>\n```json\n[\"Rewrite\"]\n```").unwrap(), ["Rewrite"]);
+        assert!(super::parse("<think>unfinished").is_err());
     }
 }

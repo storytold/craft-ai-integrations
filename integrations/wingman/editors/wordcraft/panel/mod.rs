@@ -5,6 +5,9 @@ mod parity;
 use crate::WordApp;
 use craft_ai_agents::regex;
 use craft_ai_agents::wingman::{Host, Tool, commands::Action};
+mod catalog;
+use catalog::{COMMANDS, custom_description};
+
 use serde_json::{Value, json};
 use wordcraft_doc::{Block, Blocks};
 
@@ -35,150 +38,6 @@ impl WordApp {
             self.wingman_open = false;
         }
         self.wingman = wingman;
-    }
-}
-
-const COMMANDS: &[Action] = &[
-    Action::new("document.wordOccurrence", "Document", false, "pointer:string matchCase?:boolean"),
-    Action::new("text.insertAtWord", "Edit", true, "pointer:string matchCase?:boolean side:string text:text paragraphs?:boolean"),
-    Action::new("text.newParagraph", "Edit", true, ""),
-    Action::new("text.lineBreak", "Edit", true, ""),
-    Action::new("text.pageBreak", "Edit", true, ""),
-    Action::new("review.wordCount", "Review", false, ""),
-    Action::new("review.thesaurus", "Review", false, "word?:string"),
-    Action::new("picture.useAttachment", "Pictures", true, "use:string width?:number alt?:text fill?:string"),
-    Action::new("picture.size", "Pictures", true, "width?:number height?:number lockAspect?:boolean scale?:number original?:boolean"),
-    Action::new("picture.crop", "Pictures", true, "left?:number right?:number top?:number bottom?:number width?:number height?:number"),
-    Action::new("picture.corrections", "Pictures", true, "brightness?:number contrast?:number sharpen?:number"),
-    Action::new("picture.color", "Pictures", true, "mode:string saturation?:number"),
-    Action::new("picture.iconColor", "Pictures", true, "color:string"),
-    Action::new("picture.effects", "Pictures", true, "effect:string"),
-    Action::new("picture.removeBackground", "Pictures", true, "tolerance?:index"),
-    Action::new("picture.compress", "Pictures", true, "maxPixels?:index"),
-    Action::new("picture.reset", "Pictures", true, ""),
-    Action::new("picture.style", "Pictures", true, "style:string"),
-    Action::new("picture.transparency", "Pictures", true, "percent:number"),
-    Action::new("picture.border", "Pictures", true, "color?:string width?:number"),
-    Action::new("object.altText", "Pictures", true, "text?:text title?:text decorative?:boolean"),
-    Action::new("arrange.rotate", "Arrange", true, "direction:string"),
-    Action::new("arrange.rotation", "Arrange", true, "degrees:number flipH?:boolean flipV?:boolean"),
-    Action::new("arrange.wrap", "Arrange", true, "wrap:string"),
-    Action::new("arrange.wrapText", "Arrange", true, "side:string"),
-    Action::new("arrange.moveWithText", "Arrange", true, "value:boolean"),
-    Action::new("arrange.position", "Arrange", true, "preset?:string x?:number y?:number"),
-    Action::new("arrange.bounds", "Arrange", true, "width?:number height?:number x?:number y?:number page?:index to?:object"),
-    Action::new("arrange.nudge", "Arrange", true, "dx?:number dy?:number"),
-    Action::new("arrange.align", "Arrange", true, "value:string"),
-    Action::new("arrange.bringForward", "Arrange", true, ""),
-    Action::new("arrange.sendBackward", "Arrange", true, ""),
-    Action::new("arrange.group", "Arrange", true, ""),
-    Action::new("arrange.ungroup", "Arrange", true, ""),
-    Action::new("arrange.copyTo", "Arrange", true, "x:number y:number page?:index"),
-    Action::new("arrange.selectionPane", "Arrange", false, ""),
-    Action::new("select.addObject", "Arrange", true, "index?:index pos?:object"),
-    Action::new("select.objects", "Arrange", true, "index?:index"),
-    Action::new("design.theme", "Design", true, "name:string"),
-    Action::new("design.pageColor", "Design", true, "color:string"),
-    Action::new("design.themes", "Design", false, ""),
-    Action::new("format.underline", "Font", true, "value?:boolean"),
-    Action::new("format.doubleUnderline", "Font", true, "value?:boolean"),
-    Action::new("format.wordUnderline", "Font", true, "value?:boolean"),
-    Action::new("format.strikethrough", "Font", true, "value?:boolean"),
-    Action::new("format.doubleStrikethrough", "Font", true, "value?:boolean"),
-    Action::new("format.subscript", "Font", true, "value?:boolean"),
-    Action::new("format.superscript", "Font", true, "value?:boolean"),
-    Action::new("format.allCaps", "Font", true, "value?:boolean"),
-    Action::new("format.smallCaps", "Font", true, "value?:boolean"),
-    Action::new("format.hidden", "Font", true, "value?:boolean"),
-    Action::new("format.outline", "Font", true, "value?:boolean"),
-    Action::new("format.shadow", "Font", true, "value?:boolean"),
-    Action::new("format.emboss", "Font", true, "value?:boolean"),
-    Action::new("format.engrave", "Font", true, "value?:boolean"),
-    Action::new("format.growFont", "Font", true, ""),
-    Action::new("format.shrinkFont", "Font", true, ""),
-    Action::new("format.clear", "Font", true, ""),
-    Action::new("format.resetChar", "Font", true, ""),
-    Action::new("para.alignLeft", "Paragraph", true, ""),
-    Action::new("para.alignCenter", "Paragraph", true, ""),
-    Action::new("para.alignRight", "Paragraph", true, ""),
-    Action::new("para.justify", "Paragraph", true, ""),
-    Action::new("para.indent", "Paragraph", true, ""),
-    Action::new("para.outdent", "Paragraph", true, ""),
-    Action::new("para.single", "Paragraph", true, ""),
-    Action::new("para.double", "Paragraph", true, ""),
-    Action::new("para.oneAndHalf", "Paragraph", true, ""),
-    Action::new("para.normal", "Paragraph", true, ""),
-    Action::new("para.heading1", "Paragraph", true, ""),
-    Action::new("para.heading2", "Paragraph", true, ""),
-    Action::new("para.heading3", "Paragraph", true, ""),
-    Action::new("para.moveUp", "Paragraph", true, ""),
-    Action::new("para.moveDown", "Paragraph", true, ""),
-    Action::new("table.distributeColumns", "Tables", true, ""),
-    Action::new("table.distributeRows", "Tables", true, ""),
-    Action::new("table.insertRowAbove", "Tables", true, ""),
-    Action::new("table.insertColumnLeft", "Tables", true, ""),
-    Action::new("table.deleteRow", "Tables", true, ""),
-    Action::new("table.deleteColumn", "Tables", true, ""),
-    Action::new("table.splitTable", "Tables", true, ""),
-    Action::new("table.selectTable", "Tables", true, ""),
-    Action::new("table.selectCell", "Tables", true, ""),
-    Action::new("table.selectColumn", "Tables", true, ""),
-    Action::new("table.selectRow", "Tables", true, ""),
-    Action::new("document.readBlocks", "Document", false, "start?:index limit?:index"),
-    Action::new("document.readBlockText", "Document", false, "start:index charOffset?:index"),
-    Action::new("document.searchBody", "Document", false, "text:text start?:index"),
-    Action::new("document.comments", "Review", false, "start?:index"),
-    Action::new("edit.find", "Navigation", true, "text:text"),
-    Action::new("select.range", "Navigation", true, "anchor:object focus:object"),
-    Action::new("text.insert", "Edit", true, "text:text paragraphs?:boolean raw?:boolean"),
-    Action::new("edit.replaceAll", "Edit", true, "text:text with:text"),
-    Action::new("format.state", "Font", false, ""),
-    Action::new("styles.list", "Paragraph", false, ""),
-    Action::new("styles.apply", "Paragraph", true, "style:string"),
-    Action::new("para.style", "Paragraph", true, "style:string"),
-    Action::new("para.align", "Paragraph", true, "value:string"),
-    Action::new("para.bullets", "Paragraph", true, "off?:boolean"),
-    Action::new("para.numbering", "Paragraph", true, "off?:boolean"),
-    Action::new("format.bold", "Font", true, "value?:boolean"),
-    Action::new("format.italic", "Font", true, "value?:boolean"),
-    Action::new("format.font", "Font", true, "name:string"),
-    Action::new("format.size", "Font", true, "size:number"),
-    Action::new("format.color", "Font", true, "color:string"),
-    Action::new("insert.table", "Tables", true, "rows:index cols:index"),
-    Action::new("table.insertRowBelow", "Tables", true, ""),
-    Action::new("table.insertColumnRight", "Tables", true, ""),
-    Action::new("review.newComment", "Review", true, "text:text"),
-    Action::new("review.reply", "Review", true, "id:index text:text"),
-    Action::new("review.editComment", "Review", true, "id:index text:text"),
-    Action::new("review.resolveComment", "Review", true, "id:index value:boolean"),
-    Action::new("review.deleteComment", "Review", true, "id?:index resolved?:boolean all?:boolean"),
-];
-
-fn custom_description(id: &str) -> Option<&'static str> {
-    match id {
-        "document.wordOccurrence" => {
-            Some("Resolve word:N, one-based whole-word occurrence in body paragraphs and nested tables. Returns exact start/end positions.")
-        }
-        "text.insertAtWord" => Some(
-            "Insert immediately before or after word:N. side is before or after. Include desired punctuation/space; paragraphs:true makes newlines real paragraphs. One undo.",
-        ),
-        "picture.useAttachment" => Some(
-            "Use the attached picture: insert at selection, replace selected picture, or background (fill: frame or tile); insert optionally accepts width in points and alt text.",
-        ),
-        "document.readBlocks" => Some(
-            "Read body paragraphs or tables at zero-based block indices. Up to 32 blocks; use next to page. Truncated blocks expose document_readBlockText continuation.",
-        ),
-        "document.readBlockText" => Some(
-            "Continue the text of one body block at start, using its Unicode charOffset. Includes all nested table text; nextChar resumes without skipping omitted content.",
-        ),
-        "document.searchBody" => {
-            Some("Find literal text in paragraphs or nested table cells, ignoring case. Results include body block indices. Resume at next.")
-        }
-        "document.comments" => Some("List review comments including author, resolved state and text, 32 at a time."),
-        "review.deleteComment" => Some(
-            "Delete a comment and its replies by id, all resolved threads (resolved:true), or every comment (all:true). Choose exactly one scope.",
-        ),
-        _ => None,
     }
 }
 
@@ -360,7 +219,12 @@ impl Host for WordApp {
             "document" | "editor" => {
                 Some(json!({"title":self.title_stem(),"blocks":self.session.doc.body.len(),"comments": self.session.doc.comments.len()}))
             }
-            "selection" => Some(json!({"range":self.session.sel,"text":self.session.selected_text().chars().take(8192).collect::<String>()})),
+            "selection" => {
+                let text = self.session.selected_text();
+                let chars = text.chars().count();
+                Some(json!({"range":self.session.sel,"text":text.chars().take(8192).collect::<String>(),"characters":chars,"truncated":chars>8192,
+                    "more":"Narrow the selection or use document_read_blocks and document_read_block_text for complete text."}))
+            }
             _ => None,
         }
     }
@@ -417,18 +281,33 @@ impl Host for WordApp {
             }
             "document.comments" => {
                 let comments = &self.session.doc.comments;
-                let rows = comments
-                    .iter()
-                    .skip(start)
-                    .take(32)
-                    .map(|(id, c)| {
-                        json!({
-                            "id":id,"author":c.author,"resolved":c.resolved,
-                            "text":self.session.doc.plain_text(wordcraft_doc::StoryRef::Part(c.part)).chars().take(2048).collect::<String>()
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                Ok(json!({"comments":rows,"total":comments.len()}))
+                let offset = args["charOffset"].as_u64().unwrap_or(0) as usize;
+                let mut rows = Vec::new();
+                let mut bytes = 0;
+                let mut next = None;
+                for (index, (id, c)) in comments.iter().enumerate().skip(start).take(32) {
+                    let text = self.session.doc.plain_text(wordcraft_doc::StoryRef::Part(c.part));
+                    let skip = if index == start { offset } else { 0 };
+                    let chunk: String = text.chars().skip(skip).take(2048).collect();
+                    let end = skip + chunk.chars().count();
+                    let more = text.chars().count() > end;
+                    let row = json!({"id":id,"author":c.author.chars().take(256).collect::<String>(),"resolved":c.resolved,"text":chunk,"charOffset":skip,"truncated":more});
+                    let size = row.to_string().len();
+                    if !rows.is_empty() && bytes + size > 48 * 1024 {
+                        break;
+                    }
+                    rows.push(row);
+                    bytes += size;
+                    next = if more {
+                        Some(json!({"start":index,"charOffset":end}))
+                    } else {
+                        (index + 1 < comments.len()).then(|| json!({"start":index+1}))
+                    };
+                    if more {
+                        break;
+                    }
+                }
+                Ok(json!({"comments":rows,"total":comments.len(),"continue":next}))
             }
             _ => {
                 if a.id == "review.deleteComment" {

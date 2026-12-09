@@ -30,7 +30,7 @@ ratex-font = { optional = true, version = "=0.1.14" }
 egui = { optional = true, workspace = true, features = ["default_fonts"] }
 egui_extras = { optional = true, version = "0.37", default-features = false, features = ["image"] }
 serde = { workspace = true, features = ["derive"] }
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["arbitrary_precision"] }
 base64 = { optional = true, version = "0.22" }
 image = { optional = true, version = "0.25", default-features = false, features = ["png"] }
 sha2 = { optional = true, version = "0.11", default-features = false }

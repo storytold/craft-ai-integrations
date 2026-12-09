@@ -16,6 +16,19 @@ pub(crate) enum MuzAction {
         #[arg(long)]
         compact: bool,
     },
+    /// Inspect a score as paged JSON without starting audio or creating tracks
+    Inspect {
+        /// A UTF-8 .muz file, or - for standard input
+        file: PathBuf,
+        #[arg(long, default_value = "summary", value_parser = ["summary", "score", "overview"])]
+        view: String,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+        #[arg(long, default_value_t = 64, value_parser = clap::value_parser!(u16).range(1..=256))]
+        limit: u16,
+        #[arg(long)]
+        compact: bool,
+    },
     /// Create instrument tracks from a score; use --save to keep the session or --bounce to write audio
     Apply {
         /// A UTF-8 .muz file, or - to read standard input
@@ -41,7 +54,7 @@ fn score_text(path: &Path, reader: impl Read) -> Result<String, CliError> {
 
 pub(crate) fn run(action: &MuzAction, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
     let file = match action {
-        MuzAction::Check { file, .. } | MuzAction::Apply { file, .. } => file,
+        MuzAction::Check { file, .. } | MuzAction::Inspect { file, .. } | MuzAction::Apply { file, .. } => file,
     };
     let source = if file == Path::new("-") {
         score_text(file, std::io::stdin().lock())?
@@ -50,6 +63,11 @@ pub(crate) fn run(action: &MuzAction, out: &mut dyn Write, err: &mut dyn Write) 
     };
     match action {
         MuzAction::Check { compact, .. } => print_json(out, &Engine::default().execute("muz.check", &json!({"source":source}))?, *compact),
+        MuzAction::Inspect { view, offset, limit, compact, .. } => print_json(
+            out,
+            &Engine::default().execute("muz.inspect", &json!({"source":source,"view":view,"offset":offset,"limit":limit,"revision":0}))?,
+            *compact,
+        ),
         MuzAction::Apply { at_tick, engine, .. } => {
             let mut e = load_engine(engine, err)?;
             let result = e.execute("muz.apply", &json!({"source":source,"at_tick":at_tick}))?;
@@ -58,4 +76,13 @@ pub(crate) fn run(action: &MuzAction, out: &mut dyn Write, err: &mut dyn Write) 
         }
     }
     Ok(())
+}
+
+#[test]
+fn inspection_parses_bounded_read_only_pages_without_opening_the_score() {
+    use clap::Parser as _;
+    let parse = |limit| crate::args::Cli::try_parse_from(["soundcraft-cli", "muz", "inspect", "score.muz", "--view", "score", "--limit", limit]);
+    assert!(matches!(parse("256").unwrap().command, crate::args::Command::Muz { action: MuzAction::Inspect { limit: 256, .. } }));
+    assert!(parse("0").is_err());
+    assert!(parse("257").is_err());
 }

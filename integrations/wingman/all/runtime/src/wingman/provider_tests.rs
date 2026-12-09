@@ -30,6 +30,30 @@ fn event(delta: Value, finish: Value) -> String {
 }
 
 #[test]
+fn duplicate_indices_are_rejected_only_inside_the_same_delta() {
+    let call = json!({"index":0,"id":"a","function":{"name":"edit","arguments":"{}"}});
+    let bad = event(json!({"tool_calls":[call.clone(),call.clone()]}), json!("tool_calls")) + "data: [DONE]\n\n";
+    assert!(receive(bad.as_bytes(), false).is_err());
+    let good = event(json!({"tool_calls":[call]}), Value::Null)
+        + &event(json!({"tool_calls":[{"index":0,"function":{"arguments":" "}}]}), json!("tool_calls"))
+        + "data: [DONE]\n\n";
+    assert_eq!(receive(good.as_bytes(), false).unwrap().tool_calls.len(), 1);
+}
+
+#[test]
+fn line_and_event_budgets_are_checked_before_retaining_more_bytes() {
+    let mut lines = Lines::new(Frames::Sse, false);
+    let mut assembly = Assembly::default();
+    assert!(lines.push(&vec![b' '; 4 * 1024 * 1024 + 1], &mut assembly, &|_| {}).is_err());
+    let mut lines = Lines::new(Frames::Sse, false);
+    let part = format!("data: {}\n", " ".repeat(1024 * 1024));
+    for _ in 0..3 {
+        lines.push(part.as_bytes(), &mut assembly, &|_| {}).unwrap();
+    }
+    assert!(lines.push(part.as_bytes(), &mut assembly, &|_| {}).is_err());
+}
+
+#[test]
 fn sse_accepts_a_split_initial_byte_order_mark() {
     let s = format!("\u{feff}{}data: [DONE]\n\n", event(json!({"content":"one"}), json!("stop")));
     assert_eq!(receive(s.as_bytes(), false).unwrap().content, "one");

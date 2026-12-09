@@ -157,7 +157,7 @@ pub(super) fn guard_callers(wb: &Workbook, v: &Request) -> Result<()> {
                     }
                 };
                 ambiguous |= on_source
-                    && (gridcraft_formula::adjust::has_relative_refs(e)
+                    && (gridcraft_formula::adjust::has_relative_refs(e) && possible_range(&r.kind).intersects(&v.src)
                         || (n.scope.is_none() && r.sheet == SheetSel::Current && r.range().intersects(&v.src)));
             }
         });
@@ -166,4 +166,25 @@ pub(super) fn guard_callers(wb: &Workbook, v: &Request) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn possible_range(kind: &gridcraft_formula::RefKind) -> gridcraft_core::RangeRef {
+    use gridcraft_core::{CellRef, MAX_COLS, MAX_ROWS, RangeRef};
+    use gridcraft_formula::RefKind;
+    let axis = |a: u32, fixed_a: bool, b: u32, fixed_b: bool, max: u32| if fixed_a && fixed_b { (a.min(b), a.max(b)) } else { (0, max - 1) };
+    let (rows, cols) = match kind {
+        RefKind::Cell(a) => (axis(a.row, a.row_abs, a.row, a.row_abs, MAX_ROWS), axis(a.col, a.col_abs, a.col, a.col_abs, MAX_COLS)),
+        RefKind::Range(a, b) => (axis(a.row, a.row_abs, b.row, b.row_abs, MAX_ROWS), axis(a.col, a.col_abs, b.col, b.col_abs, MAX_COLS)),
+        RefKind::Rows(a, af, b, bf) => (axis(*a, *af, *b, *bf, MAX_ROWS), (0, MAX_COLS - 1)),
+        RefKind::Cols(a, af, b, bf) => ((0, MAX_ROWS - 1), axis(*a, *af, *b, *bf, MAX_COLS)),
+    };
+    RangeRef::new(CellRef::new(rows.0, cols.0), CellRef::new(rows.1, cols.1))
+}
+
+#[test]
+fn caller_relative_names_still_respect_their_fixed_axis() {
+    let Expr::Ref(reference) = gridcraft_formula::parse_name("$B1").unwrap() else { panic!("reference") };
+    let possible = possible_range(&reference.kind);
+    assert!(!possible.intersects(&gridcraft_core::RangeRef::parse("A1").unwrap()));
+    assert!(possible.intersects(&gridcraft_core::RangeRef::parse("B10000").unwrap()));
 }

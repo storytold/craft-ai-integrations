@@ -5,7 +5,7 @@ use std::ops::Range;
 use super::MENTIONS;
 
 pub(super) fn boundary(before: &str) -> bool {
-    before.chars().next_back().is_none_or(|ch| ch.is_whitespace() || matches!(ch, '(' | '[' | '{' | '"' | '\'' | '“' | '‘'))
+    before.chars().next_back().is_none_or(|ch| ch.is_whitespace() || matches!(ch, '(' | '[' | '{' | '"' | '\'' | '“' | '‘' | '*' | '_' | '~'))
 }
 
 pub(super) fn in_code(text: &str, at: usize) -> bool {
@@ -81,9 +81,11 @@ fn sheet_prefix(s: &str, explicit: bool) -> Result<Option<(String, usize)>, Stri
         return Err(BAD_TARGET.into());
     }
     let tail = s.trim_start_matches(sheet_word);
-    let operand = s.split_whitespace().next().unwrap_or(s).split_once('!').map(|(prefix, _)| prefix);
-    if tail.starts_with(':') && operand.is_some_and(|prefix| !looks_like_a1(prefix)) {
-        return Err("A workbook reference must name one visible sheet, not a multi-sheet span.".into());
+    if tail.starts_with(':') {
+        let operand = &s[..s.floor_char_boundary(s.len().min(512))];
+        if operand.split_whitespace().next().and_then(|s| s.split_once('!')).is_some_and(|(prefix, _)| !looks_like_a1(prefix)) {
+            return Err("A workbook reference must name one visible sheet, not a multi-sheet span.".into());
+        }
     }
     if has_sheet_operand(tail) || (explicit && tail.starts_with('!') && !looks_like_a1(&s[..s.len() - tail.len()])) {
         let end = s.len() - tail.len();
@@ -111,7 +113,11 @@ fn target_prefix(s: &str, form: ReadForm) -> Result<Option<Target<'_>>, String> 
     let n = token_len(rest);
     let address = &rest[..n];
     if rest[n..].chars().next().is_some_and(char::is_alphanumeric) {
-        return if form == ReadForm::Direct || (form == ReadForm::Optional && sheet.is_none() && !address.bytes().any(|c| c.is_ascii_digit())) { Ok(None) } else { Err(BAD_TARGET.into()) };
+        return if form == ReadForm::Direct || (form == ReadForm::Optional && sheet.is_none() && !address.bytes().any(|c| c.is_ascii_digit())) {
+            Ok(None)
+        } else {
+            Err(BAD_TARGET.into())
+        };
     }
     // An explicit @read operand with an overlong column is an invalid target, not prose:
     // never silently attach the active selection instead. Direct @handles keep their old grammar.
@@ -124,7 +130,10 @@ fn target_prefix(s: &str, form: ReadForm) -> Result<Option<Target<'_>>, String> 
             return Err(BAD_TARGET.into());
         }
         Ok(Some(Target { sheet, address, consumed: start + n }))
-    } else if form == ReadForm::Required || sheet.is_some() || (address.contains(':') && address.bytes().any(|c| c.is_ascii_digit())) {
+    } else if form == ReadForm::Required
+        || sheet.is_some()
+        || (address.contains(':') && (form != ReadForm::Direct || address.bytes().any(|c| c.is_ascii_digit())))
+    {
         Err(BAD_TARGET.into())
     } else {
         Ok(None)
@@ -276,6 +285,8 @@ mod tests {
     fn invalid_targets_do_not_paint_or_fall_back_to_the_selection() {
         for bad in [
             "@read:",
+            "@read B:D",
+            "@read 2:8",
             "@read:Q1 Sales!B2",
             "@B2:D",
             "@Sales!B2:D3:E4",
