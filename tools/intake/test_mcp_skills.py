@@ -105,6 +105,9 @@ def extract_mcp_launch_examples(text: str) -> list[str]:
             continue
 
         if not stripped or stripped.startswith("#"):
+            if continued:
+                _append_mcp_launch_if_applicable(examples, continued)
+                continued = ""
             continue
         if stripped.startswith("$ "):
             stripped = stripped[2:].lstrip()
@@ -253,6 +256,32 @@ class McpSkillsPackageTests(unittest.TestCase):
             "```\n"
         )
         self.assertEqual(mcp_confinement_errors("solidcraft", valid_fenced_and_setup), [])
+
+        valid_continued_fenced = (
+            "```sh\n"
+            "photocraft-cli mcp --headless \\\n"
+            "  --automation-read-root <DIR> --automation-write-root <DIR>\n"
+            "```\n"
+        )
+        self.assertEqual(mcp_confinement_errors("photocraft", valid_continued_fenced), [])
+
+        blank_interrupted_continued = (
+            "```sh\n"
+            "photocraft-cli mcp --headless \\\n"
+            "\n"
+            "--automation-read-root <DIR> --automation-write-root <DIR>\n"
+            "```\n"
+        )
+        self.assertTrue(mcp_confinement_errors("photocraft", blank_interrupted_continued))
+
+        comment_interrupted_continued = (
+            "```sh\n"
+            "photocraft-cli mcp --headless \\\n"
+            "# roots follow\n"
+            "--automation-read-root <DIR> --automation-write-root <DIR>\n"
+            "```\n"
+        )
+        self.assertTrue(mcp_confinement_errors("photocraft", comment_interrupted_continued))
 
     def test_rfc0029_banned_trademarks_absent_and_detector_catches_synthetic_hit(self):
         sample = f"Import from {BANNED_TRADEMARKS[0]} {BANNED_TRADEMARKS[1].upper()} or {BANNED_TRADEMARKS[9]}"
