@@ -1,0 +1,221 @@
+diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
+--- a/crates/engine/src/lib.rs
++++ b/crates/engine/src/lib.rs
+@@ -10,6 +10,7 @@
+ 
+ #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable))]
+ 
++craft_ai_agents::wingman::bind!(filmcraft_project);
+ pub mod aaf_omf;
+ pub mod autosave;
+ pub mod captions;
+@@ -526,6 +527,7 @@
+ }
+ 
+ pub struct Session {
++    project_chats: Option<crate::project_chats::Data>,
+     pub project: Arc<Project>,
+     /// Runtime identity of the opened project, stable across edits/undo and renewed on replacement.
+     pub project_instance: Arc<()>,
+@@ -695,6 +697,7 @@
+     pub fn new(services: Arc<dyn Services>) -> Self {
+         Self {
+             project: Arc::new(Project::new("Untitled")),
++            project_chats: None,
+             project_instance: Arc::new(()),
+             history: History { limit: 200, ..Default::default() },
+             revision: 1,
+@@ -1362,6 +1365,7 @@
+     }
+ 
+     fn bump(&mut self) {
++        self.preserve_project_chats();
+         self.revision += 1;
+         self.events.push(Event::ProjectChanged { revision: self.revision });
+     }
+diff --git a/crates/engine/src/settings/prefs.rs b/crates/engine/src/settings/prefs.rs
+--- a/crates/engine/src/settings/prefs.rs
++++ b/crates/engine/src/settings/prefs.rs
+@@ -22,6 +22,7 @@
+     /// Projects ▸ Double-click / + Opt.
+     pub projects_double_click: String,
+     pub projects_opt_double_click: String,
++    pub show_wingman_pane: bool,
+     pub show_event_indicator: bool,
+     pub show_tool_tips: bool,
+     pub show_rich_tool_tips: bool,
+@@ -45,6 +46,7 @@
+             bins_opt_double_click: "openNewWindow".into(),
+             projects_double_click: "openNewTab".into(),
+             projects_opt_double_click: "openNewWindow".into(),
++            show_wingman_pane: false,
+             show_event_indicator: true,
+             show_tool_tips: true,
+             show_rich_tool_tips: true,
+diff --git a/crates/engine/src/settings/schema.rs b/crates/engine/src/settings/schema.rs
+--- a/crates/engine/src/settings/schema.rs
++++ b/crates/engine/src/settings/schema.rs
+@@ -276,6 +276,7 @@
+                     f("general.projectsOptDoubleClick", "+ Opt", Kind::Choice(PROJECT_OPEN), false),
+                 ],
+             ),
++            b("general.showWingmanPane", "Show Wingman pane", true),
+             b("general.showEventIndicator", "Show Event Indicator", false),
+             b("general.showToolTips", "Show Tool Tips", true),
+             sub("general.showRichToolTips", "Show Rich Tool Tips", Kind::Bool, "general.showToolTips", false),
+diff --git a/crates/format/src/project_folder/mod.rs b/crates/format/src/project_folder/mod.rs
+--- a/crates/format/src/project_folder/mod.rs
++++ b/crates/format/src/project_folder/mod.rs
+@@ -122,7 +122,7 @@
+ /// makes of it (with its repairs, such as a raised `next_id`).
+ fn decode_at(folder: &Path, mut records: ProjectRecords, destination: &Path) -> io::Result<(Vec<u8>, filmcraft_project::Project)> {
+     paths::rebase(&mut records, &folder.join(ROOT), destination)?;
+-    let document = records.into_document().map_err(invalid)?;
++    let document = crate::join_records(records).map_err(invalid)?;
+     let bytes = serde_json::to_vec(&document)?;
+     let project = crate::decode(&bytes).map_err(invalid)?.project;
+     Ok((bytes, project))
+@@ -148,7 +148,7 @@
+     let mut records = {
+         let bytes = read_regular_file_bounded(source, MAX_PROJECT_BYTES)?;
+         crate::decode(&bytes).map_err(invalid)?;
+-        ProjectRecords::split(&bytes).map_err(invalid)?
++        crate::split_records(&bytes).map_err(invalid)?
+     };
+     check_record_count(records.bins.len(), records.items.len())?;
+     let root = folder.join(ROOT);
+diff --git a/crates/format/src/lib.rs b/crates/format/src/lib.rs
+--- a/crates/format/src/lib.rs
++++ b/crates/format/src/lib.rs
+@@ -55,6 +55,7 @@
+ pub mod autosave;
+ #[cfg(not(target_arch = "wasm32"))]
+ pub mod project_folder;
++craft_ai_agents::wingman::bind!(filmcraft_format_schema);
+ 
+ use filmcraft_project::{Project, ProjectView};
+ #[cfg(test)]
+@@ -60,7 +61,8 @@
+ 
+ pub use atomic::{atomic_write, atomic_write_new, atomic_write_no_follow};
+ 
+-pub use craft_fcproj_format::{FORMAT_ID, FormatError, MIGRATIONS, Migration, OLDEST_SCHEMA, SCHEMA_VERSION, detect_version, migrate_with};
++pub use craft_fcproj_format::{FORMAT_ID, FormatError, Migration, OLDEST_SCHEMA, detect_version, migrate_with};
++pub use schema::{MIGRATIONS, SCHEMA_VERSION, split_records, join_records};
+ 
+ /// Largest project file this build will read (256 MiB). Project JSON is read whole, so
+ /// larger files would commit several times their size in memory before validation.
+@@ -106,7 +108,7 @@
+ /// outside the schema's promises: builds that do not know it ignore it, and it is dropped rather
+ /// than migrated when it cannot be read.
+ pub fn encode_with_view(project: &Project, view: Option<&ProjectView>, pretty: bool) -> Vec<u8> {
+-    craft_fcproj_format::encode(project, view, generator(), pretty)
++    schema::encode(project, view, generator(), pretty)
+ }
+ 
+ /// Read a project file (any supported schema).
+@@ -114,7 +116,7 @@
+     if bytes.len() as u64 > MAX_PROJECT_BYTES {
+         return Err(FormatError::Corrupt(format!("project file is {} bytes, over the {MAX_PROJECT_BYTES} byte limit", bytes.len())));
+     }
+-    let (env, found) = craft_fcproj_format::decode::<Project>(bytes)?;
++    let (env, found) = schema::decode(bytes)?;
+     validate_loaded(loaded(env, found))
+ }
+ 
+diff --git a/crates/project/src/lib.rs b/crates/project/src/lib.rs
+--- a/crates/project/src/lib.rs
++++ b/crates/project/src/lib.rs
+@@ -90,6 +90,8 @@
+ 
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub struct Project {
++    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
++    pub extensions: BTreeMap<String, std::sync::Arc<serde_json::Value>>,
+     pub name: String,
+     /// Custom marker/clip swatches saved only with this project (schema v16).
+     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+@@ -158,6 +160,7 @@
+ 
+     pub fn new(name: &str) -> Self {
+         Self {
++            extensions: BTreeMap::new(),
+             name: name.into(),
+             custom_colors: Vec::new(),
+             custom_color_names: BTreeMap::new(),
+diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
+--- a/crates/ui-egui/src/app.rs
++++ b/crates/ui-egui/src/app.rs
+@@ -45,6 +45,7 @@
+         // selection to itself rather than sharing the suite folder with every suite app on the machine.
+         let theme = appearance::open_store(&session.prefs.appearance.last_suite, ctx, session.prefs_path.is_none());
+         Self {
++            wingman: wingman::Pane::new(session.prefs_path.as_deref(), ctx),
+             session,
+             script_practice: None,
+             fired: Vec::new(),
+@@ -379,6 +380,7 @@
+         self.handle_shortcuts(ctx);
+         self.logic_background(ctx, now);
+         self.logic_session_events();
++        crate::wingman::follow_document(self);
+         self.advance_playback(ctx);
+         // Help's example plays in its private monitor while that shows in Source.
+         if panels::script::with_example_monitor(self, |preview| preview.advance_source_playback(ctx)).is_none() {
+diff --git a/crates/ui-egui/src/app/frame.rs b/crates/ui-egui/src/app/frame.rs
+--- a/crates/ui-egui/src/app/frame.rs
++++ b/crates/ui-egui/src/app/frame.rs
+@@ -126,6 +126,13 @@
+                     return;
+                 }
+                 let rect = ui.max_rect();
++                let rect = crate::wingman::show(app, ui, rect);
++                let mut workspace = app.wingman.open.then(|| {
++                    let mut view = ui.new_child(egui::UiBuilder::new().id_salt("wingman-workspace").max_rect(rect));
++                    view.shrink_clip_rect(rect);
++                    view
++                });
++                let ui = workspace.as_mut().unwrap_or(ui);
+                 // The files the OS dropped that no panel's own target took wait for the next
+                 // input pass (`handle_drops`) with the files of the dock's windows.
+                 let mut dropped = Vec::new();
+diff --git a/crates/ui-egui/src/app/keys.rs b/crates/ui-egui/src/app/keys.rs
+--- a/crates/ui-egui/src/app/keys.rs
++++ b/crates/ui-egui/src/app/keys.rs
+@@ -32,6 +32,9 @@
+ 
+     /// Runs one fired command through the route chain, after the rules of its source.
+     fn run_fired(&mut self, ctx: &egui::Context, mut fired: Fired) {
++        if fired.source == FireSource::Key && self.wingman.composer_focused(ctx) {
++            return;
++        }
+         // The framework's Edit ▸ Delete (bound to Delete and Backspace) is the app's Clear; the engine has no
+         // `edit.delete`. Its Select All (`edit.select_all`, Cmd+A when a focused component takes no edit) is the app's
+         // `edit.selectAll`, which the panel in focus routes (`menus::invoke`).
+diff --git a/crates/ui-egui/src/header.rs b/crates/ui-egui/src/header.rs
+--- a/crates/ui-egui/src/header.rs
++++ b/crates/ui-egui/src/header.rs
+@@ -151,3 +151,4 @@
+             let mut guard = app.borrow_mut();
+             let app: &mut FilmcraftApp = &mut guard;
+             let ctx = ui.ctx().clone();
++            crate::wingman::header(app, ui);
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -56,6 +56,7 @@
+ mod dock_ui;
+ mod drag;
+ pub mod exit_hook;
++craft_ai_agents::wingman::bind!(filmcraft);
+ /// Thumbnail textures kept before the least recently used are freed (each is up to 320 px wide).
+ const MAX_THUMB_TEXTURES: usize = 512;
+ 
+@@ -210,6 +211,7 @@
+ }
+ 
+ pub struct FilmcraftApp {
++    wingman: wingman::Pane,
+     pub session: Session,
+     /// Help's practice script and its private example monitor while Lined Script shows Help (#5364).
+     pub(crate) script_practice: Option<panels::script::Practice>,

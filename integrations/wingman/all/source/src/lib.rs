@@ -1,0 +1,134 @@
+//! Keep the target's crate attributes, identity and privacy; compile its projected items in place.
+
+use proc_macro::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream, TokenTree};
+use std::{
+    env,
+    fmt::Write as _,
+    fs,
+    path::{Path, PathBuf},
+};
+
+mod delta;
+mod projection;
+
+mod root;
+#[cfg(test)]
+use root::EXPORTS;
+pub(crate) use root::{CLOSE, OPEN, projected_body, unwrap_root};
+
+/// The input remains the editor's native items in source control. The projection reads their
+/// original text (including comments, not a token stream's lossy string representation).
+#[proc_macro]
+pub fn host(_items: TokenStream) -> TokenStream {
+    expand().unwrap_or_else(|error| invocation("compile_error", &format!("Wingman source integration: {error}")))
+}
+
+/// The maintenance index must inspect the same UI sources the enabled editor compiles.
+#[proc_macro]
+pub fn editor_ui_source(_items: TokenStream) -> TokenStream {
+    let result = (|| {
+        let package = env::var_os("CARGO_MANIFEST_DIR").ok_or("Cargo did not provide the editor package directory")?;
+        let workspace = workspace_root(&PathBuf::from(package).join("Cargo.toml"))?;
+        let file = workspace.join("crates/ui-egui/src/lib.rs");
+        let (body, mut inputs) = projection::prepare(&workspace, &file)?;
+        inputs.push(file);
+        inputs.sort_unstable();
+        inputs.dedup();
+        let mut expression = String::from("{");
+        for input in inputs {
+            writeln!(expression, "const _: usize = include_bytes!({:?}).len();", source_name(&input)?).map_err(|e| e.to_string())?;
+        }
+        write!(expression, "{:?} }}", source_name(body.parent().ok_or("UI source has no directory")?)?).map_err(|e| e.to_string())?;
+        expression.parse().map_err(|e| format!("could not emit the UI source directory: {e}"))
+    })();
+    result.unwrap_or_else(|error| invocation("compile_error", &format!("Wingman UI inventory: {error}")))
+}
+
+fn expand() -> Result<TokenStream, String> {
+    let file = Span::call_site().local_file().ok_or_else(|| "host! must be invoked in a local editor source file".to_owned())?;
+    let file = resolve_source(&file)?;
+    let workspace = workspace_root(&file)?;
+    let (body, mut inputs) = projection::prepare(&workspace, &file)?;
+    let mut tokens = invocation("include", source_name(&body)?);
+    inputs.push(file);
+    inputs.sort_unstable();
+    inputs.dedup();
+    // Track the checked-out originals as well as the files that rustc reads in the mirror.
+    // Anonymous constants do not alter any editor API or link the input bytes into the binary.
+    let mut tracking = String::new();
+    for path in inputs {
+        writeln!(tracking, "const _: usize = include_bytes!({:?}).len();", source_name(&path)?).map_err(|err| err.to_string())?;
+    }
+    let tracking: TokenStream = tracking.parse().map_err(|err| format!("could not emit input tracking: {err}"))?;
+    tokens.extend(tracking);
+    Ok(tokens)
+}
+
+fn invocation(name: &str, arg: &str) -> TokenStream {
+    TokenStream::from_iter([
+        TokenTree::Ident(Ident::new(name, Span::call_site())),
+        TokenTree::Punct(Punct::new('!', Spacing::Alone)),
+        TokenTree::Group(Group::new(Delimiter::Parenthesis, TokenStream::from(TokenTree::Literal(Literal::string(arg))))),
+        TokenTree::Punct(Punct::new(';', Spacing::Alone)),
+    ])
+}
+
+fn source_name(path: &Path) -> Result<&str, String> {
+    path.to_str().ok_or_else(|| format!("source path is not UTF-8: {}", path.display()))
+}
+
+fn resolve_source(file: &Path) -> Result<PathBuf, String> {
+    if file.is_absolute() {
+        return file.canonicalize().map_err(|err| format!("{}: {err}", file.display()));
+    }
+    let cwd = env::current_dir().map_err(|err| err.to_string())?;
+    let package = env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);
+    for base in std::iter::once(cwd).chain(package) {
+        let candidate = base.join(file);
+        if candidate.is_file() {
+            return candidate.canonicalize().map_err(|err| format!("{}: {err}", candidate.display()));
+        }
+    }
+    Err(format!("cannot find the original Rust target {}", file.display()))
+}
+
+fn workspace_root(file: &Path) -> Result<PathBuf, String> {
+    for dir in file.ancestors().skip(1) {
+        let manifest = dir.join("Cargo.toml");
+        if !manifest.is_file() {
+            continue;
+        }
+        let text = fs::read_to_string(&manifest).map_err(|err| format!("{}: {err}", manifest.display()))?;
+        if text.lines().any(|line| line.split('#').next().is_some_and(|code| code.trim() == "[workspace]")) {
+            return Ok(dir.to_owned());
+        }
+    }
+    Err(format!("no editor workspace Cargo.toml contains {}", file.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CLOSE, EXPORTS, OPEN, projected_body, unwrap_root};
+
+    #[test]
+    fn projection_preserves_native_attributes_and_windows_newlines() {
+        let original = format!("//! API\r\n#![forbid(unsafe_code)]\r\n{OPEN}\r\nmod nested;\r\n{CLOSE}\r\n");
+        let (prefix, body) = unwrap_root(&original).unwrap();
+        assert_eq!(format!("{prefix}{body}"), "//! API\r\n#![forbid(unsafe_code)]\r\nmod nested;\r\n");
+        assert_eq!(projected_body(&original, "//! API\n#![forbid(unsafe_code)]\nmod integrated;\n").unwrap(), "mod integrated;\n");
+        assert!(projected_body(&original, "//! API\nmod integrated;\n").is_err());
+    }
+
+    #[test]
+    fn duplicate_and_nonterminal_markers_are_rejected() {
+        assert!(unwrap_root(&format!("{OPEN}\n{OPEN}\n{CLOSE}")).is_err());
+        assert!(unwrap_root(&format!("{OPEN}\n{CLOSE}\nfn extra() {{}}")).is_err());
+    }
+
+    #[test]
+    fn bridge_only_export_attribute_never_enters_patched_input() {
+        let original = format!("#![deny(warnings)]\r\n{EXPORTS}\r\n{OPEN}\r\nmod api;\r\n{CLOSE}\r\n");
+        assert_eq!(unwrap_root(&original).unwrap().0, "#![deny(warnings)]\r\n");
+        assert_eq!(projected_body(&original, "#![deny(warnings)]\nmod native;\n").unwrap(), "mod native;\n");
+    }
+}

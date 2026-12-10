@@ -1,0 +1,56 @@
+[package]
+name = "craft-wingman"
+description = "Document-scoped Wingman agent panel for ArtCraft editors"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["panel"]
+panel = [
+    "dep:pulldown-cmark", "dep:ratex-parser", "dep:ratex-layout", "dep:ratex-types", "dep:ratex-font", "dep:egui",
+    "dep:egui_extras", "dep:base64", "dep:image", "dep:sha2", "dep:futures-util",
+    "dep:http", "dep:url", "dep:open", "dep:reqwest", "dep:rmcp", "dep:sse-stream", "dep:tokio",
+    "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys",
+]
+
+[dependencies]
+craft-wingman-hosts.workspace = true
+craft-wingman-source.workspace = true
+pulldown-cmark = { optional = true, version = "0.13", default-features = false }
+ratex-parser = { optional = true, version = "=0.1.14" }
+ratex-layout = { optional = true, version = "=0.1.14" }
+ratex-types = { optional = true, version = "=0.1.14" }
+ratex-font = { optional = true, version = "=0.1.14" }
+egui = { optional = true, workspace = true, features = ["default_fonts"] }
+egui_extras = { optional = true, version = "0.37", default-features = false, features = ["image"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["arbitrary_precision"] }
+base64 = { optional = true, version = "0.22" }
+image = { optional = true, version = "0.25", default-features = false, features = ["png"] }
+sha2 = { optional = true, version = "0.11", default-features = false }
+futures-util = { optional = true, version = "0.3", default-features = false, features = ["std"] }
+http = { optional = true, version = "1" }
+url = { optional = true, version = "2" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+open = { optional = true, version = "5" }
+reqwest = { optional = true, version = "0.13", default-features = false, features = ["rustls", "json"] }
+rmcp = { optional = true, version = "3.6", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+sse-stream = { optional = true, version = "0.2.4" }
+tokio = { optional = true, version = "1", features = ["rt", "time", "net"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { optional = true, version = "0.2" }
+wasm-bindgen-futures = { optional = true, version = "0.4" }
+js-sys = { optional = true, version = "0.3" }
+web-sys = { optional = true, version = "0.3", features = [
+    "AbortController", "AbortSignal", "Headers", "ReadableStream", "ReadableStreamDefaultReader",
+    "ReferrerPolicy", "Request", "RequestCache", "RequestCredentials", "RequestInit", "RequestMode",
+    "RequestRedirect", "Response", "Storage", "Window", "Blob", "Url", "Document", "HtmlAnchorElement", "HtmlElement", "Element", "Node",
+] }

@@ -1,0 +1,1131 @@
+diff --git a/apps/photocraft/src/main.rs b/apps/photocraft/src/main.rs
+--- a/apps/photocraft/src/main.rs
++++ b/apps/photocraft/src/main.rs
+@@ -747,6 +747,9 @@
+             // the first (R71); the app then runs on that context.
+             PhotocraftApp::setup_window(&cc.egui_ctx, Default::default(), decision, services::config_dir().as_deref());
+             let mut app = PhotocraftApp::with_context(cc.egui_ctx.clone(), session, services);
++            if let Some(dir) = services::config_dir() {
++                photocraft_ui_egui::set_wingman_config_dir(dir);
++            }
+             app.open_suite(&cc.egui_ctx);
+             app.min_frame_ms = uncapped.then_some(1000.0 / 240.0);
+             // Only the title bar's free gap drags the window, never the menus (mac_window.rs).
+diff --git a/apps/photocraft/src/services.rs b/apps/photocraft/src/services.rs
+--- a/apps/photocraft/src/services.rs
++++ b/apps/photocraft/src/services.rs
+@@ -621,6 +621,7 @@
+         automation_save: automation.save,
+         automation_command: automation.command,
+         automation_authorize: automation.authorize,
++        wingman_authorize: Some(photocraft_automation::workspace::authorize_desktop_engine_step),
+         inbox: None,
+         open_url: Some(Box::new(|url: &str| open::that(url).map_err(|e| e.to_string()))),
+         beep: Some(platform_beep),
+diff --git a/crates/algo/src/tone.rs b/crates/algo/src/tone.rs
+--- a/crates/algo/src/tone.rs
++++ b/crates/algo/src/tone.rs
+@@ -13,6 +13,8 @@
+ use crate::fxutil::gauss_blur_n;
+ use crate::other2::{hsl_to_rgb, rgb_to_hsl};
+ use crate::photo_util::{par_map, par_rows};
++
++craft_ai_agents::wingman::bind!(photocraft_hue_math);
+ 
+ fn luma(c: [f32; 3]) -> f32 {
+     0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+@@ -362,6 +364,8 @@
+ mod tests {
+     use super::*;
+ 
++    craft_ai_agents::wingman::bind!(photocraft_hue_math_tests);
++
+     /// #6278: the Result swatch is the sampled colour after the shift, and a picked Result sets
+     /// the sliders that give it.
+     #[test]
+diff --git a/crates/doc/src/lib.rs b/crates/doc/src/lib.rs
+--- a/crates/doc/src/lib.rs
++++ b/crates/doc/src/lib.rs
+@@ -981,6 +981,8 @@
+ 
+ #[derive(Clone, Debug, Default, PartialEq, craft_ui_macros::PlainData)]
+ pub struct Metadata {
++    /// Opaque native-project data; not image-export metadata.
++    pub extensions: std::collections::BTreeMap<String, Arc<String>>,
+     /// Historical conversion information; never consulted by native rendering or editing.
+     /// Shared so document/history clones do not duplicate report entries, strings or retained payloads.
+     pub import_conversion: Option<Arc<import_conversion::ImportConversion>>,
+diff --git a/crates/engine-core/src/cmd/adjust_cmds.rs b/crates/engine-core/src/cmd/adjust_cmds.rs
+--- a/crates/engine-core/src/cmd/adjust_cmds.rs
++++ b/crates/engine-core/src/cmd/adjust_cmds.rs
+@@ -18,6 +18,7 @@
+ use crate::commands::CommandSpec;
+ use crate::{EngineError, Result, Session};
+ 
++craft_ai_agents::wingman::bind!(photocraft_hue);
+ mod replace_color_range;
+ 
+ /// Built-in Color Lookup looks `(id, label)`.
+@@ -541,6 +542,8 @@
+     Ok(())
+ }
+ 
++craft_ai_agents::wingman::bind!(photocraft_hue_commands);
++
+ /// Why Channel Mixer with `p` (its target filled in) must stop before it edits anything (#14406):
+ /// [`channel_mixer_enabled_with`]'s refusals, or an empty pixel layer. `Ok` for every target
+ /// Channel Mixer works on.
+@@ -603,7 +606,7 @@
+ /// active one by default), when the command edits its pixels and that layer is a smart object.
+ /// `None` for a mask or channel target, or a layer that is not a smart object.
+ pub(crate) fn smart_pixel_target(s: &Session, p: &Value) -> Result<Option<photocraft_doc::LayerId>> {
+-    if crate::commands::is_mask_target(p) || crate::channel_cmds::is_channel_target(p) || crate::color_channels::target(s, p)?.is_some() {
++    if !targets_layer_pixels(s, p)? {
+         return Ok(None);
+     }
+     let Ok(id) = crate::commands::layer_param(s, p) else { return Ok(None) };
+@@ -672,7 +675,13 @@
+ 
+ /// Image › Adjustments run as a smart filter (`image.adjustments.<kind>` recorded on a smart
+ /// object): the adjustment applied to a copy of `surf`. `None` for kinds or params it can't run.
+-pub(crate) fn adjust_as_filter(kind: &str, p: &Value, surf: &Surface, histogram_mask: Option<&photocraft_doc::LayerMask>) -> Result<Option<Surface>> {
++pub(crate) fn adjust_as_filter(
++    kind: &str,
++    p: &Value,
++    surf: &Surface,
++    histogram_mask: Option<&photocraft_doc::LayerMask>,
++    canvas: Rect,
++) -> Result<Option<Surface>> {
+     // A Color Lookup filter re-reads its LUT `file`, a path stored in the document: followed only
+     // as `doc_path` allows, else the filter can't run (like a missing file).
+     let resolved;
+@@ -687,7 +696,13 @@
+         None => p,
+     };
+     let mut out = surf.clone();
+-    if kind == "replaceColor" {
++    if kind == "remapHueRange" {
++        let Ok((from, to)) = hue_arcs(p) else { return Ok(None) };
++        if surf.format().mode != photocraft_doc::ColorMode::Rgb {
++            return Ok(None);
++        }
++        hue_range::apply(&mut out, None, canvas, from, to)?;
++    } else if kind == "replaceColor" {
+         let Ok((c, fuzz, h, sat, l)) = replace_color_params("image.adjustments.replaceColor", p, [0.0, 0.0, 0.0, 1.0]) else { return Ok(None) };
+         process_surface(&mut out, None, &mut |px, _| {
+             tone::replace_color(px, [c[0], c[1], c[2]], fuzz, h, sat, l);
+@@ -754,6 +769,7 @@
+     let (h, sat, l) = (num(p, "hue", 0.0).clamp(-180.0, 180.0), num(p, "saturation", 0.0).clamp(-100.0, 100.0), num(p, "lightness", 0.0).clamp(-100.0, 100.0));
+     Ok((c, fuzz, h, sat, l))
+ }
++
+ 
+ fn replace_color(s: &mut Session, p: &Value) -> Result<Value> {
+     const CMD: &str = "image.adjustments.replaceColor";
+@@ -978,6 +994,14 @@
+             r##"{"localized":bool=false,"color":color,"fuzziness":0..200=40,"range":0..100=100,"hue":-180..180=0,"saturation":-100..100=0,"lightness":-100..100=0,"points":[[x,y],…]?,"subtractPoints":[[x,y],…]?,"order":["+"|"-",…]?,"labMinimum":[L,a,b]?,"labMaximum":[L,a,b]?} (Lab bounds: a finite ordered D50 box, mutually exclusive with color/points/subtractPoints/order/localized/range; composite pixel-layer target only. Otherwise color ("#rrggbb") defaults to the foreground; localized points use range % of the longer side; several "points" (Add to Sample) or any "subtractPoints" (Subtract from Sample) match as select.colorRange does for the same samples, "order" the click order.)"##,
+             has_adjustable,
+             replace_color
++        ),
++        spec!(
++            "image.adjustments.remapHueRange",
++            "Remap Hue Range",
++            ["Image", "Adjustments"],
++            r#"{"from":[start,end],"to":[start,end],"scope":"selection|layer"} Clockwise RGB hue arcs in degrees. Reds wrap through zero. Preserves HSL lightness, saturation and alpha; layer scope requires no active pixel selection."#,
++            has_adjustable,
++            remap_hue
+         ),
+         spec!(
+             "image.adjustments.matchColor",
+diff --git a/crates/engine-core/src/cmd/adjust_cmds/tests.rs b/crates/engine-core/src/cmd/adjust_cmds/tests.rs
+--- a/crates/engine-core/src/cmd/adjust_cmds/tests.rs
++++ b/crates/engine-core/src/cmd/adjust_cmds/tests.rs
+@@ -45,6 +45,8 @@
+ fn doc(s: &Session) -> &Document {
+     &s.active().unwrap().doc
+ }
++
++craft_ai_agents::wingman::bind!(photocraft_hue_tests);
+ 
+ #[test]
+ fn destructive_adjustments_all_depths_and_modes_one_undo_step() {
+@@ -491,6 +493,7 @@
+         other => panic!("not a smart object: {}", other.kind_name()),
+     }
+ }
++
+ 
+ /// FILE-215-4: Image › Adjustments on a smart object record a smart filter (Photoshop) instead
+ /// of baking into a copy of the pixels: it renders exactly what the destructive command would
+diff --git a/crates/engine-core/src/cmd/export_preset_cmds.rs b/crates/engine-core/src/cmd/export_preset_cmds.rs
+--- a/crates/engine-core/src/cmd/export_preset_cmds.rs
++++ b/crates/engine-core/src/cmd/export_preset_cmds.rs
+@@ -12,7 +12,13 @@
+ 
+ const MAX_PRESETS: usize = 256;
+ const MAX_PX: u32 = 300_000;
+-const FORMATS: [&str; 6] = ["png", "jpg", "webp", "tif", "tga", "ico"];
++const KNOWN_FORMATS: [&str; 8] = ["png", "jpg", "webp", "tif", "tga", "ico", "jxl", "avif"];
++
++/// File › Export As formats accepted by the dialog, recorded actions and named presets.
++pub fn export_formats() -> impl Iterator<Item = &'static str> + Clone {
++    let avif = photocraft_formats::Format::Avif.capabilities().write == photocraft_formats::Availability::Available;
++    KNOWN_FORMATS.into_iter().filter(move |id| *id != "avif" || avif)
++}
+ 
+ /// Export As › Image Size › Resample, in the reference application's menu order (#13737): the
+ /// `image.imageSize` method each choice sends, and its menu label. The default is
+@@ -70,9 +76,9 @@
+ }
+ 
+ impl ExportPresetSettings {
+-    fn validate(&self) -> std::result::Result<(), String> {
+-        if !FORMATS.contains(&self.format.as_str()) {
+-            return Err(format!("format must be one of {}", FORMATS.join(", ")));
++    fn validate(&self, formats: impl Iterator<Item = &'static str> + Clone) -> std::result::Result<(), String> {
++        if !formats.clone().any(|id| id == self.format) {
++            return Err(format!("format must be one of {}", formats.collect::<Vec<_>>().join(", ")));
+         }
+         if !(1..=100).contains(&self.quality) {
+             return Err("quality must be within 1..=100".into());
+@@ -137,7 +143,7 @@
+             fields.insert("quality".into(), json!(q.round() as u8));
+         }
+         let settings: Self = serde_json::from_value(Value::Object(fields)).map_err(|e| bad(cmd, format!("invalid settings: {e}")))?;
+-        settings.validate().map_err(|e| bad(cmd, e))?;
++        settings.validate(export_formats()).map_err(|e| bad(cmd, e))?;
+         Ok(settings)
+     }
+ }
+@@ -163,7 +169,8 @@
+     for entry in entries.iter().take(MAX_PRESETS) {
+         let Ok(mut preset) = serde_json::from_value::<ExportPreset>(entry.clone()) else { continue };
+         let Ok(name) = checked_name(&preset.name) else { continue };
+-        if preset.settings.validate().is_err() || presets.iter().any(|p| p.name.eq_ignore_ascii_case(&name)) {
++        // Switching to a build without an optional encoder must not delete its saved presets.
++        if preset.settings.validate(KNOWN_FORMATS.into_iter()).is_err() || presets.iter().any(|p| p.name.eq_ignore_ascii_case(&name)) {
+             continue;
+         }
+         preset.name = name;
+@@ -248,7 +255,7 @@
+             label: "Save Export Preset",
+             menu: &[],
+             shortcut: None,
+-            params: r#"{"name":str,"settings":{"format":"png|jpg|webp|tif|tga|ico","quality":1..100,"lossless":bool,"transparency":bool,"scale":1..1000,"width":px,"height":px,"lockAspect":bool,"sizing":"scale|pixels","metadata":"none|exif|all","profile":"document|srgb","embedProfile":bool,"tgaBits":"auto|24|32","resample":"bicubic|bicubicAutomatic|bicubicSharper|bicubicSmoother|bilinear|nearest|preserveDetails"="bicubicAutomatic"}} (a saved name is replaced)"#,
++            params: r#"{"name":str,"settings":{"format":"png|jpg|webp|tif|tga|ico|jxl|avif (if built)","quality":1..100,"lossless":bool,"transparency":bool,"scale":1..1000,"width":px,"height":px,"lockAspect":bool,"sizing":"scale|pixels","metadata":"none|exif|all","profile":"document|srgb","embedProfile":bool,"tgaBits":"auto|24|32","resample":"bicubic|bicubicAutomatic|bicubicSharper|bicubicSmoother|bilinear|nearest|preserveDetails"="bicubicAutomatic"}} (a saved name is replaced)"#,
+             enabled: always,
+             run: save,
+             journal: false,
+@@ -371,5 +378,8 @@
+         assert_eq!(loaded.len(), 1);
+         assert_eq!(loaded[0].name, "ok");
+         assert_eq!(loaded[0].settings.resample, DEFAULT_RESAMPLE, "a preset saved before Resample existed loads with the default");
+-    }
+-}
++        let mut avif = loaded[0].clone();
++        avif.settings.format = "avif".into();
++        assert_eq!(load(json!([avif])), vec![avif], "an AVIF preset survives reopening the profile in a build without its encoder");
++    }
++}
+diff --git a/crates/engine-core/src/cmd/layer_multi_cmds/selection.rs b/crates/engine-core/src/cmd/layer_multi_cmds/selection.rs
+--- a/crates/engine-core/src/cmd/layer_multi_cmds/selection.rs
++++ b/crates/engine-core/src/cmd/layer_multi_cmds/selection.rs
+@@ -247,28 +247,65 @@
+ /// `layer.select {"layers": [id…]}`: exactly these layers, the last one active (the Layers panel's
+ /// Shift-click and Shift+arrow range, which the panel computes from what it shows). The anchor stays
+ /// when it is in the set.
+-fn select_set(s: &mut Session, list: &Value) -> Result<Value> {
++fn select_set(s: &mut Session, list: &Value, mode: &str) -> Result<Value> {
++    use std::collections::HashSet;
++    if !matches!(mode, "replace" | "add" | "toggle" | "remove") {
++        return Err(bad("layer.select", "multiple IDs use replace, add, toggle or remove; use a single ID for range"));
++    }
+     let Some(items) = list.as_array().filter(|a| !a.is_empty() && a.len() <= 10_000) else {
+         return Err(bad("layer.select", format!("`layers` is a non-empty list of layer ids, got {list}")));
+     };
+     let st = s.active().ok_or(EngineError::NoDocument)?;
+     let mut ids = Vec::with_capacity(items.len());
++    let mut seen = HashSet::with_capacity(items.len());
+     for v in items {
+         let id = v.as_u64().map(LayerId).ok_or_else(|| bad("layer.select", format!("`layers` holds layer ids, got {v}")))?;
+         if st.doc.layer(id).is_none() {
+             return Err(EngineError::NoLayer(id));
+         }
+-        if !ids.contains(&id) {
++        if seen.insert(id) {
+             ids.push(id);
+         }
+     }
+-    let active = ids.last().copied();
+-    let anchor = st.layer_anchor.filter(|a| ids.contains(a)).or(ids.first().copied());
+-    set_selection(s, ids, active, anchor)?;
++    if mode == "replace" {
++        let active = ids.last().copied();
++        let anchor = st.layer_anchor.filter(|a| seen.contains(a)).or(ids.first().copied());
++        set_selection(s, ids, active, anchor)?;
++    } else {
++        let mut order = st.selected_layers().to_vec();
++        let mut members: HashSet<_> = order.iter().copied().collect();
++        let mut active = st.active_layer;
++        let mut changed = false;
++        for id in ids {
++            if mode == "add" || (mode == "toggle" && !members.contains(&id)) {
++                if members.insert(id) {
++                    order.push(id);
++                }
++                active = Some(id);
++                changed = true;
++            } else if members.len() > 1 && members.remove(&id) {
++                changed = true;
++            }
++        }
++        if changed {
++            order.retain(|id| members.contains(id));
++            let active = active.filter(|id| members.contains(id)).or_else(|| order.last().copied());
++            set_selection(s, order, active, active)?;
++        }
++    }
+     Ok(json!({"selected": selected(s).iter().map(|l| l.0).collect::<Vec<_>>()}))
+ }
+ 
++craft_ai_agents::wingman::bind!(photocraft_selection_tests);
++
+ pub fn select(s: &mut Session, p: &Value) -> Result<Value> {
++    if let Some(list) = p.get("layers") {
++        if ["layer", "name", "occurrence"].iter().any(|k| p.get(k).is_some()) {
++            return Err(bad("layer.select", "use either a layers list or a single layer reference"));
++        }
++        let mode = p.get("mode").map(|v| v.as_str().ok_or_else(|| bad("layer.select", "mode must be a string"))).transpose()?.unwrap_or("replace");
++        return select_set(s, list, mode);
++    }
+     if let Some(selector @ Value::Object(fields)) = p.get("layer")
+         && (fields.contains_key("index") || fields.contains_key("ordinal"))
+         && crate::commands::recorded_layer(s, selector)?.is_none()
+@@ -282,9 +319,6 @@
+         }
+         // A group-end index leaves the active layer, anchor and full selection unchanged.
+         return Ok(json!({"selected": selected(s).iter().map(|id| id.0).collect::<Vec<_>>()}));
+-    }
+-    if let Some(list) = p.get("layers") {
+-        return select_set(s, list);
+     }
+     let id = selection_target(s, p)?;
+     let mode = p.get("mode").and_then(Value::as_str).unwrap_or("replace");
+diff --git a/crates/engine-core/src/cmd/sample_cmds.rs b/crates/engine-core/src/cmd/sample_cmds.rs
+--- a/crates/engine-core/src/cmd/sample_cmds.rs
++++ b/crates/engine-core/src/cmd/sample_cmds.rs
+@@ -16,6 +16,8 @@
+ 
+ use crate::commands::CommandSpec;
+ use crate::{EngineError, Result, Session};
++
++craft_ai_agents::wingman::bind!(photocraft_sample);
+ 
+ /// The Sample Size choices: 1 = Point Sample, otherwise the side of the averaged square.
+ pub const SAMPLE_SIZES: [u32; 7] = [1, 3, 5, 11, 31, 51, 101];
+@@ -118,28 +120,51 @@
+ /// CMYK conversions use the CMYK space active on this thread
+ /// (`photocraft_color::convert::with_cmyk_space`).
+ pub fn average(px: &[[f32; 4]], mode: ColorMode, depth: SampleType) -> [f32; 4] {
+-    let fmt = PixelFormat::new(mode, depth, false);
+-    let n = fmt.channels().min(8);
+-    let mut sum = [0.0f64; 8];
+-    let mut alpha = 0.0f64;
+-    let mut native = [0.0f32; 8];
++    let mut mean = Mean::new(mode, depth);
+     for p in px {
++        mean.add(*p, 1.0);
++    }
++    mean.rgba()
++}
++
++struct Mean {
++    fmt: PixelFormat,
++    depth: SampleType,
++    channels: usize,
++    sum: [f64; 8],
++    alpha: f64,
++    weight: f64,
++}
++
++impl Mean {
++    fn new(mode: ColorMode, depth: SampleType) -> Self {
++        let fmt = PixelFormat::new(mode, depth, false);
++        Self { fmt, depth, channels: fmt.channels().min(8), sum: [0.0; 8], alpha: 0.0, weight: 0.0 }
++    }
++
++    fn add(&mut self, p: [f32; 4], weight: f64) {
++        self.weight += weight;
+         let a = if p[3].is_finite() { p[3].clamp(0.0, 1.0) } else { 0.0 };
+-        if a <= 0.0 || p[..3].iter().any(|v| !v.is_finite()) {
+-            continue;
+-        }
+-        let k = photocraft_raster::from_rgba_into(&fmt, *p, &mut native).min(n);
+-        for (s, v) in sum.iter_mut().zip(&native[..k]) {
+-            *s += f64::from(*v) * f64::from(a);
+-        }
+-        alpha += f64::from(a);
+-    }
+-    if px.is_empty() || alpha <= 0.0 {
+-        return [0.0; 4];
+-    }
+-    let mean: Vec<f32> = sum[..n].iter().map(|s| quantize((s / alpha) as f32, depth)).collect();
+-    let [r, g, b, _] = photocraft_raster::to_rgba(&fmt, &mean);
+-    [r, g, b, quantize((alpha / px.len() as f64) as f32, depth)]
++        if a <= 0.0 || weight == 0.0 || p[..3].iter().any(|v| !v.is_finite()) {
++            return;
++        }
++        let a = f64::from(a) * weight;
++        let mut native = [0.0; 8];
++        let k = photocraft_raster::from_rgba_into(&self.fmt, p, &mut native).min(self.channels);
++        for (s, v) in self.sum.iter_mut().zip(&native[..k]) {
++            *s += f64::from(*v) * a;
++        }
++        self.alpha += a;
++    }
++
++    fn rgba(&self) -> [f32; 4] {
++        if self.alpha <= 0.0 {
++            return [0.0; 4];
++        }
++        let native = self.sum.map(|s| quantize((s / self.alpha) as f32, self.depth));
++        let [r, g, b, _] = photocraft_raster::to_rgba(&self.fmt, &native[..self.channels]);
++        [r, g, b, quantize((self.alpha / self.weight) as f32, self.depth)]
++    }
+ }
+ 
+ /// The document that renders what `which` samples: the whole document, or a copy with the layers
+@@ -344,24 +369,27 @@
+ }
+ 
+ pub fn specs() -> Vec<CommandSpec> {
+-    vec![CommandSpec {
+-        id: "document.sampleColor",
+-        label: "Sample Color",
+-        menu: &[],
+-        shortcut: None,
+-        params: r##"{"x":f64,"y":f64,"size":"point"|1|3|5|11|31|51|101=1,"sampleLayer":"current"|"currentAndBelow"|"all"|"allNoAdjustments"|"currentAndBelowNoAdjustments"="all","zoom":f64? (the view zoom, 1 = 100 %: at 100 % and below an N by N Average covers (N+1)×(N+1) screen pixels, as in Photoshop; missing: the centred square)} → [r,g,b,a] (the Eyedropper's Sample Size and Sample: the composite pixel, or the average of the size×size square centred on it (without `zoom`; with it, the zoom-dependent box above), clipped to the canvas; transparent off the canvas)"##,
+-        enabled: |s| s.active().map(|_| ()).ok_or_else(|| "no document open".into()),
+-        run: |s: &mut Session, p: &Value| {
+-            const CMD: &str = "document.sampleColor";
+-            let (x, y) = (coord(CMD, p, "x")?, coord(CMD, p, "y")?);
+-            let size = size_param(CMD, p)?;
+-            let zoom = zoom_param(CMD, p)?;
+-            let which = layers_param(CMD, p)?;
+-            let d = s.active().ok_or(EngineError::NoDocument)?;
+-            Ok(json!(sample_color_at(&d.doc, d.active_layer, x, y, size, zoom, which)))
++    vec![
++        CommandSpec {
++            id: "document.sampleColor",
++            label: "Sample Color",
++            menu: &[],
++            shortcut: None,
++            params: r##"{"x":f64,"y":f64,"size":"point"|1|3|5|11|31|51|101=1,"sampleLayer":"current"|"currentAndBelow"|"all"|"allNoAdjustments"|"currentAndBelowNoAdjustments"="all","zoom":f64? (the view zoom, 1 = 100 %: at 100 % and below an N by N Average covers (N+1)×(N+1) screen pixels, as in Photoshop; missing: the centred square)} → [r,g,b,a] (the Eyedropper's Sample Size and Sample: the composite pixel, or the average of the size×size square centred on it (without `zoom`; with it, the zoom-dependent box above), clipped to the canvas; transparent off the canvas)"##,
++            enabled: |s| s.active().map(|_| ()).ok_or_else(|| "no document open".into()),
++            run: |s: &mut Session, p: &Value| {
++                const CMD: &str = "document.sampleColor";
++                let (x, y) = (coord(CMD, p, "x")?, coord(CMD, p, "y")?);
++                let size = size_param(CMD, p)?;
++                let zoom = zoom_param(CMD, p)?;
++                let which = layers_param(CMD, p)?;
++                let d = s.active().ok_or(EngineError::NoDocument)?;
++                Ok(json!(sample_color_at(&d.doc, d.active_layer, x, y, size, zoom, which)))
++            },
++            journal: false,
+         },
+-        journal: false,
+-    }]
++        regions::spec(),
++    ]
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/engine-core/src/cmd/selection_cmds.rs b/crates/engine-core/src/cmd/selection_cmds.rs
+--- a/crates/engine-core/src/cmd/selection_cmds.rs
++++ b/crates/engine-core/src/cmd/selection_cmds.rs
+@@ -12,6 +12,7 @@
+ use crate::commands::CommandSpec;
+ use crate::{EngineError, Result, Session};
+ 
++craft_ai_agents::wingman::bind!(photocraft_marquee);
+ mod modify_window;
+ 
+ #[cfg(test)]
+@@ -1003,6 +1004,14 @@
+             has_doc,
+             lasso
+         ),
++        spec!(
++            "select.boxes",
++            "Select Pixel Boxes",
++            [],
++            r##"{"boxes":[{"x":i32,"y":i32,"width":positive u32,"height":positive u32},…],"mode":"replace|add|subtract|intersect"="replace"} (1–128 document-pixel rectangles. Combine their clipped union with the current pixel selection as one History step.)"##,
++            has_doc,
++            marquee_boxes::select
++        ),
+     ]
+ }
+ 
+diff --git a/crates/engine-core/src/cmd/smart_cmds/filters.rs b/crates/engine-core/src/cmd/smart_cmds/filters.rs
+--- a/crates/engine-core/src/cmd/smart_cmds/filters.rs
++++ b/crates/engine-core/src/cmd/smart_cmds/filters.rs
+@@ -75,6 +75,9 @@
+     ctx.check()?;
+     let canvas = doc.bounds();
+     let renderable = source_bytes(&doc.metadata, &smart(doc, id)?.source).is_some();
++    if !renderable && selection.is_some() && sf.command == "image.adjustments.remapHueRange" {
++        return Err(other("a selected hue remap needs the smart object's source to preserve its filter mask; relink it or use a raster layer"));
++    }
+     let sm = smart_mut(doc, id)?;
+     if renderable {
+         if let Some(sel) = selection
+diff --git a/crates/engine-core/src/cmd/smart_cmds/rendering.rs b/crates/engine-core/src/cmd/smart_cmds/rendering.rs
+--- a/crates/engine-core/src/cmd/smart_cmds/rendering.rs
++++ b/crates/engine-core/src/cmd/smart_cmds/rendering.rs
+@@ -216,7 +216,7 @@
+     let params = crate::distort_cmds::placed_puppet_params(&f.command, &f.params, sm);
+     let rendered = if f.command == "image.adjustments.equalize" {
+         ctx.check()?;
+-        crate::adjust_cmds::adjust_as_filter("equalize", &params, cur, sm.filter_mask.as_ref())?
++        crate::adjust_cmds::adjust_as_filter("equalize", &params, cur, sm.filter_mask.as_ref(), extent)?
+     } else {
+         crate::filters::apply_filter_to_surface_in(&f.command, &params, cur, canvas, None, extent, ctx)?
+     };
+diff --git a/crates/engine-core/src/cmd/table/model/layer_menu.rs b/crates/engine-core/src/cmd/table/model/layer_menu.rs
+--- a/crates/engine-core/src/cmd/table/model/layer_menu.rs
++++ b/crates/engine-core/src/cmd/table/model/layer_menu.rs
+@@ -205,7 +205,7 @@
+             "Select Layer",
+             [],
+             None,
+-            r##"{"layer":id|str|{"index":uint}|{"ordinal":"Trgt|Frwr|Bckw|Frnt|Back"} | "name":str,"occurrence":index?,"mode":"replace|toggle|range|add|remove"="replace"} | {"layers":[id,…]} (layers: exactly these selected, the last active; typed references use the recorded full layer stack; name occurrence: zero-based document walk order; required for duplicate names; toggle = ⌘-click, range = ⇧-click, remove = deselect it, keeping at least one)"##,
++            r##"{"layer":id|str|{"index":uint}|{"ordinal":"Trgt|Frwr|Bckw|Frnt|Back"} | "name":str,"occurrence":index?,"mode":"replace|toggle|range|add|remove"="replace"} | {"layers":[id,…],"mode":"replace|toggle|add|remove"="replace"} (multiple IDs validated together, duplicates count once. Replace targets exactly these layers with the last active. Typed references use the recorded full layer stack; name occurrence: zero-based document walk order; required for duplicate names; toggle = ⌘-click, range = ⇧-click, remove = deselect it, keeping at least one)"##,
+             has_doc,
+             crate::layer_multi_cmds::select
+         ),
+diff --git a/crates/engine-core/src/doc_state.rs b/crates/engine-core/src/doc_state.rs
+--- a/crates/engine-core/src/doc_state.rs
++++ b/crates/engine-core/src/doc_state.rs
+@@ -1,9 +1,12 @@
+ use super::{Arc, Document, History, LayerId, LayerTarget, channel_cmds, float_cmds, history_cmds, symmetry_cmds};
++craft_ai_agents::wingman::bind!(photocraft_project);
+ 
+ /// Per-document editing state. Plain data: the session holds each in a `Tracked`, whose revision moves with every
+ /// write, view state included.
+ #[derive(Clone, Debug, craft_ui_macros::PlainData)]
+ pub struct DocState {
++    project_chats: Option<Option<Arc<String>>>,
++    project_meta_revision: Option<(u64, u64)>,
+     inputs: DocStateInputs,
+     selected_cache: SelectedOrder,
+     pub history: History,
+@@ -160,6 +163,8 @@
+         // A document whose active symmetry path came with it mirrors across it from the start (#17376).
+         let symmetry = symmetry_cmds::active_in(&doc);
+         Self {
++            project_chats: None,
++            project_meta_revision: None,
+             inputs: DocStateInputs { doc, active_layer, selected_layers: active_layer.into_iter().collect() },
+             selected_cache: SelectedOrder::default(),
+             history,
+@@ -344,9 +349,10 @@
+     /// Move to the next revision; `keep_clean` (from [`Self::keeps_clean`]) moves the saved
+     /// revision with it.
+     pub(crate) fn bump_revision(&mut self, keep_clean: bool) {
++        let project_changed = self.preserve_project_chats();
+         self.revision += 1;
+         self.record_unknown_damage();
+-        if keep_clean {
++        if keep_clean && !project_changed {
+             self.saved_revision = self.revision;
+         }
+     }
+diff --git a/crates/engine-core/src/filters.rs b/crates/engine-core/src/filters.rs
+--- a/crates/engine-core/src/filters.rs
++++ b/crates/engine-core/src/filters.rs
+@@ -222,7 +222,7 @@
+     }
+     // Image › Adjustments recorded as smart filters (Levels, Curves, Shadows/Highlights… from PSD).
+     if let Some(kind) = id.strip_prefix("image.adjustments.") {
+-        return crate::adjust_cmds::adjust_as_filter(kind, params, surf, None);
++        return crate::adjust_cmds::adjust_as_filter(kind, params, surf, None, canvas);
+     }
+     // WebAssembly plug-in smart filters (plugin_cmds).
+     if id == crate::plugin_cmds::RUN {
+diff --git a/crates/engine-core/src/pixels.rs b/crates/engine-core/src/pixels.rs
+--- a/crates/engine-core/src/pixels.rs
++++ b/crates/engine-core/src/pixels.rs
+@@ -89,6 +89,10 @@
+ /// Refuse adjustments that would materialize too much previously unstored pixel data.
+ pub(crate) fn check_adjustment_tile_budget(area: Rect, stored: usize, format: &photocraft_color::PixelFormat) -> Result<(), String> {
+     if unstored_bytes(area, stored as u64, format) > MAX_UNSTORED_BYTES { Err(TOO_SPARSE.into()) } else { Ok(()) }
++}
++
++pub(crate) fn check_adjustment_new_tiles(count: u64, format: &photocraft_color::PixelFormat) -> Result<(), String> {
++    if photocraft_raster::stored_tiles_bytes(count, format) > MAX_UNSTORED_BYTES { Err(TOO_SPARSE.into()) } else { Ok(()) }
+ }
+ 
+ /// Apply an adjustment destructively to a surface, weighted by an optional selection.
+diff --git a/crates/engine-core/src/prefs.rs b/crates/engine-core/src/prefs.rs
+--- a/crates/engine-core/src/prefs.rs
++++ b/crates/engine-core/src/prefs.rs
+@@ -374,6 +374,7 @@
+     /// Show the repeating dot pattern on the canvas surround (including the empty workspace).
+     /// Disable for a uniform background, for example on OLED displays (#2264).
+     pub show_canvas_dots: bool,
++    pub show_wingman_pane: bool,
+     /// List recent files on the Home screen (the empty workspace). Off hides the list; the
+     /// recent files themselves are kept and File > Open Recent still shows them.
+     pub show_home_recent_files: bool,
+@@ -451,6 +452,7 @@
+             canvas_color: CanvasColor::Default,
+             canvas_custom_color: "#282828".into(),
+             show_canvas_dots: true,
++            show_wingman_pane: false,
+             show_home_recent_files: true,
+             canvas_border: CanvasBorder::DropShadow,
+             ui_scale: UiScale::Auto,
+diff --git a/crates/engine/src/install.rs b/crates/engine/src/install.rs
+--- a/crates/engine/src/install.rs
++++ b/crates/engine/src/install.rs
+@@ -35,4 +35,5 @@
+ }
+ 
+ #[cfg(test)]
++#[path = "install/order_tests.rs"]
+ mod order_tests;
+diff --git a/crates/format/src/convert.rs b/crates/format/src/convert.rs
+--- a/crates/format/src/convert.rs
++++ b/crates/format/src/convert.rs
+@@ -270,6 +270,7 @@
+         ruler_origin: d.ruler_origin,
+         selection: d.selection.as_ref().map(|s| surface_m(s, sink)),
+         metadata: MetadataM {
++            extensions: d.metadata.extensions.iter().map(|(key, value)| (key.clone(), (**value).clone())).collect(),
+             import_conversion,
+             xmp: d.metadata.xmp.as_deref().map(str::to_owned),
+             exif: opt_blob(&d.metadata.exif, sink),
+@@ -674,6 +675,7 @@
+         }
+         let quick_mask = m.quick_mask.as_ref().map(|c| self.channel(c)).transpose()?;
+         let mut md = Metadata {
++            extensions: m.metadata.extensions.iter().map(|(key, value)| (key.clone(), std::sync::Arc::new(value.clone()))).collect(),
+             import_conversion: m.metadata.import_conversion.as_ref().map(|report| crate::import_conversion::from_manifest(report, self.fetch)).transpose()?,
+             xmp: m.metadata.xmp.as_deref().map(std::sync::Arc::from),
+             exif: self.opt_blob(&m.metadata.exif)?,
+diff --git a/crates/format/src/lib.rs b/crates/format/src/lib.rs
+--- a/crates/format/src/lib.rs
++++ b/crates/format/src/lib.rs
+@@ -273,7 +273,6 @@
+         None => Ok(None),
+     }
+ }
+-
+ /// The embedded full-size composite (PNG bytes): `None` when the manifest has no
+ /// `full_composite` member. A member that names any entry other than `composite/full.png` is
+ /// refused.
+diff --git a/crates/format/src/manifest.rs b/crates/format/src/manifest.rs
+--- a/crates/format/src/manifest.rs
++++ b/crates/format/src/manifest.rs
+@@ -404,6 +404,8 @@
+ 
+ #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+ pub struct MetadataM {
++    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
++    pub extensions: std::collections::BTreeMap<String, String>,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub import_conversion: Option<ImportConversionM>,
+     pub xmp: Option<String>,
+diff --git a/crates/format/src/store.rs b/crates/format/src/store.rs
+--- a/crates/format/src/store.rs
++++ b/crates/format/src/store.rs
+@@ -19,6 +19,16 @@
+ 
+ use crate::convert::{self, Fetch, Loader, Sink, swap_to_le};
+ use crate::manifest::{ContentM, FORMAT_VERSION, Hash, LayerM, Manifest};
++
++// A private capability version prevents stock readers from silently dropping opaque metadata.
++const WINGMAN_FORMAT_VERSION: u32 = 0x574D_0001;
++
++fn reader_version(raw: &[u8]) -> Result<u32> {
++    #[derive(serde::Deserialize)]
++    struct Header { format_version: u32 }
++    let header: Header = serde_json::from_slice(raw)?;
++    Ok(if header.format_version == WINGMAN_FORMAT_VERSION { WINGMAN_FORMAT_VERSION } else { FORMAT_VERSION })
++}
+ #[cfg(test)]
+ use crate::zip::ZipReader;
+ use crate::{FormatError, LoadOptions, Result, SaveOptions};
+@@ -268,6 +278,10 @@
+ /// The manifest as a save writes it: `manifest`, followed by a `full_composite` member naming
+ /// [`FULL_COMPOSITE`] when `full_composite` is set. Without it the bytes are `manifest`'s own.
+ fn manifest_json(manifest: &Manifest, full_composite: bool) -> Result<Vec<u8>> {
++    manifest_json_with_limit(manifest, full_composite, LoadOptions::default().max_manifest_bytes)
++}
++
++fn manifest_json_with_limit(manifest: &Manifest, full_composite: bool, max_bytes: usize) -> Result<Vec<u8>> {
+     #[derive(serde::Serialize)]
+     struct WithFullComposite<'a> {
+         #[serde(flatten)]
+@@ -280,13 +294,20 @@
+         crate::finite::Problem::NonFinite { path } => FormatError::NonFinite { path },
+         crate::finite::Problem::Other(m) => FormatError::Unsupported(format!("manifest: {m}")),
+     })?;
+-    let json = if full_composite {
++    let mut json = if full_composite {
+         serde_json::to_vec_pretty(&WithFullComposite { manifest, full_composite: FULL_COMPOSITE })?
+     } else {
+         serde_json::to_vec_pretty(manifest)?
+     };
+-    // The nesting and the items only: a save checks no manifest size.
+-    craft_pcraft_format::check_manifest(&json, &manifest_limits(usize::MAX))?;
++    if json.len() > max_bytes {
++        json = if full_composite {
++            serde_json::to_vec(&WithFullComposite { manifest, full_composite: FULL_COMPOSITE })?
++        } else {
++            serde_json::to_vec(manifest)?
++        };
++    }
++    // A successful save must reopen under the default reader's size budget too.
++    craft_pcraft_format::check_manifest(&json, &manifest_limits(max_bytes))?;
+     Ok(json)
+ }
+ 
+@@ -308,7 +329,7 @@
+     // nesting and the items in one pass, then parses without that limit.
+     let limits = manifest_limits(opts.max_manifest_bytes);
+     let mut layers = Vec::new();
+-    let mut m: Manifest = craft_pcraft_format::read_manifest_with(&raw, &limits, crate::migrate::STEPS, FORMAT_VERSION, |mut document| {
++    let mut m: Manifest = craft_pcraft_format::read_manifest_with(&raw, &limits, crate::migrate::STEPS, reader_version(&raw)?, |mut document| {
+         layers = take_array(&mut document, "/layers");
+         Ok::<_, FormatError>(serde_json::from_value(document)?)
+     })?;
+@@ -687,9 +708,9 @@
+     fn match_previews(&mut self, previews: &[(&str, Vec<u8>)]) -> Result<()> {
+         if self.full_composite && !previews.iter().any(|(name, _)| *name == FULL_COMPOSITE) {
+             self.full_composite = false;
+-            self.manifest = manifest_json(&self.model, false)?;
+-            self.stats.manifest_bytes = self.manifest.len();
+-        }
++        }
++        self.manifest = manifest_json(&self.model, self.full_composite)?;
++        self.stats.manifest_bytes = self.manifest.len();
+         Ok(())
+     }
+ }
+@@ -1130,10 +1151,14 @@
+         // This is writer provenance only, never a format-version bump or a migration trigger.
+         let writer_version = option_env!("PHOTOCRAFT_OVERRIDE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+         let mut model = Manifest::new(format!("photocraft-format {writer_version}"), document);
++        if !model.document.metadata.extensions.is_empty() {
++            model.format_version = WINGMAN_FORMAT_VERSION;
++            model.generator.push_str(" + Wingman retained metadata");
++        }
+         model.thumbnail = opts.thumbnail.as_ref().map(|_| THUMB.to_owned());
+         model.composite = opts.composite.as_ref().map(|_| COMPOSITE.to_owned());
+         let full_composite = opts.full_composite.is_some();
+-        let manifest = manifest_json(&model, full_composite)?;
++        let manifest = manifest_json_with_limit(&model, full_composite, usize::MAX)?;
+         let stats = SaveStats { tiles_total: c.tiles.len(), blobs_total: c.blobs.len(), manifest_bytes: manifest.len(), ..Default::default() };
+         let invalid = |h: &str| FormatError::corrupt(format!("invalid object hash `{h}`"));
+         let mut objects = BTreeMap::new();
+@@ -1805,3 +1830,31 @@
+     assert!(matches!(e, FormatError::LimitExceeded(_)), "{e}");
+     assert_eq!(decompress_bounded(&frame(0), 100, None, "tile").unwrap(), Vec::<u8>::new());
+ }
++
++#[cfg(test)]
++#[test]
++fn compact_manifest_fits_the_reader_budget() {
++    let doc = Document::new("bounded", photocraft_geom::Size::new(1, 1), photocraft_color::ColorMode::Rgb, SampleType::U8);
++    let prepared = PcraftWriter::new().prepare(&doc, &SaveOptions::default()).unwrap();
++    let compact = serde_json::to_vec(&prepared.model).unwrap();
++    assert!(compact.len() < prepared.manifest.len());
++    assert_eq!(manifest_json_with_limit(&prepared.model, false, compact.len()).unwrap(), compact);
++    assert!(manifest_json_with_limit(&prepared.model, false, compact.len() - 1).is_err());
++}
++
++#[cfg(test)]
++#[test]
++fn opaque_metadata_requires_a_preserving_reader_without_changing_plain_files() {
++    let mut doc = Document::new("retained", photocraft_geom::Size::new(1, 1), photocraft_color::ColorMode::Rgb, SampleType::U8);
++    let plain = PcraftWriter::new().prepare(&doc, &SaveOptions::default()).unwrap();
++    assert_eq!(reader_version(&plain.manifest).unwrap(), FORMAT_VERSION);
++    assert_eq!(serde_json::from_slice::<serde_json::Value>(&plain.manifest).unwrap()["format_version"], FORMAT_VERSION);
++    doc.metadata.extensions.insert("wingman.conversations".into(), Arc::new("{\"draft\":\"Keep this\"}".into()));
++    let prepared = PcraftWriter::new().prepare(&doc, &SaveOptions::default()).unwrap();
++    let limits = manifest_limits(LoadOptions::default().max_manifest_bytes);
++    assert_eq!(reader_version(&prepared.manifest).unwrap(), WINGMAN_FORMAT_VERSION);
++    let stock = craft_pcraft_format::read_manifest::<crate::manifest::DocM, FormatError>(&prepared.manifest, &limits, crate::migrate::STEPS, FORMAT_VERSION);
++    assert!(stock.is_err());
++    let aware = craft_pcraft_format::read_manifest::<crate::manifest::DocM, FormatError>(&prepared.manifest, &limits, crate::migrate::STEPS, reader_version(&prepared.manifest).unwrap()).unwrap();
++    assert_eq!(aware.document.metadata.extensions["wingman.conversations"], "{\"draft\":\"Keep this\"}");
++}
+diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
+--- a/crates/ui-egui/src/app.rs
++++ b/crates/ui-egui/src/app.rs
+@@ -48,6 +48,11 @@
+         let framework = framework::Framework::new(services.files.clone());
+         let pen_feed = stylus::StylusFeed::of(&ctx);
+         let mut app = Self {
++            wingman: Default::default(),
++            wingman_snippet: Default::default(),
++            wingman_open: false,
++            wingman_selection_preview: false,
++            wingman_launcher: None,
+             session,
+             ui: UiState::default(),
+             services,
+diff --git a/crates/ui-egui/src/app/commands.rs b/crates/ui-egui/src/app/commands.rs
+--- a/crates/ui-egui/src/app/commands.rs
++++ b/crates/ui-egui/src/app/commands.rs
+@@ -4,6 +4,13 @@
+ };
+ 
+ impl PhotocraftApp {
++    fn uses_desktop_clipboard(&self) -> bool {
++        if self.wingman_snippet.running {
++            return false;
++        }
++        true
++    }
++
+     /// Run an engine command, reporting errors in the status bar.
+     pub fn run(&mut self, id: &str, params: Value) -> Result<Value, String> {
+         let params = if id == "select.findLayers" { crate::layer_filter_ui::find::params_for_run(self, params) } else { params };
+@@ -169,7 +176,7 @@
+             return Err(photocraft_engine::EngineError::NoDocument.to_string());
+         }
+         // The OS clipboard is read only on an explicit paste, never in the background (privacy, CPU).
+-        if matches!(id, "edit.paste" | "edit.pasteSpecial.pasteInPlace" | "file.newFromClipboard") {
++        if self.uses_desktop_clipboard() && matches!(id, "edit.paste" | "edit.pasteSpecial.pasteInPlace" | "file.newFromClipboard") {
+             let paste_as = if id == "edit.paste" {
+                 match params.get("as") {
+                     None => None,
+@@ -419,7 +426,7 @@
+             }
+         }
+         // A copy that runs as a background job is mirrored when it lands (`jobs_ui`).
+-        if result.as_ref().is_ok_and(|v| v.get("pending") != Some(&Value::Bool(true))) && matches!(id, "edit.copy" | "edit.cut" | "edit.copyMerged") {
++        if result.as_ref().is_ok_and(|v| v.get("pending") != Some(&Value::Bool(true))) && self.uses_desktop_clipboard() && matches!(id, "edit.copy" | "edit.cut" | "edit.copyMerged") {
+             self.clip_external = false;
+             self.export_os_clipboard();
+         }
+diff --git a/crates/ui-egui/src/app/frame.rs b/crates/ui-egui/src/app/frame.rs
+--- a/crates/ui-egui/src/app/frame.rs
++++ b/crates/ui-egui/src/app/frame.rs
+@@ -142,6 +142,7 @@
+         // while files hover.
+         crate::file_open::log_drag_over(ctx, ctx.input(|i| i.raw.hovered_files.len()));
+         self.place_next_dropped(ctx);
++        crate::wingman::close_if_unavailable(self, false);
+         #[cfg(not(target_arch = "wasm32"))]
+         let capture_unissued = self.poll_captures(ctx);
+         #[cfg(target_arch = "wasm32")]
+@@ -254,13 +255,15 @@
+             .options_bar_layout(|app| Some(panels::region_versions::options_bar_layout(app)))
+             .status(shell_status, |app| Some(panels::region_versions::status_bar(app)), |ui, _cx, app| panels::status_bar(app, ui))
+             .body(|ui, cx, app| {
++                let panels_hidden = cx.shell().is_some_and(|shell| shell.panels_hidden());
++                let mut workspace = crate::wingman::pane(app, ui, panels_hidden);
++                let ui = workspace.as_mut().unwrap_or(ui);
+                 // The body runs every pass; the dock's columns and the document area replay while their versions hold.
+                 canvas::document_area::each_pass(app, ui.ctx());
+                 if home {
+                     canvas::document_area(app, ui);
+                 } else {
+                     // Shift+Tab hides the panels and keeps the tools: the toolbar is a panel of the dock.
+-                    let panels_hidden = cx.shell().is_some_and(|shell| shell.panels_hidden());
+                     crate::panel_docking::show(app, ui, panels_hidden);
+                 }
+                 notices::show(app, ui);
+diff --git a/crates/ui-egui/src/canvas/canvas_tool_menu.rs b/crates/ui-egui/src/canvas/canvas_tool_menu.rs
+--- a/crates/ui-egui/src/canvas/canvas_tool_menu.rs
++++ b/crates/ui-egui/src/canvas/canvas_tool_menu.rs
+@@ -1429,9 +1429,21 @@
+     if !opened_here(app, menu) {
+         return false;
+     }
++    if command == WINGMAN_SELECTION {
++        return offers_wingman(app, menu);
++    }
+     (is_point(menu, command) && point_current(app, menu))
+         || ((rows(menu).iter().flatten().any(|(_, id)| *id == command) || is_spelling(menu, command) || is_crop(app, menu, command))
+             && entry_enabled(app, menu, command))
++}
++
++const WINGMAN_SELECTION: &str = "wingman.openSelection";
++
++fn offers_wingman(app: &PhotocraftApp, menu: &CanvasToolMenu) -> bool {
++    menu.has_selection
++        && crate::wingman::available(app)
++        && rows(menu).iter().flatten().any(|(_, id)| *id == "select.deselect")
++        && crate::wingman::has_visible_selection(app)
+ }
+ 
+ /// Is `command` checked in the open menu: the crop bar's choice, a locked guide, the pasteboard
+@@ -2028,6 +2040,11 @@
+     if !available(app, &menu, command) {
+         return;
+     }
++    if command == WINGMAN_SELECTION {
++        app.wingman_selection_preview = true;
++        app.wingman_open = true;
++        return;
++    }
+     let result = if is_point(&menu, command) {
+         menu.point.as_ref().map_or(Ok(()), |(id, params, _)| app.run(id, params.clone()).map(|_| ()))
+     } else {
+@@ -2298,6 +2315,10 @@
+         };
+         out.push(Entry::new(command.to_string(), text).enabled(entry_enabled(app, menu, command)).checked(mode_checked(app, menu, command)));
+     }
++    if here && offers_wingman(app, menu) {
++        out.push(Entry::separator());
++        out.push(Entry::new(WINGMAN_SELECTION.into(), tl!("Open selection in Wingman")));
++    }
+     out
+ }
+ 
+diff --git a/crates/ui-egui/src/dialogs/export_dialog.rs b/crates/ui-egui/src/dialogs/export_dialog.rs
+--- a/crates/ui-egui/src/dialogs/export_dialog.rs
++++ b/crates/ui-egui/src/dialogs/export_dialog.rs
+@@ -23,11 +23,9 @@
+ use serde_json::{Map, Value, json};
+ use unicode_normalization::UnicodeNormalization;
+ 
+-use photocraft_engine::export_preset_cmds::{DEFAULT_RESAMPLE, export_resample};
++use photocraft_engine::export_preset_cmds::{DEFAULT_RESAMPLE, export_formats, export_resample};
+ 
+ use crate::{ExportSettings, PhotocraftApp};
+-
+-const FORMATS: [(&str, &str); 7] = [("png", "PNG"), ("jpg", "JPG"), ("webp", "WebP"), ("tif", "TIFF"), ("tga", "TGA"), ("ico", "ICO"), ("jxl", "JPEG XL")];
+ 
+ /// The command id Export As records its automation step under (#7207) and replays from.
+ pub(crate) const COMMAND: &str = "file.export.exportAs";
+@@ -66,7 +64,7 @@
+     let num = |lo: f64, hi: f64| v.as_f64().is_some_and(|x| x.is_finite() && (lo..=hi).contains(&x));
+     let one_of = |options: &[&str]| v.as_str().is_some_and(|s| options.contains(&s));
+     match key {
+-        "format" => v.as_str().is_some_and(|s| FORMATS.iter().any(|(k, _)| *k == s)),
++        "format" => v.as_str().is_some_and(|s| export_formats().any(|id| id == s)),
+         "quality" => num(1.0, 100.0),
+         "scale" => num(1.0, 1000.0),
+         "width" | "height" => num(1.0, MAX_PX),
+@@ -224,10 +222,13 @@
+     answered: Option<ExportPreview>,
+ }
+ 
+-/// The export formats the dialog offers: the framework's list and JPEG XL, which has no quality.
++/// The framework's standard formats and the additional encoders this build can use.
+ fn dialog_formats() -> Vec<ExportFormat> {
+     let mut formats = ExportFormat::standard();
+     formats.push(ExportFormat::new("jxl", "JPEG XL").transparency(true));
++    if export_formats().any(|id| id == "avif") {
++        formats.push(ExportFormat::new("avif", "AVIF").transparency(true));
++    }
+     formats
+ }
+ 
+@@ -248,6 +249,9 @@
+ fn preset_library(app: &PhotocraftApp) -> PresetLibrary<ExportOptions> {
+     let mut library = PresetLibrary::new();
+     for preset in &app.session.presets().export_presets {
++        if !export_formats().any(|id| id == preset.settings.format) {
++            continue;
++        }
+         if let Ok(Value::Object(settings)) = serde_json::to_value(&preset.settings) {
+             // A name the library refuses (a duplicate ignoring case) is one the engine would not have kept.
+             let _ = library.add(&GroupPath::root(), &preset.name, options_of(&settings));
+diff --git a/crates/ui-egui/src/dialogs/export_dialog/tests.rs b/crates/ui-egui/src/dialogs/export_dialog/tests.rs
+--- a/crates/ui-egui/src/dialogs/export_dialog/tests.rs
++++ b/crates/ui-egui/src/dialogs/export_dialog/tests.rs
+@@ -5,11 +5,23 @@
+     let mut f = Map::new();
+     f.insert("format".into(), json!("ico"));
+     f.insert("scale".into(), json!(100));
+-    assert!(FORMATS.iter().any(|(ext, _)| *ext == "ico"));
++    assert!(dialog_formats().iter().any(|format| format.id == "ico"));
+     assert!(default_export_document(&app.session.active().unwrap().doc, &f, None).err().is_some_and(|e| e.contains("256")));
+     f.insert("scale".into(), json!(50));
+     let resized = default_export_document(&app.session.active().unwrap().doc, &f, None).unwrap();
+     assert_eq!((resized.size.width, resized.size.height), (150, 100));
++}
++
++#[test]
++fn avif_is_offered_only_when_export_can_write_an_avif_file() {
++    let app = export_app(8, 8);
++    let result = photocraft_io::export(&app.session.active().unwrap().doc, "test.avif", &Default::default());
++    let offered = dialog_formats().iter().any(|format| format.id == "avif");
++    assert_eq!(valid_setting("format", &json!("avif")), offered);
++    assert_eq!(result.is_ok(), offered);
++    if let Ok(encoded) = result {
++        assert_eq!(photocraft_codecs::detect(&encoded.bytes), Some(photocraft_codecs::Format::Avif));
++    }
+ }
+ 
+ use super::*;
+diff --git a/crates/ui-egui/src/input/shortcuts.rs b/crates/ui-egui/src/input/shortcuts.rs
+--- a/crates/ui-egui/src/input/shortcuts.rs
++++ b/crates/ui-egui/src/input/shortcuts.rs
+@@ -309,6 +309,13 @@
+ /// screen color picker is open.
+ pub fn handle(app: &mut PhotocraftApp, ctx: &egui::Context) {
+     let fired = std::mem::take(&mut app.framework.fired);
++    if app.wingman_open && app.wingman.composer_focused(ctx) {
++        let mut releases = fired;
++        releases.retain(|f| f.phase == craft::ui::runtime::commands::FirePhase::Release);
++        crate::shortcut_dispatch::run_fired(app, ctx, &releases);
++        crate::spring_tools::tick(app, ctx);
++        return;
++    }
+     if crate::screen_picker::busy(app) {
+         return;
+     }
+@@ -328,6 +335,9 @@
+ /// save (Save in Background off, #6207) blocks the app until the file is written: only Esc reaches it, to cancel
+ /// while it still encodes (see `jobs_ui::tick`).
+ pub fn escape_keys(app: &mut PhotocraftApp, ctx: &egui::Context) {
++    if app.wingman_open && app.wingman.composer_focused(ctx) {
++        return;
++    }
+     if crate::screen_picker::busy(app) || crate::jobs_ui::foreground_save(app).is_some() {
+         return;
+     }
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -94,6 +94,8 @@
+ mod paint_test_support;
+ 
+ mod app;
++craft_ai_agents::wingman::bind!(photocraft);
++pub use craft_ai_agents::wingman::set_config_dir as set_wingman_config_dir;
+ mod input;
+ mod prefs;
+ mod services;
+@@ -323,6 +325,11 @@
+ type InfoSampleKey = (DocId, i32, i32, u64, u32, u32);
+ 
+ pub struct PhotocraftApp {
++    wingman: craft_ai_agents::wingman::Wingman,
++    wingman_snippet: wingman::Snippet,
++    wingman_open: bool,
++    wingman_selection_preview: bool,
++    wingman_launcher: Option<egui::Id>,
+     pub session: Session,
+     pub ui: UiState,
+     pub services: Services,
+diff --git a/crates/ui-egui/src/panels/region_versions.rs b/crates/ui-egui/src/panels/region_versions.rs
+--- a/crates/ui-egui/src/panels/region_versions.rs
++++ b/crates/ui-egui/src/panels/region_versions.rs
+@@ -123,6 +123,7 @@
+ pub(crate) fn title_bar(app: &PhotocraftApp) -> u64 {
+     let (gate, _) = crate::menus::menu_gate(app);
+     let keys = (gate.modal, gate.recording_shortcut);
++    let wingman = (crate::wingman::available(app), app.wingman_open);
+     let rows = craft::ui::menu::bar::is_open(app.ctx()).then(|| (app.commands_run, app.session.active().map(|st| st.revision)));
+     chrome(
+         app,
+@@ -133,6 +134,7 @@
+             keys,
+             crate::menus::zoom_out_at_minimum(app),
+             rows,
++            wingman,
+         ),
+     )
+ }
+diff --git a/crates/ui-egui/src/panels/title_bar.rs b/crates/ui-egui/src/panels/title_bar.rs
+--- a/crates/ui-egui/src/panels/title_bar.rs
++++ b/crates/ui-egui/src/panels/title_bar.rs
+@@ -12,6 +12,7 @@
+ /// window's title bar and the caption buttons take its ends; with the system's frame it shows the content and no title.
+ pub fn title_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+     let title = title_text(app);
++    let (enabled, mut open, mut tile) = (crate::wingman::available(app), app.wingman_open, None);
+     let out = TitleBar::new().show_titled(
+         ui,
+         Title::new(title),
+@@ -22,8 +23,18 @@
+                 crate::menus::menu_bar(app, ui);
+             }
+         },
+-        |_, _| {},
++        |ui, _| {
++            if enabled {
++                tile = Some(craft_ai_agents::wingman::commands::ribbon_tile(ui, &mut open, crate::i18n::t("Wingman"), true));
++            }
++        },
+     );
++    if let Some(tile) = tile {
++        app.wingman_launcher = Some(tile.id);
++        if tile.clicked() {
++            crate::wingman::toggle(app);
++        }
++    }
+     // The bar never closes the window: File › Exit asks about unsaved work first.
+     if out.close_requested {
+         let _ = crate::menus::invoke(app, ui.ctx(), "file.exit", serde_json::json!({}));
+diff --git a/crates/ui-egui/src/panels/title_bar/tests.rs b/crates/ui-egui/src/panels/title_bar/tests.rs
+--- a/crates/ui-egui/src/panels/title_bar/tests.rs
++++ b/crates/ui-egui/src/panels/title_bar/tests.rs
+@@ -72,6 +72,24 @@
+     integrated_app(WINDOW, 1.0, move |app| app.ui.panels.menu_bar = menu_bar)
+ }
+ 
++#[test]
++fn wingman_opens_from_home_and_returns_focus_to_the_title_tile() {
++    let mut h = integrated_app(WINDOW, 1.0, |app| {
++        app.wingman = craft_ai_agents::wingman::Wingman::offline_test_fixture();
++        app.session.edit_prefs(|p| {
++            p.general.auto_show_home_screen = true;
++            p.interface.show_wingman_pane = true;
++        });
++    });
++    h.get_by_label("Wingman").click();
++    h.run_steps(4);
++    assert!(h.state().wingman_open);
++    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close Wingman").click();
++    h.run_steps(4);
++    assert!(!h.state().wingman_open);
++    assert!(h.get_by_label("Wingman").is_focused());
++}
++
+ /// An app that embeds the UI can hide the menu bar; it is on by default. The dock's panels stay either way, and no
+ /// separate rail of panel icons exists: the dock's own column of icons holds them.
+ #[test]
+diff --git a/crates/ui-egui/src/prefs/prefs_ui/fields.rs b/crates/ui-egui/src/prefs/prefs_ui/fields.rs
+--- a/crates/ui-egui/src/prefs/prefs_ui/fields.rs
++++ b/crates/ui-egui/src/prefs/prefs_ui/fields.rs
+@@ -268,6 +268,7 @@
+ fn label_override(key: &str) -> Option<&'static str> {
+     Some(match key {
+         "appearanceMode" => "Appearance Mode",
++        "showWingmanPane" => "Show Wingman pane",
+         "exrAcesCg" => "Open color-less EXR as ACEScg",
+         "darkTheme" => "Dark Theme",
+         "lightTheme" => "Light Theme",
+diff --git a/crates/ui-egui/src/prefs/prefs_ui/tests.rs b/crates/ui-egui/src/prefs/prefs_ui/tests.rs
+--- a/crates/ui-egui/src/prefs/prefs_ui/tests.rs
++++ b/crates/ui-egui/src/prefs/prefs_ui/tests.rs
+@@ -789,6 +789,8 @@
+         assert_eq!(stored(&store)["interface"]["uiScale"], value);
+         assert!(window_open(&app), "Apply keeps the window open");
+     }
++    let restored = app_on(&store);
++    assert_eq!(restored.session.prefs().interface.ui_scale, app.session.prefs().interface.ui_scale, "a new app restores the chosen percentage");
+ }
+ 
+ #[test]
+diff --git a/crates/ui-egui/src/services.rs b/crates/ui-egui/src/services.rs
+--- a/crates/ui-egui/src/services.rs
++++ b/crates/ui-egui/src/services.rs
+@@ -576,6 +576,8 @@
+     /// each step of `actions.play`. Installed on the session only while a control request or
+     /// an automation-driven [`PhotocraftApp::run`] runs, so a local play of a recorded `file.*` step still works.
+     pub automation_authorize: Option<AutomationAuthorizeFn>,
++    /// File-access policy for Wingman, independent of whether remote control is enabled.
++    pub wingman_authorize: Option<AutomationAuthorizeFn>,
+     /// The control server agents reach the open window through while the person lets them in
+     /// (Preferences › Integrations, or `--control` for the whole run). `None` on the web and in
+     /// tests that don't set it.
