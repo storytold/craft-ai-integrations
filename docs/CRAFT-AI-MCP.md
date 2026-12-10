@@ -120,3 +120,9 @@ apps' own MCP servers, and each app's AI features stay behind that app's own too
 - Deliberate-bug checks: `python tools/mutation/mutation_check.py mg`.
 - By hand: put an `apps.json` in a folder, set `CRAFT_MCP_DIR` to it, and send JSON-RPC lines to
   `craft-ai-mcp --stdio`.
+
+## Agent skills (`SKILL.md`)
+
+Portable `SKILL.md` guides for `craft-ai-mcp --stdio` and the permissive Craft app CLIs live in
+[`crates/app/ai-mcp/skills/`](../crates/app/ai-mcp/skills/README.md), starting at
+[`artcraft-suite/SKILL.md`](../crates/app/ai-mcp/skills/artcraft-suite/SKILL.md).
