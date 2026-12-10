@@ -22,15 +22,28 @@ CONFINEMENT_TOKENS = (
     "--files ",
     "--notebooks ",
 )
+APP_SINGLE_ROOT_FLAG = {
+    "pdfcraft": "--root ",
+    "mailcraft": "--files ",
+    "notecraft": "--notebooks ",
+    "solidcraft": "--allow-path",
+}
+PAIRED_ROOT_FLAGS = (
+    ("--automation-read-root", "--automation-write-root"),
+    ("--read-root", "--write-root"),
+)
 # Split stems so even naive repo-wide grep scanners see zero literal competitor marks in tests.
+# Per AGENTS.md rule 22 / RFC-0029 (standards/naming.md), ordinary descriptive words like
+# "sketch" and "substance" are permitted in prose; match unambiguous product marks instead.
 _BANNED_PARTS = (
     ("ad", "obe"), ("photo", "shop"), ("light", "room"), ("prem", "iere"),
     ("final ", "cut"), ("after ", "effects"), ("illus", "trator"), ("corel", "draw"),
-    ("inde", "sign"), ("fig", "ma"), ("ske", "tch"), ("pen", "pot"),
+    ("inde", "sign"), ("fig", "ma"), ("ske", "tch app"), ("pen", "pot"),
     ("acro", "bat"), ("microsoft ", "word"), ("microsoft ", "excel"), ("power", "point"),
-    ("auto", "cad"), ("sub", "stance"), ("fl ", "studio"), ("able", "ton"),
-    ("pro ", "tools"), ("cri", "cut"), ("silhou", "ette"), ("dream", "weaver"),
-    ("one", "note"), ("jop", "lin"), ("extend", "script"), ("zot", "ero"),
+    ("auto", "cad"), ("sub", "stance 3d"), ("sub", "stance painter"), ("sub", "stance designer"),
+    ("fl ", "studio"), ("able", "ton"), ("pro ", "tools"), ("cri", "cut"),
+    ("silhou", "ette"), ("dream", "weaver"), ("one", "note"), ("jop", "lin"),
+    ("extend", "script"), ("zot", "ero"),
 )
 BANNED_TRADEMARKS = tuple(a + b for a, b in _BANNED_PARTS)
 EXTERNAL_HARNESS_TOKENS = (
@@ -44,10 +57,62 @@ TRADEMARK_RE = re.compile(
     re.IGNORECASE,
 )
 MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)#\s]+)(?:#[^)\s]+)?\)")
+CODE_SPAN_RE = re.compile(r"`([^`\n]+)`")
+MCP_LAUNCH_RE = re.compile(r"^[a-z0-9-]+-cli\s+mcp(?:\s+(.*))?$")
 
 
 def find_banned_trademarks(text: str) -> list[str]:
     return [m.group(0) for m in TRADEMARK_RE.finditer(text)]
+
+
+def extract_mcp_launch_examples(text: str) -> list[str]:
+    examples: list[str] = []
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            continue
+        for span in CODE_SPAN_RE.findall(line):
+            m = MCP_LAUNCH_RE.match(span.strip())
+            if not m:
+                continue
+            rest = (m.group(1) or "").strip()
+            if rest == "setup" or rest.startswith("setup "):
+                continue
+            examples.append(span.strip())
+    return examples
+
+
+def mcp_confinement_errors(skill_name: str, text: str) -> list[str]:
+    examples = extract_mcp_launch_examples(text)
+    if not examples:
+        return [f"{skill_name} missing an MCP launch example"]
+    errors: list[str] = []
+    expected_single = APP_SINGLE_ROOT_FLAG.get(skill_name)
+    for example in examples:
+        if not any(tok in example for tok in CONFINEMENT_TOKENS):
+            errors.append(f"{skill_name} launch example missing confinement flag: {example}")
+            continue
+        if expected_single is not None:
+            if expected_single not in example:
+                errors.append(
+                    f"{skill_name} launch example missing {expected_single.strip()}: {example}"
+                )
+            continue
+        matched_pair = False
+        for read_flag, write_flag in PAIRED_ROOT_FLAGS:
+            has_read = read_flag in example
+            has_write = write_flag in example
+            if has_read != has_write:
+                errors.append(
+                    f"{skill_name} launch example splits {read_flag}/{write_flag}: {example}"
+                )
+            elif has_read and has_write:
+                matched_pair = True
+        if not matched_pair:
+            errors.append(
+                f"{skill_name} launch example missing paired read/write root flags: {example}"
+            )
+    return errors
 
 
 def parse_frontmatter(text: str) -> dict[str, str]:
@@ -103,19 +168,44 @@ class McpSkillsPackageTests(unittest.TestCase):
             if skill_dir.name in NON_MCP_APP_CLI_SKILLS:
                 continue
             text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
-            self.assertIn(" mcp", text, skill_dir.name)
-            if "--automation-read-root" in text:
-                self.assertIn("--automation-write-root", text, skill_dir.name)
-            if "--read-root" in text:
-                self.assertIn("--write-root", text, skill_dir.name)
-            self.assertTrue(
-                any(tok in text for tok in CONFINEMENT_TOKENS),
-                f"{skill_dir.name} missing explicit directory confinement flag",
-            )
+            self.assertEqual(mcp_confinement_errors(skill_dir.name, text), [])
+
+    def test_mcp_confinement_rejects_missing_and_split_root_flags(self):
+        missing_root = "- `photocraft-cli mcp --headless`\n"
+        self.assertTrue(mcp_confinement_errors("photocraft", missing_root))
+
+        valid_plus_missing = (
+            "- `photocraft-cli mcp --automation-read-root <DIR> --automation-write-root <DIR>`\n"
+            "- `photocraft-cli mcp --headless`\n"
+        )
+        self.assertTrue(mcp_confinement_errors("photocraft", valid_plus_missing))
+
+        split_automation_roots = (
+            "- `photocraft-cli mcp --automation-read-root <DIR>`\n"
+            "- `photocraft-cli mcp --automation-write-root <DIR>`\n"
+        )
+        self.assertTrue(mcp_confinement_errors("photocraft", split_automation_roots))
+
+        split_short_roots = (
+            "- `texturecraft-cli mcp --read-root <DIR>`\n"
+            "- `texturecraft-cli mcp --write-root <DIR>`\n"
+        )
+        self.assertTrue(mcp_confinement_errors("texturecraft", split_short_roots))
+
+        missing_app_root = "- `mailcraft-cli mcp --sample`\n"
+        self.assertTrue(mcp_confinement_errors("mailcraft", missing_app_root))
+
+        valid_short_roots = "- `texturecraft-cli mcp [--headless] --read-root <DIR> --write-root <DIR>`\n"
+        self.assertEqual(mcp_confinement_errors("texturecraft", valid_short_roots), [])
+
+        valid_solidcraft = "- `solidcraft-cli mcp [--headless] --allow-path <DIR>` (or `solidcraft-cli mcp setup`)\n"
+        self.assertEqual(mcp_confinement_errors("solidcraft", valid_solidcraft), [])
 
     def test_rfc0029_banned_trademarks_absent_and_detector_catches_synthetic_hit(self):
         sample = f"Import from {BANNED_TRADEMARKS[0]} {BANNED_TRADEMARKS[1].upper()} or {BANNED_TRADEMARKS[9]}"
         self.assertEqual(len(find_banned_trademarks(sample)), 3)
+        ordinary_prose = "Create a sketch from a vector path with realistic material substance."
+        self.assertEqual(find_banned_trademarks(ordinary_prose), [])
         for path in (*SKILLS_ROOT.rglob("*.md"), *DOCS_TOUCHED, Path(__file__)):
             hits = find_banned_trademarks(path.read_text(encoding="utf-8"))
             self.assertEqual(hits, [], f"{path} matched banned trademark(s): {hits}")

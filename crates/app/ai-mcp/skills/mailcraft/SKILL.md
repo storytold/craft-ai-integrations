@@ -16,7 +16,7 @@ license: MIT OR Apache-2.0
 - `mailcraft-cli run [--file F|--sample] --cmd 'id={json}'` | `mailcraft-cli sync <mb>` | `mailcraft-cli detect <addr>` | `mailcraft-cli commands`
 
 ## Confined MCP (`mailcraft-cli mcp`)
-- `mailcraft-cli mcp [--file F|--sample] --files <DIR> [--allow send,delete,accounts,mailbox,settings,input]`
+- `mailcraft-cli mcp [--file F|--sample] --files <DIR> [--allow <class>]` — permission classes are `send`, `delete`, `accounts`, `mailbox`, `settings`, and `input` (pass `--allow` repeatedly or only for specific classes the owner explicitly approves; never grant all classes by default).
 - Key tools (20, with untrusted-content boundary markers): `open_mailbox`, `save_mailbox`, `import_file`, `inspect_mailbox`, `list_folders`, `list_messages`, `read_message`, `send_message`, `list_events`, `list_contacts`, `list_tasks`, `list_commands`, `execute`, `batch`, `status`.
 
 ## Formats

@@ -19,7 +19,7 @@ license: MIT OR Apache-2.0
 - `materialcraft-cli render <input> <out.png> [--scene material_ball|sphere|cube] [--hq]`
 
 ## Confined MCP (`materialcraft-cli mcp`)
-- `materialcraft-cli mcp [--headless] --read-root <DIR> --write-root <DIR>`
+- `materialcraft-cli mcp [--headless] --automation-read-root <DIR> --automation-write-root <DIR>`
 - Key tools (21): `graph_new`, `node_add`, `node_connect`, `node_param`, `package_open`, `package_save`, `bitmap_import`, `outputs_export`, `material_export`, `view_render`, `library_list`, `command_list`, `command_run`, `command_batch`, `session_inspect`, `agent_folders`.
 
 ## Formats
