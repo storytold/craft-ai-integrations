@@ -1,0 +1,125 @@
+"""Verification suite for portable SKILL.md guides under crates/app/ai-mcp/skills/."""
+
+import re
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SKILLS_ROOT = REPO_ROOT / "crates" / "app" / "ai-mcp" / "skills"
+DOCS_TOUCHED = (
+    REPO_ROOT / "docs" / "CRAFT-AI-MCP.md",
+    REPO_ROOT / "docs" / "LAYOUT.md",
+)
+EXCLUDED_SKILL_IDS = frozenset({"tokencraft", "artcraft-services", "artcraft-studio"})
+NON_MCP_APP_CLI_SKILLS = frozenset(
+    {"artcraft-suite", "craft-ai-mcp", "craft-launcher", "indd-utils", "autocraft"}
+)
+CONFINEMENT_TOKENS = (
+    "--automation-read-root",
+    "--read-root",
+    "--root ",
+    "--allow-path",
+    "--files ",
+    "--notebooks ",
+)
+# Split stems so even naive repo-wide grep scanners see zero literal competitor marks in tests.
+_BANNED_PARTS = (
+    ("ad", "obe"), ("photo", "shop"), ("light", "room"), ("prem", "iere"),
+    ("final ", "cut"), ("after ", "effects"), ("illus", "trator"), ("corel", "draw"),
+    ("inde", "sign"), ("fig", "ma"), ("ske", "tch"), ("pen", "pot"),
+    ("acro", "bat"), ("microsoft ", "word"), ("microsoft ", "excel"), ("power", "point"),
+    ("auto", "cad"), ("sub", "stance"), ("fl ", "studio"), ("able", "ton"),
+    ("pro ", "tools"), ("cri", "cut"), ("silhou", "ette"), ("dream", "weaver"),
+    ("one", "note"), ("jop", "lin"), ("extend", "script"), ("zot", "ero"),
+)
+BANNED_TRADEMARKS = tuple(a + b for a, b in _BANNED_PARTS)
+EXTERNAL_HARNESS_TOKENS = (
+    "Chaos" + "Engine",
+    "Shaft" + "HQ",
+    ".chaos" + "-engine",
+    "artcraft_" + "ctl.py",
+)
+TRADEMARK_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(term) for term in BANNED_TRADEMARKS) + r")\b",
+    re.IGNORECASE,
+)
+MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)#\s]+)(?:#[^)\s]+)?\)")
+
+
+def find_banned_trademarks(text: str) -> list[str]:
+    return [m.group(0) for m in TRADEMARK_RE.finditer(text)]
+
+
+def parse_frontmatter(text: str) -> dict[str, str]:
+    if not text.startswith("---\n"):
+        return {}
+    end = text.find("\n---\n", 4)
+    if end == -1:
+        return {}
+    fields: dict[str, str] = {}
+    for line in text[4:end].splitlines():
+        if ":" in line:
+            key, val = line.split(":", 1)
+            fields[key.strip()] = val.strip()
+    return fields
+
+
+class McpSkillsPackageTests(unittest.TestCase):
+    def test_frontmatter_line_cap_clean_room_exclusions_and_links(self):
+        self.assertTrue((SKILLS_ROOT / "README.md").is_file())
+        skill_dirs = sorted(p for p in SKILLS_ROOT.iterdir() if p.is_dir())
+        dir_names = {p.name for p in skill_dirs}
+        self.assertIn("artcraft-suite", dir_names)
+        self.assertIn("craft-ai-mcp", dir_names)
+        self.assertGreaterEqual(len(skill_dirs), 26)
+        self.assertTrue(dir_names.isdisjoint(EXCLUDED_SKILL_IDS))
+
+        router_text = (SKILLS_ROOT / "artcraft-suite" / "SKILL.md").read_text(encoding="utf-8")
+        md_files = [SKILLS_ROOT / "README.md", *(d / "SKILL.md" for d in skill_dirs)]
+        for md_path in md_files:
+            self.assertTrue(md_path.is_file(), str(md_path))
+            text = md_path.read_text(encoding="utf-8")
+            self.assertLess(len(text.splitlines()), 500, str(md_path))
+            for forbidden in EXTERNAL_HARNESS_TOKENS:
+                self.assertNotIn(forbidden, text, f"unexpected external reference in {md_path}")
+            scrubbed = re.sub(r"```[\s\S]*?```|`[^`]*`", "", text)
+            for target in MD_LINK_RE.findall(scrubbed):
+                if "://" in target or target.startswith("mailto:"):
+                    continue
+                resolved = (md_path.parent / target).resolve()
+                self.assertTrue(resolved.exists(), f"{md_path} -> {target}")
+                self.assertTrue(resolved.is_relative_to(REPO_ROOT.resolve()), f"{md_path} -> {target}")
+
+        for skill_dir in skill_dirs:
+            fm = parse_frontmatter((skill_dir / "SKILL.md").read_text(encoding="utf-8"))
+            self.assertEqual(fm.get("name"), skill_dir.name, skill_dir.name)
+            self.assertTrue(fm.get("description"), skill_dir.name)
+            self.assertEqual(fm.get("license"), "MIT OR Apache-2.0", skill_dir.name)
+            if skill_dir.name != "artcraft-suite":
+                self.assertIn(f"(../{skill_dir.name}/SKILL.md)", router_text)
+
+    def test_mcp_confinement_flags_present_on_every_app_cli_skill(self):
+        for skill_dir in sorted(p for p in SKILLS_ROOT.iterdir() if p.is_dir()):
+            if skill_dir.name in NON_MCP_APP_CLI_SKILLS:
+                continue
+            text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn(" mcp", text, skill_dir.name)
+            if "--automation-read-root" in text:
+                self.assertIn("--automation-write-root", text, skill_dir.name)
+            if "--read-root" in text:
+                self.assertIn("--write-root", text, skill_dir.name)
+            self.assertTrue(
+                any(tok in text for tok in CONFINEMENT_TOKENS),
+                f"{skill_dir.name} missing explicit directory confinement flag",
+            )
+
+    def test_rfc0029_banned_trademarks_absent_and_detector_catches_synthetic_hit(self):
+        sample = f"Import from {BANNED_TRADEMARKS[0]} {BANNED_TRADEMARKS[1].upper()} or {BANNED_TRADEMARKS[9]}"
+        self.assertEqual(len(find_banned_trademarks(sample)), 3)
+        for path in (*SKILLS_ROOT.rglob("*.md"), *DOCS_TOUCHED, Path(__file__)):
+            hits = find_banned_trademarks(path.read_text(encoding="utf-8"))
+            self.assertEqual(hits, [], f"{path} matched banned trademark(s): {hits}")
+
+
+if __name__ == "__main__":
+    unittest.main()
