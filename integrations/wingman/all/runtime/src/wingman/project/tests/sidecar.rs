@@ -144,6 +144,28 @@ fn retrying_deletion_keeps_a_new_draft_without_restoring_deleted_chats() {
 }
 
 #[test]
+fn oversized_legacy_migration_keeps_the_valid_sidecar_available() {
+    let fixture = Fixture::new();
+    let snapshot = |label: &str| {
+        let mut pane = Wingman::<()>::default();
+        for _ in 0..160 {
+            pane.thread.line("Assistant", label.repeat(65_000));
+        }
+        pane.project_snapshot().unwrap()
+    };
+    let saved = snapshot("a");
+    let legacy = snapshot("b");
+    fs::write(fixture.sidecar("scene.fcproj"), super::super::sidecar::export(&saved).unwrap()).unwrap();
+    let state = super::super::sidecar::State::open(super::super::SidecarTarget { path: Some(fixture.0.join("scene.fcproj")), reset: false }, || {
+        Ok(Some(legacy))
+    })
+    .unwrap();
+    assert_eq!(state.value, saved);
+    assert!(state.legacy_warning.is_some());
+    assert!(!state.migrate && state.initial.is_none());
+}
+
+#[test]
 fn sidecar_windows_fork_a_concurrently_edited_draft_only_once() {
     let fixture = Fixture::new();
     let mut host =

@@ -156,7 +156,13 @@ impl State {
                 if let Some(legacy) = legacy.filter(|value| !value.is_null()) {
                     // A persisted null records deletion; stale embedded chats must not revive it.
                     if !state.value.is_null() {
-                        state.initial = Some(super::merge::reconcile(state.value.clone(), &legacy, &Default::default())?);
+                        match super::merge::reconcile(state.value.clone(), &legacy, &Default::default()) {
+                            Ok(value) => state.initial = Some(value),
+                            Err(error) => {
+                                state.legacy_warning = Some(error);
+                                return Ok(state);
+                            }
+                        }
                     }
                     state.migrate = true;
                 }
