@@ -19,7 +19,7 @@ license: MIT OR Apache-2.0
 - `materialcraft-cli render <input> <out.png> [--scene material_ball|sphere|cube] [--hq]`
 
 ## Confined MCP (`materialcraft-cli mcp`)
-- `materialcraft-cli mcp [--headless] --automation-read-root <DIR> --automation-write-root <DIR>`
+- `materialcraft-cli mcp --headless --automation-read-root <DIR> --automation-write-root <DIR>` — headless session confined to the CLI roots (both directories must exist). Omit `--headless` only to target an enabled open window, which uses the window's own agent folders (`agent_folders`) rather than the CLI roots.
 - Key tools (21): `graph_new`, `node_add`, `node_connect`, `node_param`, `package_open`, `package_save`, `bitmap_import`, `outputs_export`, `material_export`, `view_render`, `library_list`, `command_list`, `command_run`, `command_batch`, `session_inspect`, `agent_folders`.
 
 ## Formats

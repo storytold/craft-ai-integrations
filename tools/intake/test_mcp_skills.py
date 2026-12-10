@@ -65,20 +65,57 @@ def find_banned_trademarks(text: str) -> list[str]:
     return [m.group(0) for m in TRADEMARK_RE.finditer(text)]
 
 
+def _append_mcp_launch_if_applicable(examples: list[str], candidate: str) -> None:
+    cmd = candidate.strip()
+    m = MCP_LAUNCH_RE.match(cmd)
+    if not m:
+        return
+    rest = (m.group(1) or "").strip()
+    if rest == "setup" or rest.startswith("setup "):
+        return
+    examples.append(cmd)
+
+
 def extract_mcp_launch_examples(text: str) -> list[str]:
     examples: list[str] = []
+    fence_char: str | None = None
+    fence_len = 0
+    continued = ""
     for line in text.splitlines():
         stripped = line.lstrip()
-        if stripped.startswith("#"):
+        if fence_char is None:
+            m_open = re.match(r"^(`{3,}|~{3,})", stripped)
+            if m_open:
+                fence_char = m_open.group(1)[0]
+                fence_len = len(m_open.group(1))
+                continued = ""
+                continue
+            if stripped.startswith("#"):
+                continue
+            for span in CODE_SPAN_RE.findall(line):
+                _append_mcp_launch_if_applicable(examples, span)
             continue
-        for span in CODE_SPAN_RE.findall(line):
-            m = MCP_LAUNCH_RE.match(span.strip())
-            if not m:
-                continue
-            rest = (m.group(1) or "").strip()
-            if rest == "setup" or rest.startswith("setup "):
-                continue
-            examples.append(span.strip())
+
+        if re.match(rf"^{re.escape(fence_char)}{{{fence_len},}}\s*$", stripped):
+            if continued:
+                _append_mcp_launch_if_applicable(examples, continued)
+                continued = ""
+            fence_char = None
+            fence_len = 0
+            continue
+
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("$ "):
+            stripped = stripped[2:].lstrip()
+        if stripped.endswith("\\"):
+            continued = f"{continued} {stripped[:-1].rstrip()}".strip()
+            continue
+        full_cmd = f"{continued} {stripped}".strip() if continued else stripped
+        continued = ""
+        _append_mcp_launch_if_applicable(examples, full_cmd)
+    if continued:
+        _append_mcp_launch_if_applicable(examples, continued)
     return examples
 
 
@@ -200,6 +237,22 @@ class McpSkillsPackageTests(unittest.TestCase):
 
         valid_solidcraft = "- `solidcraft-cli mcp [--headless] --allow-path <DIR>` (or `solidcraft-cli mcp setup`)\n"
         self.assertEqual(mcp_confinement_errors("solidcraft", valid_solidcraft), [])
+
+        valid_inline_plus_unconfined_fenced = (
+            "- `photocraft-cli mcp --automation-read-root <DIR> --automation-write-root <DIR>`\n"
+            "```sh\n"
+            "photocraft-cli mcp --headless\n"
+            "```\n"
+        )
+        self.assertTrue(mcp_confinement_errors("photocraft", valid_inline_plus_unconfined_fenced))
+
+        valid_fenced_and_setup = (
+            "```sh\n"
+            "solidcraft-cli mcp --headless --allow-path <DIR>\n"
+            "solidcraft-cli mcp setup\n"
+            "```\n"
+        )
+        self.assertEqual(mcp_confinement_errors("solidcraft", valid_fenced_and_setup), [])
 
     def test_rfc0029_banned_trademarks_absent_and_detector_catches_synthetic_hit(self):
         sample = f"Import from {BANNED_TRADEMARKS[0]} {BANNED_TRADEMARKS[1].upper()} or {BANNED_TRADEMARKS[9]}"

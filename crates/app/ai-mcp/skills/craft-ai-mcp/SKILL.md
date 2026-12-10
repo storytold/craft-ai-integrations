@@ -22,4 +22,4 @@ license: MIT OR Apache-2.0
 - `craft_call_tool {"app": "<id>", "tool": "<name>", "arguments": {}, "timeoutSeconds": 600}` — invoke the tool on the app's child MCP server and return text, image, or `isError` output unchanged.
 
 ## Consent & Storage
-- Consent file: `ArtCraft/mcp/apps.json` inside the per-user configuration directory (or `$CRAFT_MCP_DIR`). Turning off *Let AI agents use Craft apps* removes `apps.json`; idle app servers keep running until the gateway next checks consent on the next tool call, which stops the servers it started (after any in-flight call finishes) and reports that agents are turned off.
+- Consent file: `ArtCraft/mcp/apps.json` inside the per-user configuration directory (or `$CRAFT_MCP_DIR`). Turning off *Let AI agents use Craft apps* removes `apps.json`; idle child servers keep running until the next tool call checks consent, which immediately stops idle servers it started and returns the disabled-consent error without waiting for in-flight calls. An in-flight call finishes normally, and its holder stops that child server on completion only if consent is still disabled (if re-enabled before then, the child stays running).
