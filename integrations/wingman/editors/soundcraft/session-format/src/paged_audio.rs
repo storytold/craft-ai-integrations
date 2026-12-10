@@ -164,19 +164,25 @@ impl PagedAudio {
             return None;
         }
         if let Some(full) = self.whole.get() {
-            return Some(full);
+            return self.error.get().is_none().then_some(full);
         }
         let _building = self.building.lock().ok()?;
+        if self.error.get().is_some() {
+            return None;
+        }
         if let Some(full) = self.whole.get() {
-            return Some(full);
+            return self.error.get().is_none().then_some(full);
         }
         let mut samples = Vec::new();
         samples.try_reserve_exact(self.frames).ok()?;
         for n in 0..self.frames.div_ceil(AUDIO_PAGE_FRAMES) {
             samples.extend_from_slice(self.page(n).ok()?.channel(0)?);
         }
+        if self.error.get().is_some() {
+            return None;
+        }
         let _ = self.whole.set(Arc::new(SourceAudio::new(AudioBuffer { sample_rate: self.rate, channels: vec![samples] })));
-        self.whole.get()
+        self.whole.get().filter(|_| self.error.get().is_none())
     }
 }
 
@@ -322,5 +328,23 @@ mod tests {
         let after = reads.lock().unwrap().len();
         assert!(Arc::ptr_eq(pool.get(SourceId(2)).unwrap(), &full));
         assert_eq!(reads.lock().unwrap().len(), after, "the whole recording is materialized once");
+    }
+
+    #[test]
+    fn an_error_published_during_the_last_read_prevents_whole_audio_publication() {
+        #[derive(Debug)]
+        struct Invalidated(std::sync::Arc<OnceLock<std::sync::Weak<PagedAudio>>>);
+        impl MonoReader for Invalidated {
+            fn read(&self, _: usize, frames: usize) -> std::io::Result<Vec<f32>> {
+                self.0.get().unwrap().upgrade().unwrap().error.set("backing changed".into()).unwrap();
+                Ok(vec![0.0; frames])
+            }
+        }
+        let owner = Arc::new(OnceLock::new());
+        let audio = Arc::new(PagedAudio::new(48_000, 7, Box::new(Invalidated(owner.clone()))).unwrap());
+        owner.set(Arc::downgrade(&audio)).unwrap();
+        assert!(audio.materialize().is_none());
+        assert!(audio.whole.get().is_none());
+        assert!(audio.materialize().is_none());
     }
 }

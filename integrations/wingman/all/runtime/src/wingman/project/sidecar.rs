@@ -28,7 +28,7 @@ pub(super) fn export(value: &Value) -> Result<String, String> {
         updated_at_unix_ms: stamp,
         conversations: value.clone(),
     };
-    let text = serde_json::to_string_pretty(&envelope).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string(&envelope).map_err(|e| e.to_string())?;
     if text.len() > LIMIT {
         return Err("The Wingman session exceeds its file size limit.".into());
     }
@@ -71,6 +71,7 @@ pub(super) struct State {
     pub(super) initial: Option<Value>,
     pub(super) migrate: bool,
     pub(super) persisted: bool,
+    pub(super) legacy_warning: Option<String>,
 }
 
 impl State {
@@ -139,7 +140,20 @@ impl State {
             {
                 state.value = value;
                 state.persisted = true;
-                if let Some(legacy) = legacy()?.filter(|value| !value.is_null()) {
+                let imported = legacy().and_then(|legacy| {
+                    if let Some(value) = &legacy {
+                        super::merge::versions(value)?;
+                    }
+                    Ok(legacy)
+                });
+                let legacy = match imported {
+                    Ok(value) => value,
+                    Err(error) => {
+                        state.legacy_warning = Some(error);
+                        return Ok(state);
+                    }
+                };
+                if let Some(legacy) = legacy.filter(|value| !value.is_null()) {
                     // A persisted null records deletion; stale embedded chats must not revive it.
                     if !state.value.is_null() {
                         state.initial = Some(super::merge::reconcile(state.value.clone(), &legacy, &Default::default())?);

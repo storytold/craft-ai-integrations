@@ -105,14 +105,6 @@ impl<S: Default> Wingman<S> {
                 // Compare the original observation under the lock; a merge may allocate fork IDs.
                 sidecar.store(&remote, merged)?;
             }
-            // Automatic migration requires a durable sidecar; explicit deletion applies on every target.
-            if (sidecar.migrate && sidecar.persisted && !sidecar.volatile())
-                || (self.project_binding.delete_all
-                    && host.load_project_conversations(&key).map_or(true, |value| value.is_some_and(|value| !value.is_null())))
-            {
-                host.store_project_conversations(&key, Value::Null)?;
-                sidecar.migrate = false;
-            }
         } else {
             host.store_project_conversations(&key, merged)?;
         }
@@ -131,6 +123,15 @@ impl<S: Default> Wingman<S> {
         }
         self.project_binding.versions = versions;
         self.project_binding.stamp = Some(self.project_stamp());
+        // The sidecar commit is already durable, even if legacy cleanup needs a retry.
+        if let Some(sidecar) = &mut self.project_binding.sidecar
+            && ((sidecar.migrate && sidecar.persisted && !sidecar.volatile())
+                || (self.project_binding.delete_all
+                    && host.load_project_conversations(&key).map_or(true, |value| value.is_some_and(|value| !value.is_null()))))
+        {
+            host.store_project_conversations(&key, Value::Null)?;
+            sidecar.migrate = false;
+        }
         self.project_binding.failure = None;
         self.project_binding.delete_all = false;
         if retained_deletion {
@@ -249,6 +250,9 @@ impl<S: Default> Wingman<S> {
                     self.project_binding.blocked = true;
                     self.project_binding.failure = Some(error);
                 }
+                if let Some(warning) = self.project_binding.sidecar.as_mut().and_then(|state| state.legacy_warning.take()) {
+                    self.note = format!("Saved chats restored. Embedded chats could not be imported and were left unchanged: {warning}");
+                }
                 self.project_binding.stamp = if self.project_binding.sidecar.as_ref().is_some_and(|s| s.migrate)
                     || (self.project_binding.sidecar.is_some() && !self.project_is_empty())
                 {
@@ -256,6 +260,15 @@ impl<S: Default> Wingman<S> {
                 } else {
                     Some(self.project_stamp())
                 };
+            }
+        }
+        let relocating = key == self.project_binding.key
+            && self.project_binding.sidecar.as_ref().zip(sidecar.as_ref()).is_some_and(|(state, target)| state.path != target.path);
+        if relocating && self.project_binding.delete_all {
+            self.project_binding.stamp = None;
+            if let Err(error) = self.flush_project(host) {
+                self.project_binding.failure = Some(error);
+                return;
             }
         }
         if key == self.project_binding.key

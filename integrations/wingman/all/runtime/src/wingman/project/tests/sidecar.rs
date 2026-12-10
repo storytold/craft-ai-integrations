@@ -24,6 +24,102 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn a_committed_merge_survives_repeated_legacy_cleanup_failures() {
+    let fixture = Fixture::new();
+    let mut host =
+        Projects { current: "A".into(), sidecar: true, pane_open: true, path: Some(fixture.project("shared.fcproj")), ..Default::default() };
+    let mut pane = Wingman::<()>::default();
+    pane.sync_project(&mut host);
+    pane.composer.text = "Baseline".into();
+    pane.sync_project(&mut host);
+    let mut other = Wingman::<()>::default();
+    other.sync_project(&mut host);
+    host.data.insert("A".into(), pane.project_snapshot().unwrap());
+    host.failing = true;
+    pane = Wingman::<()>::default();
+    pane.sync_project(&mut host);
+    other.composer.text = "Other window".into();
+    other.sync_project(&mut host);
+    pane.composer.text = "Local draft".into();
+    pane.sync_project(&mut host);
+    assert!(pane.project_binding.failure.is_some());
+    assert_eq!(pane.archives.len(), 1);
+    let committed = pane.project_snapshot().unwrap();
+    for _ in 0..3 {
+        pane.retry_project_save();
+        pane.sync_project(&mut host);
+        assert!(pane.project_binding.failure.is_some());
+        assert_eq!(pane.project_snapshot().unwrap(), committed);
+    }
+    host.failing = false;
+    pane.retry_project_save();
+    pane.sync_project(&mut host);
+    assert!(pane.project_binding.failure.is_none());
+    assert!(host.data["A"].is_null());
+}
+
+#[test]
+fn pending_deletion_is_not_lost_when_save_as_changes_the_destination() {
+    let fixture = Fixture::new();
+    let source = fixture.project("source.fcproj");
+    let mut host = Projects { current: "A".into(), sidecar: true, pane_open: true, path: Some(source), ..Default::default() };
+    let mut pane = Wingman::<()>::default();
+    pane.sync_project(&mut host);
+    pane.composer.text = "Delete me".into();
+    pane.sync_project(&mut host);
+    let mut destination = Wingman::<()>::default();
+    destination.composer.text = "Destination history".into();
+    let saved = super::super::sidecar::export(&destination.project_snapshot().unwrap()).unwrap();
+    fs::write(fixture.sidecar("destination.fcproj"), &saved).unwrap();
+    let lock = fs::OpenOptions::new().read(true).write(true).open(fixture.0.join("source.fcproj-wingman.json.lock")).unwrap();
+    lock.try_lock().unwrap();
+    pane.delete_project_chats();
+    pane.sync_project(&mut host);
+    host.path = Some(fixture.project("destination.fcproj"));
+    pane.sync_project(&mut host);
+    assert!(pane.project_binding.failure.is_some());
+    assert!(pane.composer.text.is_empty() && pane.archives.is_empty() && !pane.thread.has_content());
+    assert_eq!(fs::read(fixture.sidecar("destination.fcproj")).unwrap(), saved.as_bytes());
+    drop(lock);
+    pane.retry_project_save();
+    pane.sync_project(&mut host);
+    assert!(pane.project_binding.failure.is_none());
+    assert!(super::super::sidecar::decode(&fs::read(fixture.sidecar("source.fcproj")).unwrap()).unwrap().is_null());
+    assert_eq!(pane.composer.text, "Destination history");
+}
+
+#[test]
+fn valid_sidecar_chats_remain_editable_when_embedded_metadata_is_unreadable() {
+    for malformed in [false, true] {
+        let fixture = Fixture::new();
+        let mut original = Wingman::<()>::default();
+        original.composer.text = "Saved chat".into();
+        let saved = super::super::sidecar::export(&original.project_snapshot().unwrap()).unwrap();
+        fs::write(fixture.sidecar("scene.fcproj"), saved).unwrap();
+        let mut host = Projects {
+            current: "A".into(),
+            sidecar: true,
+            pane_open: true,
+            unreadable: !malformed,
+            path: Some(fixture.project("scene.fcproj")),
+            ..Default::default()
+        };
+        let legacy = json!({"version": 999, "keep": "unchanged"});
+        host.data.insert("A".into(), legacy.clone());
+        let mut pane = Wingman::<()>::default();
+        pane.sync_project(&mut host);
+        assert!(pane.project_binding.failure.is_none());
+        assert_eq!(pane.composer.text, "Saved chat");
+        assert!(pane.note.contains("left unchanged"));
+        pane.composer.text.push('!');
+        pane.sync_project(&mut host);
+        assert!(pane.project_binding.failure.is_none());
+        assert_eq!(host.data["A"], legacy);
+        assert_eq!(host.writes, 0);
+    }
+}
+
+#[test]
 fn retrying_deletion_keeps_a_new_draft_without_restoring_deleted_chats() {
     let fixture = Fixture::new();
     let mut host =

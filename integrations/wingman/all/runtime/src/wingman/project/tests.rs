@@ -20,6 +20,18 @@ fn a_full_snapshot_round_trips_with_its_export_envelope() {
 }
 
 #[test]
+fn a_nearly_full_many_line_snapshot_fits_the_export_envelope() {
+    let mut pane = Wingman::<()>::default();
+    for _ in 0..160 {
+        pane.thread.line("Assistant", "x".repeat(104_798));
+    }
+    let value = pane.project_snapshot().unwrap();
+    let text = super::sidecar::export(&value).unwrap();
+    assert!(text.len() <= super::sidecar::LIMIT);
+    assert_eq!(super::sidecar::decode(text.as_bytes()).unwrap(), value);
+}
+
+#[test]
 fn explicit_deletion_clears_legacy_chats_even_without_a_native_sidecar_path() {
     let mut host = Projects { current: "A".into(), sidecar: true, pane_open: true, ..Default::default() };
     let mut original = Wingman::<()>::default();
