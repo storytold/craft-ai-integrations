@@ -9,6 +9,8 @@ import io
 import json
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 
@@ -83,6 +85,39 @@ class BridgeTests(unittest.TestCase):
         with urllib.request.urlopen(req) as resp:
             self.assertEqual(json.load(resp)["boxes"], [[1, 2, 3, 4]])
         self.assertEqual(self.seen[-1], (b"test image", "a car", "image/png"))
+
+    def test_health_responds_while_the_model_is_busy(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        def predict(*_args):
+            entered.set()
+            if not release.wait(5):
+                raise RuntimeError("test model was not released")
+            return {"boxes": []}
+
+        with patch("server.MAX_CONNECTIONS", 1):
+            server = make_server(0, handler_for(predict))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        url = "http://127.0.0.1:%s/v1" % server.server_port
+        request = urllib.request.Request(url + "/detect", data=self.body(),
+                                         headers={"Content-Type": "application/json"})
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                detection = pool.submit(urllib.request.urlopen, request, timeout=5)
+                try:
+                    self.assertTrue(entered.wait(3), "the model should hold the one normal slot")
+                    with urllib.request.urlopen(url + "/health", timeout=3) as response:
+                        self.assertTrue(json.load(response)["ready"])
+                finally:
+                    release.set()
+                with detection.result(timeout=3) as response:
+                    self.assertEqual(json.load(response), {"boxes": []})
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
 
     def test_localhost_host_and_json_charset_are_accepted(self):
         status, _ = self.raw_request("POST", "/v1/detect", [
