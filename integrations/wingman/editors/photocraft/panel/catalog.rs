@@ -2,7 +2,7 @@
 //! Admission is explicit: a future plugin or file command cannot silently become an agent tool.
 use super::*;
 const READ: &str =
-    "channel.list document.sampleColor document.sampleRegions image.analysis.info layer.frame.info layer.pickAt layer.vectorMask.info layerComp.list notes.list
+    "channel.list document.sampleColor document.sampleRegions image.analysis.info layer.frame.info layer.list layer.pickAt layer.vectorMask.info layerComp.list notes.list
 path.info path.list shape.info timeline.info type.hitTest type.info view.colorSamplers.list";
 const EDIT: &str = "channel.delete channel.duplicate channel.move channel.new channel.newSpot channel.options channel.rename
 channel.setVisible channel.target channel.target.composite channel.target.layerMask channel.target.slot3
@@ -20,7 +20,7 @@ filter.blur.surfaceBlur filter.blurGallery.fieldBlur filter.blurGallery.irisBlur
 filter.blurGallery.spinBlur filter.blurGallery.tiltShift filter.convertForSmartFilters filter.distort.pinch
 filter.distort.polarCoordinates filter.distort.ripple filter.distort.shear filter.distort.spherize filter.distort.twirl
 filter.distort.wave filter.distort.zigZag filter.noise.addNoise filter.noise.despeckle filter.noise.dustAndScratches
-filter.noise.median filter.noise.reduceNoise filter.other.custom filter.other.highPass filter.other.hsbHsl
+filter.noise.median filter.noise.reduceNoise filter.other.colorToAlpha filter.other.custom filter.other.highPass filter.other.hsbHsl
 filter.other.maximum filter.other.minimum filter.other.offset filter.pixelate.colorHalftone filter.pixelate.crystallize
 filter.pixelate.facet filter.pixelate.fragment filter.pixelate.mezzotint filter.pixelate.mosaic
 filter.pixelate.pointillize filter.render.clouds filter.render.differenceClouds filter.render.fibers
@@ -119,7 +119,7 @@ fn admitted(id: &str, write: bool) -> bool {
 }
 pub(super) fn find(app: &PhotocraftApp, p: &Value) -> Value {
     let q = p["query"].as_str().unwrap_or("").trim().to_lowercase();
-    let offset = p["offset"].as_u64().unwrap_or(0) as usize;
+    let offset = usize::try_from(p["offset"].as_u64().unwrap_or(0)).unwrap_or(usize::MAX);
     let mut found: Vec<_> = photocraft_engine::command_specs()
         .iter()
         .filter_map(|s| {
@@ -146,8 +146,42 @@ pub(super) fn find(app: &PhotocraftApp, p: &Value) -> Value {
         .collect();
     found.sort_by_key(|(rank, _)| *rank);
     let total = found.len();
-    let rows=found.into_iter().skip(offset).take(10).map(|(_,s)|json!({"id":s.id,"label":s.label,"menu":s.menu,"arguments":s.params,"writes":admitted(s.id,true),"selectionHint":super::wingman_editor::availability(app,s.id).unwrap_or_else(|| (s.enabled)(&app.session).err())})).collect::<Vec<_>>();
-    json!({"matches":rows,"total":total,"next":(offset.saturating_add(rows.len())<total).then_some(offset.saturating_add(rows.len()))})
+    let rows: Vec<_> = found.into_iter().skip(offset).take(10).map(|(_, s)| {
+        let arguments = if s.id == "layer.list" {
+            "Active layer tree, top down, with depth and parent. {offset?:integer, limit?:1..128}"
+        } else {
+            s.params
+        };
+        let hint = super::wingman_editor::availability(app, s.id).unwrap_or_else(|| (s.enabled)(&app.session).err());
+        json!({"id":s.id, "label":s.label, "menu":s.menu, "arguments":arguments, "writes":admitted(s.id,true), "selectionHint":hint})
+    }).collect();
+    let next = offset.saturating_add(rows.len());
+    json!({"matches":rows, "total":total, "next":(next < total).then_some(next)})
+}
+
+fn layer_page(app: &mut PhotocraftApp, params: &Value) -> Result<Value, String> {
+    let fields = params.as_object().ok_or("Expected layer list options")?;
+    if fields.keys().any(|key| !matches!(key.as_str(), "offset" | "limit")) {
+        return Err("Layer listing accepts only offset and limit for the active document".into());
+    }
+    let number = |key: &str, default: usize| {
+        fields.get(key).map_or(Ok(default), |v| {
+            v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| format!("Invalid {key}"))
+        })
+    };
+    let offset = number("offset", 0)?;
+    let limit = number("limit", 64)?;
+    if !(1..=128).contains(&limit) {
+        return Err("Layer limit must be 1 to 128".into());
+    }
+    let mut result = dispatch(app, "layer.list", json!({"flat":true}))?;
+    let layers = result["layers"].as_array_mut().ok_or("Missing layer list")?;
+    let count = layers.len();
+    let page: Vec<_> = std::mem::take(layers).into_iter().skip(offset).take(limit).collect();
+    let end = offset.saturating_add(page.len());
+    let mut receipt = json!({"activeLayer":result["activeLayer"], "count":count, "offset":offset, "next":(end < count).then_some(end)});
+    receipt["layers"] = Value::Array(page);
+    Ok(receipt)
 }
 fn check_values(v: &Value, level: usize) -> Result<(), String> {
     if level > 24 {
@@ -198,20 +232,7 @@ fn wingman_index_matches_native_command_access() {
     let expected: BTreeSet<_> =
         [("Read", READ), ("Edit", EDIT)].into_iter().flat_map(|(access, ids)| ids.split_whitespace().map(move |id| (access, id))).collect();
     let index = include_str!("../docs/wingman-commands.md");
-    let documented: BTreeSet<_> = index
-        .lines()
-        .filter_map(|line| {
-            let mut columns = line.strip_prefix("| ")?.strip_suffix(" |")?.split(" | ");
-            let access = columns.next()?;
-            if !matches!(access, "Read" | "Edit") {
-                return None;
-            }
-            let ids = columns.nth(1)?;
-            Some(ids.split(", ").map(move |id| (access, id.trim_matches('`'))))
-        })
-        .flatten()
-        .collect();
-    assert_eq!(expected, documented, "update documented native command IDs and access together");
+    craft_ai_agents::wingman::Tool::check_native_index(&expected, index).unwrap();
     let registered: BTreeSet<_> = photocraft_engine::command_specs().iter().map(|spec| spec.id).collect();
     let missing: Vec<_> = expected.iter().map(|&(_, id)| id).filter(|id| !registered.contains(id)).collect();
     assert!(missing.is_empty(), "Wingman advertises unregistered PhotoCraft commands: {missing:?}");
@@ -229,15 +250,18 @@ pub(super) fn run(app: &mut PhotocraftApp, write: bool, args: &Value) -> Result<
     if crate::menus::menu_gate(app).0.modal || app.session.active_job().is_some() || app.ui.transform.is_some() {
         return Err("Finish the active dialog, transform or image job first".into());
     }
+    if id != "select.drop" && app.session.active().is_some_and(|d| photocraft_engine::float_cmds::floating(d).is_some()) {
+        return Err("Finish the floating selection before running another tool".into());
+    }
+    if id == "layer.list" {
+        return layer_page(app, params);
+    }
     let mut params = params.clone();
     if id == "layer.pickAt" {
         if params.get("mode").is_some() || params.get("select").is_some_and(|v| v.as_bool() != Some(false)) {
             return Err("Layer hit tests never change the selection".into());
         }
         params["select"] = json!(false);
-    }
-    if id != "select.drop" && app.session.active().is_some_and(|d| photocraft_engine::float_cmds::floating(d).is_some()) {
-        return Err("Finish the floating selection before running another tool".into());
     }
     dispatch(app, id, params)
 }

@@ -12,15 +12,7 @@ impl DocState {
         if self.wb.extensions.get(project::KEY) == value.as_ref() {
             return;
         }
-        let data = &mut Arc::make_mut(&mut self.wb).extensions;
-        match value {
-            Some(value) => {
-                data.insert(project::KEY.into(), value.clone());
-            }
-            None => {
-                data.remove(project::KEY);
-            }
-        }
+        project::set_extension(&mut Arc::make_mut(&mut self.wb).extensions, value);
         if self.wb == self.saved {
             self.wb = self.saved.clone();
         }

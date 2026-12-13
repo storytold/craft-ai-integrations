@@ -1,6 +1,6 @@
 //! Versioned document data, not a serialized agent, connection, permission or pending job.
 
-use super::{Agent, AgentKey, Approval, Line, Thread, ToolDetail, Wingman};
+use super::{AgentKey, Approval, Destination, Line, Thread, ToolDetail, Wingman};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -17,28 +17,7 @@ pub(super) use recovery::State as RecoveryExport;
 pub use sidecar::Target as SidecarTarget;
 
 pub use crate::project_data::{KEY, MAX_BYTES};
-const VERSION: u32 = 2;
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Profile {
-    pub(super) name: String,
-    pub(super) provider: String,
-    pub(super) model: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    identity: Option<[u8; 32]>,
-}
-
-impl From<&Agent> for Profile {
-    fn from(a: &Agent) -> Self {
-        use sha2::{Digest, Sha256};
-        let mut digest = Sha256::new();
-        digest.update(b"Wingman destination identity v2\0");
-        digest.update(a.chat_url().as_bytes());
-        digest.update(a.credential_identity);
-        Self { name: a.name.clone(), provider: a.provider.clone(), model: a.model.clone(), identity: Some(digest.finalize().into()) }
-    }
-}
+const VERSION: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,7 +35,10 @@ struct SavedThread {
     title: String,
     draft: String,
     summary: String,
-    profile: Option<Profile>,
+    // Older sessions carried the provider and a credential fingerprint. Never
+    // materialize it, include it in thread identities or write it back.
+    #[serde(default, rename = "profile", skip_serializing)]
+    _legacy_profile: Option<serde::de::IgnoredAny>,
     transcript: Vec<SavedLine>,
     history: Vec<Vec<Value>>,
 }
@@ -109,38 +91,32 @@ impl SavedLine {
 }
 
 impl SavedThread {
-    fn check_labels(title: &str, draft: &str, profile: Option<&Profile>) -> Result<(), String> {
-        if title.len() > 1024 || draft.len() > 256 * 1024 || profile.is_some_and(|p| [&p.name, &p.provider, &p.model].iter().any(|s| s.len() > 4096))
-        {
+    fn check_labels(title: &str, draft: &str) -> Result<(), String> {
+        if title.len() > 1024 || draft.len() > 256 * 1024 {
             return Err("Saved conversation labels or draft exceed the display limit.".into());
         }
         Ok(())
     }
 
-    fn capture(thread: &Thread, draft: &str, agents: &[Agent]) -> Result<Self, String> {
-        Self::check_labels(&thread.title, draft, thread.profile.as_ref())?;
-        let saved = Self::capture_recovery(thread, draft, agents)?;
-        Self::check_labels(&saved.title, &saved.draft, saved.profile.as_ref())?;
-        Ok(saved)
+    fn capture(thread: &Thread, draft: &str) -> Result<Self, String> {
+        Self::check_labels(&thread.title, draft)?;
+        Self::capture_recovery(thread, draft)
     }
 
-    fn capture_recovery(thread: &Thread, draft: &str, agents: &[Agent]) -> Result<Self, String> {
-        let profile =
-            thread.profile.clone().or_else(|| agents.iter().find(|a| thread.owner.as_ref() == Some(&AgentKey::from(*a))).map(Profile::from));
+    fn capture_recovery(thread: &Thread, draft: &str) -> Result<Self, String> {
         Ok(Self {
             id: thread.id.get_or_init(merge::new_id).clone(),
             title: thread.title.clone(),
             draft: draft.to_owned(),
             summary: thread.summary.clone(),
-            profile,
+            _legacy_profile: None,
             transcript: thread.earlier.iter().chain(&thread.log).map(SavedLine::capture).collect(),
             history: thread.history.iter().map(|batch| wire::messages(batch)).collect::<Result<_, _>>()?,
         })
     }
 
-    fn restore(self, agents: &[Agent]) -> Result<Thread, String> {
-        Self::check_labels(&self.title, &self.draft, self.profile.as_ref())?;
-        let owner = self.profile.as_ref().and_then(|profile| agents.iter().find(|a| Profile::from(*a) == *profile)).map(AgentKey::from);
+    fn restore(self) -> Result<Thread, String> {
+        Self::check_labels(&self.title, &self.draft)?;
         let mut transcript = self.transcript.into_iter().map(SavedLine::restore).collect::<Result<VecDeque<_>, _>>()?;
         let log = transcript.split_off(transcript.len().saturating_sub(160));
         let mut thread = Thread {
@@ -148,13 +124,14 @@ impl SavedThread {
             title: self.title,
             draft: self.draft,
             summary: self.summary,
-            profile: self.profile,
-            owner,
             earlier: transcript,
             log,
-            history: self.history.iter().map(|batch| wire::messages(batch)).collect::<Result<_, _>>()?,
+            history: self.history.into(),
             ..Default::default()
         };
+        if thread.has_content() {
+            thread.destination = Destination::Unconfirmed;
+        }
         thread.trim_log();
         Ok(thread)
     }
@@ -165,20 +142,8 @@ impl<S: Default> Wingman<S> {
         if self.turn.is_none()
             && let Some(agent) = self.agents.get(self.selected)
         {
-            self.thread.profile = Some(Profile::from(agent));
-            self.thread.owner = Some(AgentKey::from(agent));
-            self.thread.revision = self.thread.revision.wrapping_add(1);
+            self.thread.destination = Destination::Approved(AgentKey::from(agent));
             self.approval = Approval::Ask;
-        }
-    }
-
-    pub(super) fn bind_saved_profile(&mut self, thread: &mut Thread) {
-        if let Some(profile) = &thread.profile
-            && let Some(selected) = self.agents.iter().position(|a| Profile::from(a) == *profile)
-        {
-            self.selected = selected;
-            thread.owner = self.agents.get(selected).map(AgentKey::from);
-            self.mode = super::Mode::initial(self.agents.get(selected));
         }
     }
 
@@ -187,17 +152,16 @@ impl<S: Default> Wingman<S> {
         if self.archives.len() > 1024 {
             return Err("This project has more than 1,024 archived chats. Delete earlier threads to save more.".into());
         }
-        SavedThread::check_labels(&self.thread.title, &self.composer.text, self.thread.profile.as_ref())?;
+        SavedThread::check_labels(&self.thread.title, &self.composer.text)?;
         let current = self.capture_current()?;
-        SavedThread::check_labels(&current.title, &current.draft, current.profile.as_ref())?;
-        let archives = self.archives.iter().map(|t| SavedThread::capture(t, &t.draft, &self.agents)).collect::<Result<_, _>>()?;
+        let archives = self.archives.iter().map(|t| SavedThread::capture(t, &t.draft)).collect::<Result<_, _>>()?;
         let value = serde_json::to_value(Project { version: VERSION, current, archives }).map_err(|e| e.to_string())?;
         wire::check_size(&value)?;
         Ok(value)
     }
 
     fn capture_current(&self) -> Result<SavedThread, String> {
-        let mut current = SavedThread::capture_recovery(&self.thread, &self.composer.text, &self.agents)?;
+        let mut current = SavedThread::capture_recovery(&self.thread, &self.composer.text)?;
         if let Some(turn) = &self.turn {
             let messages = wire::messages(&turn.wire)?;
             if messages.iter().any(|m| m["role"] == "assistant") {
@@ -224,16 +188,14 @@ impl<S: Default> Wingman<S> {
         if project.archives.len() > 1024 {
             return Err("This project has too many archived conversations to display safely.".into());
         }
-        let mut thread = project.current.restore(&self.agents)?;
-        let archives = project.archives.into_iter().map(|t| t.restore(&self.agents)).collect::<Result<_, _>>()?;
+        let mut thread = project.current.restore()?;
+        let archives = project.archives.into_iter().map(SavedThread::restore).collect::<Result<_, _>>()?;
         self.recovery_export = Default::default();
         self.close();
         self.composer = Default::default();
         self.composer.text = std::mem::take(&mut thread.draft);
-        self.bind_saved_profile(&mut thread);
         self.thread = thread;
         self.archives = archives;
-        self.project_loaded = true;
         self.history_revision = self.history_revision.wrapping_add(1);
         self.approval = Approval::Ask;
         self.note = "Conversations restored from this project. Nothing has been run or sent.".into();

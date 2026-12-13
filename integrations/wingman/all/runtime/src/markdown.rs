@@ -27,10 +27,14 @@ struct Run {
     style: Style,
 }
 type Line = Vec<Run>;
+struct Cell {
+    source: Range<usize>,
+    runs: Line,
+}
 enum Block {
     Text(Line),
     Rule,
-    Table(Range<usize>, Vec<Vec<Line>>),
+    Table(Range<usize>, Vec<Vec<Cell>>),
 }
 
 fn flush(out: &mut Vec<Block>, line: &mut Line) {
@@ -44,8 +48,9 @@ fn parse(text: &str) -> Option<Vec<Block>> {
     let mut line = Line::new();
     let mut style = Style::default();
     let mut lists: Vec<Option<u64>> = Vec::new();
-    let mut table: Vec<Vec<Line>> = Vec::new();
+    let mut table: Vec<Vec<Cell>> = Vec::new();
     let mut row = Vec::new();
+    let mut cell_source = 0..0;
     let mut cells = 0;
     let mut header = false;
     let mut in_table = false;
@@ -87,6 +92,7 @@ fn parse(text: &str) -> Option<Vec<Block>> {
                 }
                 Tag::TableHead => header = true,
                 Tag::TableCell => {
+                    cell_source = range;
                     cells += 1;
                     if cells > MAX_CELLS {
                         return None;
@@ -111,7 +117,7 @@ fn parse(text: &str) -> Option<Vec<Block>> {
                     lists.pop();
                 }
                 TagEnd::Paragraph | TagEnd::Item | TagEnd::BlockQuote(_) if !in_table => flush(&mut blocks, &mut line),
-                TagEnd::TableCell => row.push(std::mem::take(&mut line)),
+                TagEnd::TableCell => row.push(Cell { source: cell_source.clone(), runs: std::mem::take(&mut line) }),
                 TagEnd::TableHead | TagEnd::TableRow => {
                     table.push(std::mem::take(&mut row));
                     header = false;
@@ -297,7 +303,7 @@ pub(crate) fn show_inline_math(
     true
 }
 
-/// Allow host-specific math rendering between tables. Table cells remain literal text or Markdown.
+/// Separate table boundaries before math scanning so delimiters cannot span columns.
 pub fn visit_tables(ui: &mut Ui, text: &str, mut visit: impl FnMut(&mut Ui, Range<usize>, bool)) {
     let mut at = 0;
     if text.contains('|')
@@ -321,6 +327,10 @@ pub fn visit_tables(ui: &mut Ui, text: &str, mut visit: impl FnMut(&mut Ui, Rang
 /// Render display-only prose using sorted, document-relative reference spans.
 /// Never loads a linked image or opens a URL in response to assistant output.
 pub fn show(ui: &mut Ui, text: &str, start: usize, refs: &[Range<usize>]) {
+    show_with_cells(ui, text, start, refs, |_, _, _| false);
+}
+
+pub(crate) fn show_with_cells(ui: &mut Ui, text: &str, start: usize, refs: &[Range<usize>], mut draw: impl FnMut(&mut Ui, &str, usize) -> bool) {
     if text.is_empty() {
         return;
     }
@@ -341,7 +351,9 @@ pub fn show(ui: &mut Ui, text: &str, start: usize, refs: &[Range<usize>]) {
                     egui::Grid::new(id.with("cells")).striped(true).min_col_width(32.).max_col_width(width).show(ui, |ui| {
                         for row in rows {
                             for cell in row {
-                                line(ui, cell, start, refs);
+                                if !draw(ui, &text[cell.source.clone()], start + cell.source.start) {
+                                    line(ui, &cell.runs, start, refs);
+                                }
                             }
                             ui.end_row();
                         }
@@ -362,12 +374,21 @@ mod tests {
         let [Block::Table(span, rows)] = &blocks[..] else { panic!("expected one table") };
         assert_eq!(&src[span.clone()], src);
         assert_eq!(rows.len(), 2);
-        let first = &rows[1][0][0];
+        let first = &rows[1][0].runs[0];
         assert!(first.style.strong > 0);
         assert_eq!(first.source, src.find("@selection"));
-        assert!(rows[1][1].iter().any(|r| r.style.code && r.value == "x"));
-        assert_eq!(rows[1][1].iter().map(|r| r.value.as_str()).collect::<String>(), "x and a|b");
+        assert!(rows[1][1].runs.iter().any(|r| r.style.code && r.value == "x"));
+        assert_eq!(rows[1][1].runs.iter().map(|r| r.value.as_str()).collect::<String>(), "x and a|b");
     }
+    #[test]
+    fn cell_source_is_exact_and_never_spans_columns() {
+        let src = "| Heading | Cost |\n|---|---|\n| $α_1$ | $10 |\n| `$x$` | a\\|b |";
+        let blocks = parse(src).unwrap();
+        let [Block::Table(_, rows)] = &blocks[..] else { panic!("expected one table") };
+        let cells: Vec<_> = rows.iter().flatten().map(|c| src[c.source.clone()].trim()).collect();
+        assert_eq!(cells, ["Heading", "Cost", "$α_1$", "$10", "`$x$`", "a\\|b"]);
+    }
+
     #[test]
     fn incomplete_table_is_literal_and_pathological_tables_fall_back() {
         assert!(!matches!(parse("a | b\nnot a divider").unwrap().first(), Some(Block::Table(..))));

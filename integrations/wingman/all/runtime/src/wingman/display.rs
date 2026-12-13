@@ -3,17 +3,7 @@ use super::{Composer, Thread, ToolDetail, Wingman};
 use crate::Labels;
 use egui::{Button, Event, Id, Key, Ui};
 
-/// Keep wire text intact for replay; duplicated leading model tags are presentation only.
-pub(super) fn assistant_parts<'a>(thinking: &'a str, content: &'a str, finished: bool) -> (&'a str, &'a str) {
-    let (tagged, answer) = super::transcript::assistant_parts("", content, finished);
-    if thinking.is_empty() {
-        (tagged, answer)
-    } else if tagged == thinking.trim() && content.trim_start().starts_with("<think>") {
-        (thinking, answer)
-    } else {
-        (thinking, content)
-    }
-}
+use super::transcript::assistant_parts;
 
 impl Thread {
     pub(super) fn assistant_line(

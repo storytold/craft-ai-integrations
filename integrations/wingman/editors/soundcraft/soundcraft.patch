@@ -80,14 +80,14 @@ diff --git a/apps/soundcraft-cli/src/session.rs b/apps/soundcraft-cli/src/sessio
 +++ b/apps/soundcraft-cli/src/session.rs
 @@ -4,6 +4,9 @@
  use serde_json::{Value, json};
- use soundcraft_engine::Engine;
+ use soundcraft_engine::{Engine, EngineError};
  use std::io::Write;
 +
 +craft_ai_agents::wingman::bind!(soundcraft_cli_score);
 +pub(crate) use score_cli::{MuzAction, run as muz};
  
- /// One stderr line per media file a session refers to but could not load (the exit code is unchanged).
- pub(crate) fn warn_missing(err: &mut dyn Write, missing: &[String]) {
+ /// Runs one command. A command of the desktop window (`window.plugin`, say) says it needs the
+ /// open window, which runs it, rather than that it is unknown.
 diff --git a/apps/soundcraft-cli/tests/it/behaviour.rs b/apps/soundcraft-cli/tests/it/behaviour.rs
 --- a/apps/soundcraft-cli/tests/it/behaviour.rs
 +++ b/apps/soundcraft-cli/tests/it/behaviour.rs
@@ -319,19 +319,29 @@ diff --git a/crates/engine/src/cmd.rs b/crates/engine/src/cmd.rs
 diff --git a/crates/engine/src/cmd/audiosuite.rs b/crates/engine/src/cmd/audiosuite.rs
 --- a/crates/engine/src/cmd/audiosuite.rs
 +++ b/crates/engine/src/cmd/audiosuite.rs
-@@ -116,19 +116,22 @@
+@@ -116,21 +116,22 @@
          if !clip.is_audio() {
              continue;
          }
--        let mut audio = soundcraft_mix::render_clips(e.session(), track, clip.range());
--        // Render without the clip's own fades: re-render a copy without fades so they stay editable.
-+        // Render just this clip once. Its editable FX, mute and fades stay on the output
-+        // clip; gain is printed for processing but stays editable on polarity/copy.
-+        let preserve_gain = matches!(name.as_str(), "invert" | "duplicate");
-         let mut tmp = e.session().clone();
+-        // Render a copy without the clip's fades so they stay editable.
+-        let mut tmp = e.session().clone();
 -        if let Some(c) = tmp.find_clip_mut(id) {
 -            c.fade_in = Default::default();
 -            c.fade_out = Default::default();
+-            c.gain_db = 0.0;
+-            c.gain_env.clear();
+-        }
+-        let render_session = if let Some(pl) = tmp.track_mut(track).and_then(|t| t.playlist_mut()) {
+-            pl.clips.retain(|c| c.id == id);
+-            &tmp
+-        } else {
+-            e.session()
+-        };
+-        let mut audio = crate::io::render_track_checked(render_session, track, clip.range(), &clip.name, soundcraft_mix::render_clips)?;
++        // Render just this clip once. Its editable FX, mute and fades stay on the output
++        // clip; gain is printed for processing but stays editable on polarity/copy.
++        let preserve_gain = matches!(name.as_str(), "invert" | "duplicate");
++        let mut tmp = e.session().clone();
 +        let Some(pl) = tmp.track_mut(track).and_then(|t| t.playlist_mut()) else { continue };
 +        pl.clips.retain(|c| c.id == id);
 +        let Some(c) = pl.clips.first_mut() else { continue };
@@ -339,15 +349,11 @@ diff --git a/crates/engine/src/cmd/audiosuite.rs b/crates/engine/src/cmd/audiosu
 +        c.fade_in = Default::default();
 +        c.fade_out = Default::default();
 +        if preserve_gain {
-             c.gain_db = 0.0;
-             c.gain_env.clear();
-         }
--        if let Some(pl) = tmp.track_mut(track).and_then(|t| t.playlist_mut()) {
--            pl.clips.retain(|c| c.id == id);
--            audio = soundcraft_mix::render_clips(&tmp, track, clip.range());
--        }
++            c.gain_db = 0.0;
++            c.gain_env.clear();
++        }
 +        tmp.edit.set_flag(&format!("clip_fx.bypass.{}", id.0), true);
-+        let mut audio = soundcraft_mix::render_clips(&tmp, track, clip.range());
++        let mut audio = crate::io::render_track_checked(&tmp, track, clip.range(), &clip.name, soundcraft_mix::render_clips)?;
          let srf = sr.as_f64() as f32;
          let out: Vec<Vec<f32>> = match name.as_str() {
              "normalize" => {
@@ -546,7 +552,7 @@ diff --git a/crates/engine/src/io/session.rs b/crates/engine/src/io/session.rs
 +    let (fresh, written, p) = write_session(e.session(), &e.project_data, path, false)?;
      // Keep the in-memory document in sync (paths, unsaved flags) without an undo step.
      *e.session_mut() = fresh;
-     e.path = Some(p.to_string_lossy().into_owned());
+     rebind_streams(e.session_mut(), &p);
 @@ -26,13 +26,13 @@
  /// Write a copy of the session (and any audio it needs) without touching the open document —
  /// used for autosave / crash recovery. Audio already written for a source is reused.
@@ -570,7 +576,7 @@ diff --git a/crates/engine/src/io/session.rs b/crates/engine/src/io/session.rs
 +    let data = Arc::new(crate::project_data::ProjectData::read(&text)?);
      let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
      let mut missing = Vec::new();
-     let mut files = DecodedFiles::new();
+     let samples: std::collections::HashSet<_> = s.tracks.iter().filter_map(|t| t.instrument.as_ref().and_then(|i| i.sample)).collect();
 @@ -60,6 +61,8 @@
      missing.extend(relink_videos(&mut s, links));
      s.folder = Some(dir);
@@ -584,16 +590,16 @@ diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
 --- a/crates/engine/src/lib.rs
 +++ b/crates/engine/src/lib.rs
 @@ -19,6 +19,7 @@
- pub mod inspect;
- pub mod io;
+ #[cfg(any(unix, windows))]
+ pub use io::managed;
  pub mod no_input;
 +craft_ai_agents::wingman::bind!(soundcraft_engine_project_data);
  pub mod score;
  
  use serde_json::{Value, json};
 @@ -199,6 +200,9 @@
- /// Engine state: the document, history, clipboard and transport plumbing.
- pub struct Engine {
+     #[cfg(any(unix, windows))]
+     pub defer_catalog: bool,
      doc: Arc<Session>,
 +    pub(crate) project_data: Arc<project_data::ProjectData>,
 +    saved_project_data: Arc<project_data::ProjectData>,
@@ -601,7 +607,7 @@ diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
      undo: Vec<HistoryEntry>,
      redo: Vec<HistoryEntry>,
      pub history_limit: usize,
-@@ -241,7 +245,11 @@
+@@ -241,6 +245,10 @@
          install_panic_hook();
          no_input::upgrade_legacy_inputs(&mut session);
          let doc = Arc::new(session);
@@ -610,9 +616,8 @@ diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
 +            saved_project_data: Arc::clone(&project_data),
 +            project_data,
 +            project_data_revision: 0,
-             saved: Arc::clone(&doc),
-             doc,
-             undo: Vec::new(),
+             #[cfg(any(unix, windows))]
+             media_catalog: Default::default(),
 @@ -294,6 +302,32 @@
          Arc::clone(&self.doc)
      }
@@ -772,7 +777,7 @@ diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
              panic_rev: 0,
              preset_dir: None,
 @@ -101,6 +101,7 @@
-             agent_input_roots: None,
+             remote_request: false,
              gesture_acks: VecDeque::new(),
              pending_shots: Vec::new(),
 +            wingman: Default::default(),
@@ -1224,8 +1229,8 @@ diff --git a/crates/ui-egui/src/preferences.rs b/crates/ui-egui/src/preferences.
          ],
      },
 @@ -893,6 +915,10 @@
-     }
-     match action {
+             app.preferences.search = search;
+         }
          Some(Action::Apply) => {
 +            if draft.ui_scale_edited {
 +                let _ = app.run("ui.scale", json!({"percent": (draft.ui_scale * 100.0).round() as u16}));

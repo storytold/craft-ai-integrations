@@ -1,4 +1,5 @@
 use super::{Project, SavedThread, VERSION, wire};
+use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, hash_map::RandomState};
@@ -48,12 +49,17 @@ pub(super) fn identity(bytes: [u8; 32]) -> String {
 
 pub(super) fn read(value: &Value) -> Result<Project, String> {
     wire::check_size(value)?;
-    if !value.get("version").and_then(Value::as_u64).is_some_and(|v| v == 1 || v == u64::from(VERSION)) {
+    if !value.get("version").and_then(Value::as_u64).is_some_and(|v| (1..=u64::from(VERSION)).contains(&v)) {
         return Err("This project's conversation format is newer or unsupported; its stored data has been left unchanged.".into());
     }
-    let mut project: Project = serde_json::from_value(value.clone()).map_err(|e| format!("Cannot read saved conversations: {e}"))?;
+    let mut project = Project::deserialize(value).map_err(|e| format!("Cannot read saved conversations: {e}"))?;
     let mut ids = std::collections::BTreeSet::new();
     for (index, thread) in std::iter::once(&mut project.current).chain(&mut project.archives).enumerate() {
+        // Compare and merge only portable messages, including threads from
+        // another window that have never passed through the active panel.
+        for batch in &mut thread.history {
+            *batch = wire::messages(batch)?;
+        }
         if thread.id.is_empty() {
             thread.id = format!("legacy-{index}-{}", identity(fingerprint(thread)?));
         }
@@ -68,7 +74,10 @@ pub(super) fn versions(value: &Value) -> Result<Versions, String> {
     if value.is_null() {
         return Ok(Versions::default());
     }
-    let project = read(value)?;
+    project_versions(&read(value)?)
+}
+
+fn project_versions(project: &Project) -> Result<Versions, String> {
     Ok(Versions {
         current: project.current.id.clone(),
         threads: std::iter::once(&project.current)
@@ -80,9 +89,15 @@ pub(super) fn versions(value: &Value) -> Result<Versions, String> {
 
 /// Independent windows may add threads, but must not overwrite another window's newer history.
 pub(super) fn reconcile(local: Value, remote: &Value, base: &Versions) -> Result<Value, String> {
-    let remote_versions = versions(remote)?;
+    Ok(merge_changes(&local, remote, base)?.unwrap_or(local))
+}
+
+/// An unchanged remote does not require a second copy of the local snapshot.
+pub(super) fn merge_changes(local: &Value, remote: &Value, base: &Versions) -> Result<Option<Value>, String> {
+    let remote = (!remote.is_null()).then(|| read(remote)).transpose()?;
+    let remote_versions = remote.as_ref().map(project_versions).transpose()?.unwrap_or_default();
     if &remote_versions == base {
-        return Ok(local);
+        return Ok(None);
     }
     if remote_versions.current != base.current && base.contains(&remote_versions.current) {
         return Err("Another window selected a different saved chat. Your conversation is retained; reload saved chats before saving.".into());
@@ -96,8 +111,8 @@ pub(super) fn reconcile(local: Value, remote: &Value, base: &Versions) -> Result
     if base.threads.keys().any(|id| !remote_versions.threads.contains_key(id)) {
         return Err("Another window deleted saved chats. Your unsaved conversation is retained; copy it or discard it before reloading.".into());
     }
-    let mut local = read(&local)?;
-    let remote = read(remote)?;
+    let mut local = read(local)?;
+    let remote = remote.ok_or("Another window cleared the saved conversations.")?;
     for mut incoming in std::iter::once(remote.current).chain(remote.archives) {
         let next = fingerprint(&incoming)?;
         if base.threads.get(&incoming.id) == Some(&next) {
@@ -135,5 +150,5 @@ pub(super) fn reconcile(local: Value, remote: &Value, base: &Versions) -> Result
     local.version = VERSION;
     let value = serde_json::to_value(local).map_err(|e| e.to_string())?;
     wire::check_size(&value)?;
-    Ok(value)
+    Ok(Some(value))
 }

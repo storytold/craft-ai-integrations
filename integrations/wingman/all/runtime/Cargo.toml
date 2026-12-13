@@ -13,13 +13,14 @@ workspace = true
 [features]
 default = ["panel"]
 panel = [
-    "dep:pulldown-cmark", "dep:ratex-parser", "dep:ratex-layout", "dep:ratex-types", "dep:ratex-font", "dep:egui",
+    "dep:craft-ai-transcript", "dep:pulldown-cmark", "dep:ratex-parser", "dep:ratex-layout", "dep:ratex-types", "dep:ratex-font", "dep:egui",
     "dep:egui_extras", "dep:base64", "dep:image", "dep:sha2", "dep:futures-util",
     "dep:http", "dep:url", "dep:open", "dep:reqwest", "dep:rmcp", "dep:sse-stream", "dep:tokio",
     "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys",
 ]
 
 [dependencies]
+craft-ai-transcript = { path = "../../../../crates/app/ai-transcript", optional = true }
 craft-wingman-hosts.workspace = true
 craft-wingman-source.workspace = true
 pulldown-cmark = { optional = true, version = "0.13", default-features = false }

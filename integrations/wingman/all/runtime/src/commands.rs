@@ -22,7 +22,8 @@ impl Action {
     }
 
     pub fn find<'a>(actions: &'a [Self], name: &str) -> Result<&'a Self, String> {
-        let mut matches = actions.iter().filter(|a| a.id.replace('.', "_") == name);
+        let mut matches =
+            actions.iter().filter(|a| a.id.len() == name.len() && a.id.bytes().map(|c| if c == b'.' { b'_' } else { c }).eq(name.bytes()));
         let action = matches.next().ok_or("Unknown tool")?;
         if matches.next().is_some() {
             return Err("Conflicting host tool name.".into());

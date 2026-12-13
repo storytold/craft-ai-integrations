@@ -305,10 +305,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-ai-transcript"
+version = "0.1.0"
+dependencies = [
+ "pulldown-cmark",
+]
+
+[[package]]
 name = "craft-wingman"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "craft-ai-transcript",
  "craft-wingman-hosts",
  "craft-wingman-source",
  "egui",

@@ -188,7 +188,7 @@ fn actions() -> Vec<Action> {
             "list_layers",
             "",
             "Layers",
-            "List the current stack or children of a group by ID. Layers are bottom-to-top.",
+            "List the stack or one group bottom-up. For all groups top-down with bounds and parent IDs use read_photo_command: layer.list, parameters {offset,limit}.",
             json!({"group":{"type":"integer","minimum":0},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":128}}),
             &[],
         ),

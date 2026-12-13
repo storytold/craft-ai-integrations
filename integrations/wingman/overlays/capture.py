@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 
 
 ROOT = Path(__file__).resolve().parent
@@ -77,7 +78,20 @@ def verify(repo, base, feature, payload, paths):
             raise ValueError(f"{repo.name}: native patch added or omitted an input")
 
 
+def verify_session_format(soundcraft):
+    # Two revisions of craft-libs yield incompatible audio and time types.
+    with (soundcraft / "Cargo.toml").open("rb") as manifest:
+        host = tomllib.load(manifest)["workspace"]["dependencies"]["craft-scraft-format"]
+    with (EDITORS / "soundcraft/session-format/Cargo.toml").open("rb") as manifest:
+        bundled = tomllib.load(manifest)
+    for section in ("dependencies", "dev-dependencies"):
+        for name, dependency in bundled[section].items():
+            if name.startswith("craft-") and any(dependency.get(k) != host[k] for k in ("git", "rev")):
+                raise ValueError(f"soundcraft: align session-format {name} with {host['git']} at {host['rev']}")
+
+
 def run(apps_dir):
+    verify_session_format(apps_dir / "soundcraft")
     metadata = json.loads(INDEX.read_text(encoding="utf-8"))
     for app, record in metadata["apps"].items():
         repo = apps_dir / app

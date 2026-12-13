@@ -27,22 +27,23 @@ pub(super) struct ReplyViews {
     pub(super) answer: MessageView,
 }
 
-pub(super) struct Fence<'a> {
-    pub(super) start: usize,
-    pub(super) language: &'a str,
-    pub(super) body: &'a str,
-    pub(super) rendered: &'a str,
-    pub(super) closed: bool,
-    pub(super) finished: bool,
-}
+use super::transcript::Fence;
 
 fn without_line_ending(text: &str) -> &str {
     text.strip_suffix("\r\n").or_else(|| text.strip_suffix('\n')).unwrap_or(text)
 }
 
 impl MessageView {
-    pub(super) fn code_block<S: Default>(&mut self, host: &impl Host<S>, ui: &mut Ui, l: impl Labels, fence: Fence<'_>, left: &mut usize) {
-        let Fence { start, language, body, rendered, closed, finished } = fence;
+    pub(super) fn code_block<S: Default>(
+        &mut self,
+        host: &impl Host<S>,
+        ui: &mut Ui,
+        l: impl Labels,
+        fence: Fence<'_, '_>,
+        finished: bool,
+        left: &mut usize,
+    ) {
+        let Fence { start, language, body, rendered, closed } = fence;
         let diagram = language.eq_ignore_ascii_case("mermaid");
         let equation = ["math", "latex", "tex"].iter().any(|tag| language.eq_ignore_ascii_case(tag));
         let size_limit = if diagram { mermaid::MAX_SOURCE_BYTES } else { super::math::MAX_SOURCE_BYTES };
@@ -103,7 +104,18 @@ pub(super) fn prose(ui: &mut Ui, l: impl Labels, raw: &str, start: usize, refs: 
         crate::markdown::visit_tables(ui, raw, |ui, span, table| {
             let offset = start + span.start;
             if table {
-                crate::markdown::show(ui, &raw[span], offset, refs);
+                crate::markdown::show_with_cells(ui, &raw[span], offset, refs, |ui, cell, pos| {
+                    if *left == 0 || !cell.contains(['$', '\\']) {
+                        return false;
+                    }
+                    let spans = message_math::spans(cell, *left, pos, refs);
+                    if spans.is_empty() {
+                        return false;
+                    }
+                    *left -= spans.len();
+                    ui.vertical(|ui| render_math(ui, l, cell, pos, refs, &spans));
+                    true
+                });
             } else {
                 prose_part(ui, l, &raw[span], offset, refs, left);
             }
@@ -117,8 +129,11 @@ fn prose_part(ui: &mut Ui, l: impl Labels, raw: &str, start: usize, refs: &[Rang
     let text = without_line_ending(raw);
     let spans = if text.contains(['$', '\\']) { message_math::spans(text, *left, start, refs) } else { Vec::new() };
     *left -= spans.len();
+    render_math(ui, l, text, start, refs, &spans);
+}
+
+fn render_math(ui: &mut Ui, l: impl Labels, text: &str, start: usize, refs: &[Range<usize>], mut remaining: &[message_math::Span]) {
     let mut at = 0;
-    let mut remaining = spans.as_slice();
     loop {
         let count = remaining.iter().take_while(|s| !s.display).count();
         let (inline, rest) = remaining.split_at(count);

@@ -189,8 +189,8 @@ diff --git a/crates/engine/src/cmd/review.rs b/crates/engine/src/cmd/review.rs
 --- a/crates/engine/src/cmd/review.rs
 +++ b/crates/engine/src/cmd/review.rs
 @@ -22,6 +22,7 @@
- pub use comments::resolve_comment_target;
- pub use comments::{comment_list, comment_range_at_caret};
+ use changes::{list_changes, nav_change, resolve_all_then, resolve_sel_then, tracking_options};
+ pub use comments::{comment_list, comment_range_at_caret, discussion_root, resolve_comment_target};
  use comments::{comments_change, delete_comment, edit_comment, list_comments, nav_comment, new_comment, reply, resolve_comment};
 +pub use proofing::word_count_snapshot;
  use proofing::{all_issues, issue_at, next_issue, suggestions, thesaurus, word_count};

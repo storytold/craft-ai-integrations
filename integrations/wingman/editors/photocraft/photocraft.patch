@@ -3,7 +3,7 @@ diff --git a/apps/photocraft/src/main.rs b/apps/photocraft/src/main.rs
 +++ b/apps/photocraft/src/main.rs
 @@ -747,6 +747,9 @@
              // the first (R71); the app then runs on that context.
-             PhotocraftApp::setup_window(&cc.egui_ctx, Default::default(), decision, services::config_dir().as_deref());
+             PhotocraftApp::setup_window_with_preferences(&cc.egui_ctx, Default::default(), decision, services::config_dir().as_deref(), &interface);
              let mut app = PhotocraftApp::with_context(cc.egui_ctx.clone(), session, services);
 +            if let Some(dir) = services::config_dir() {
 +                photocraft_ui_egui::set_wingman_config_dir(dir);
@@ -506,8 +506,9 @@ diff --git a/crates/engine-core/src/cmd/table/model/layer_menu.rs b/crates/engin
 diff --git a/crates/engine-core/src/doc_state.rs b/crates/engine-core/src/doc_state.rs
 --- a/crates/engine-core/src/doc_state.rs
 +++ b/crates/engine-core/src/doc_state.rs
-@@ -1,9 +1,12 @@
- use super::{Arc, Document, History, LayerId, LayerTarget, channel_cmds, float_cmds, history_cmds, symmetry_cmds};
+@@ -1,10 +1,13 @@
+     pub shown: (Option<bool>, Option<bool>),
+ }
 +craft_ai_agents::wingman::bind!(photocraft_project);
  
  /// Per-document editing state. Plain data: the session holds each in a `Tracked`, whose revision moves with every
@@ -578,8 +579,8 @@ diff --git a/crates/engine-core/src/prefs.rs b/crates/engine-core/src/prefs.rs
      /// recent files themselves are kept and File > Open Recent still shows them.
      pub show_home_recent_files: bool,
 @@ -451,6 +452,7 @@
-             canvas_color: CanvasColor::Default,
-             canvas_custom_color: "#282828".into(),
+             artboards_canvas_color: CanvasColor::Default,
+             artboards_canvas_custom_color: "#282828".into(),
              show_canvas_dots: true,
 +            show_wingman_pane: false,
              show_home_recent_files: true,
@@ -695,8 +696,8 @@ diff --git a/crates/format/src/store.rs b/crates/format/src/store.rs
      // nesting and the items in one pass, then parses without that limit.
      let limits = manifest_limits(opts.max_manifest_bytes);
      let mut layers = Vec::new();
--    let mut m: Manifest = craft_pcraft_format::read_manifest_with(&raw, &limits, crate::migrate::STEPS, FORMAT_VERSION, |mut document| {
-+    let mut m: Manifest = craft_pcraft_format::read_manifest_with(&raw, &limits, crate::migrate::STEPS, reader_version(&raw)?, |mut document| {
+-    let mut m: Manifest = craft_pcraft_format::read_manifest_with(raw, &limits, crate::migrate::STEPS, FORMAT_VERSION, |mut document| {
++    let mut m: Manifest = craft_pcraft_format::read_manifest_with(raw, &limits, crate::migrate::STEPS, reader_version(raw)?, |mut document| {
          layers = take_array(&mut document, "/layers");
          Ok::<_, FormatError>(serde_json::from_value(document)?)
      })?;
@@ -779,22 +780,19 @@ diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
 diff --git a/crates/ui-egui/src/app/commands.rs b/crates/ui-egui/src/app/commands.rs
 --- a/crates/ui-egui/src/app/commands.rs
 +++ b/crates/ui-egui/src/app/commands.rs
-@@ -4,6 +4,13 @@
- };
+@@ -4,6 +4,10 @@
+ use photocraft_engine::{EngineError, Result as EngineResult};
  
  impl PhotocraftApp {
 +    fn uses_desktop_clipboard(&self) -> bool {
-+        if self.wingman_snippet.running {
-+            return false;
-+        }
-+        true
++        !self.wingman_snippet.running
 +    }
 +
      /// Run an engine command, reporting errors in the status bar.
      pub fn run(&mut self, id: &str, params: Value) -> Result<Value, String> {
-         let params = if id == "select.findLayers" { crate::layer_filter_ui::find::params_for_run(self, params) } else { params };
+         self.run_typed(id, params).map_err(|error| error.to_string())
 @@ -169,7 +176,7 @@
-             return Err(photocraft_engine::EngineError::NoDocument.to_string());
+             return Err(EngineError::NoDocument);
          }
          // The OS clipboard is read only on an explicit paste, never in the background (privacy, CPU).
 -        if matches!(id, "edit.paste" | "edit.pasteSpecial.pasteInPlace" | "file.newFromClipboard") {
@@ -843,7 +841,7 @@ diff --git a/crates/ui-egui/src/canvas/canvas_tool_menu.rs b/crates/ui-egui/src/
 --- a/crates/ui-egui/src/canvas/canvas_tool_menu.rs
 +++ b/crates/ui-egui/src/canvas/canvas_tool_menu.rs
 @@ -1429,9 +1429,21 @@
-     if !opened_here(app, menu) {
+     if !opened_here(app, menu) || !target_current(app, menu) {
          return false;
      }
 +    if command == WINGMAN_SELECTION {
@@ -910,16 +908,10 @@ diff --git a/crates/ui-egui/src/dialogs/export_dialog.rs b/crates/ui-egui/src/di
 -        "format" => v.as_str().is_some_and(|s| FORMATS.iter().any(|(k, _)| *k == s)),
 +        "format" => v.as_str().is_some_and(|s| export_formats().any(|id| id == s)),
          "quality" => num(1.0, 100.0),
-         "scale" => num(1.0, 1000.0),
-         "width" | "height" => num(1.0, MAX_PX),
-@@ -224,10 +222,13 @@
-     answered: Option<ExportPreview>,
- }
- 
--/// The export formats the dialog offers: the framework's list and JPEG XL, which has no quality.
-+/// The framework's standard formats and the additional encoders this build can use.
- fn dialog_formats() -> Vec<ExportFormat> {
-     let mut formats = ExportFormat::standard();
+         // Scale takes decimals up to 7500 % (#13738).
+         "scale" => num(1.0, EXPORT_MAX_SCALE),
+@@ -230,5 +228,8 @@
+         .collect();
      formats.push(ExportFormat::new("jxl", "JPEG XL").transparency(true));
 +    if export_formats().any(|id| id == "avif") {
 +        formats.push(ExportFormat::new("avif", "AVIF").transparency(true));
@@ -1024,8 +1016,8 @@ diff --git a/crates/ui-egui/src/panels/region_versions.rs b/crates/ui-egui/src/p
      let (gate, _) = crate::menus::menu_gate(app);
      let keys = (gate.modal, gate.recording_shortcut);
 +    let wingman = (crate::wingman::available(app), app.wingman_open);
-     let rows = craft::ui::menu::bar::is_open(app.ctx()).then(|| (app.commands_run, app.session.active().map(|st| st.revision)));
-     chrome(
+     let rows = craft::ui::menu::bar::is_open(app.ctx()).then(|| version(app, ()));
+     settings(
          app,
 @@ -133,6 +134,7 @@
              keys,
@@ -1102,9 +1094,9 @@ diff --git a/crates/ui-egui/src/prefs/prefs_ui/fields.rs b/crates/ui-egui/src/pr
      Some(match key {
          "appearanceMode" => "Appearance Mode",
 +        "showWingmanPane" => "Show Wingman pane",
+         "arrowKeysRotateBrushTip" => "Arrow Keys Rotate Brush Tip",
          "exrAcesCg" => "Open color-less EXR as ACEScg",
          "darkTheme" => "Dark Theme",
-         "lightTheme" => "Light Theme",
 diff --git a/crates/ui-egui/src/prefs/prefs_ui/tests.rs b/crates/ui-egui/src/prefs/prefs_ui/tests.rs
 --- a/crates/ui-egui/src/prefs/prefs_ui/tests.rs
 +++ b/crates/ui-egui/src/prefs/prefs_ui/tests.rs

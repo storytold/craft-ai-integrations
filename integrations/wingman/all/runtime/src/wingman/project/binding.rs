@@ -73,12 +73,10 @@ impl<S: Default> Wingman<S> {
         self.project_binding.stamp = Some(stamp);
         let value = if self.project_is_empty() { Value::Null } else { self.project_snapshot()? };
         let remote = if self.project_binding.delete_all { Value::Null } else { self.project_binding.saved(host, &key)? };
-        let merged = if self.project_binding.delete_all {
-            value.clone()
-        } else {
-            super::merge::reconcile(value.clone(), &remote, &self.project_binding.versions)?
-        };
-        let changed = (value != merged && !merged.is_null()).then(|| super::merge::read(&merged)).transpose()?;
+        let update =
+            if self.project_binding.delete_all { None } else { super::merge::merge_changes(&value, &remote, &self.project_binding.versions)? };
+        let merged = update.as_ref().unwrap_or(&value);
+        let changed = update.as_ref().filter(|v| **v != value).map(super::merge::read).transpose()?;
         let retained_deletion = changed.as_ref().is_some_and(|project| {
             project.archives.iter().any(|t| {
                 self.project_binding.versions.contains(&t.id)
@@ -86,18 +84,16 @@ impl<S: Default> Wingman<S> {
                     && self.archives.iter().all(|saved| saved.id.get() != Some(&t.id))
             })
         });
-        let versions = super::merge::versions(&merged)?;
+        let versions = super::merge::versions(merged)?;
         let adopted = if let Some(project) = &changed {
             (value["current"]["id"] == merged["current"]["id"] && value["current"] != merged["current"])
-                .then(|| project.current.clone().restore(&self.agents))
+                .then(|| project.current.clone().restore())
                 .transpose()?
         } else {
             None
         };
-        let archives = changed
-            .as_ref()
-            .map(|project| project.archives.iter().cloned().map(|t| t.restore(&self.agents)).collect::<Result<_, _>>())
-            .transpose()?;
+        let archives = changed.as_ref().map(|project| project.archives.iter().cloned().map(|t| t.restore()).collect::<Result<_, _>>()).transpose()?;
+        let merged = update.unwrap_or(value);
         if let Some(sidecar) = &mut self.project_binding.sidecar {
             if self.project_binding.delete_all {
                 sidecar.erase(merged)?;
@@ -112,7 +108,6 @@ impl<S: Default> Wingman<S> {
             self.close();
             self.composer = Default::default();
             self.composer.text = std::mem::take(&mut thread.draft);
-            self.bind_saved_profile(&mut thread);
             self.thread = thread;
         } else if let Some(project) = &changed {
             self.thread.id = std::cell::OnceCell::from(project.current.id.clone());
@@ -202,12 +197,9 @@ impl<S: Default> Wingman<S> {
             {
                 self.unsaved_projects.insert(key.clone(), previous);
             }
-            self.project_loaded = false;
             self.project_binding = Binding { key: key.clone(), ..Default::default() };
             if let Some(recovered) = key.as_ref().and_then(|key| self.unsaved_projects.remove(key)) {
-                let mut thread = recovered.thread;
-                self.bind_saved_profile(&mut thread);
-                self.thread = thread;
+                self.thread = recovered.thread;
                 self.archives = recovered.archives;
                 self.composer = recovered.composer;
                 self.project_binding = recovered.binding;
@@ -219,7 +211,6 @@ impl<S: Default> Wingman<S> {
                 {
                     self.project_binding.blocked = false;
                 }
-                self.project_loaded = true;
                 self.project_binding.stamp = None;
             } else if let Some(key) = &key {
                 let loaded = (|| {

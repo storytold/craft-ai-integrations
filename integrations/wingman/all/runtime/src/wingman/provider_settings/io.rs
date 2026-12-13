@@ -1,8 +1,8 @@
-#[cfg(target_arch = "wasm32")]
-use super::browser;
 #[cfg(not(target_arch = "wasm32"))]
 use super::EXAMPLE;
 use super::SETTINGS_LIMIT;
+#[cfg(target_arch = "wasm32")]
+use super::browser;
 use serde::de::DeserializeOwned;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{

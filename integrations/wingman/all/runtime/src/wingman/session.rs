@@ -122,7 +122,7 @@ impl<S: Default> Wingman<S> {
                     json!({"type":"object","properties":{"tab":{"type":"string","enum":tabs}},"required":["tab"],"additionalProperties":false}),
                     false,
                 );
-                schemas.push(tab.schema());
+                schemas.push(tab.into_schema());
                 t.native.insert(TAB.into(), false);
             }
             for tool in tools.into_iter().filter(|tool| (t.custom_menu || tool.section == t.section) && (!tool.writes || self.mode.writes())) {
@@ -137,7 +137,7 @@ impl<S: Default> Wingman<S> {
                     t.native.remove(VISUAL);
                     continue;
                 }
-                schemas.push(tool.schema());
+                schemas.push(tool.into_schema());
             }
             h.issued(&mut t.state, &t.native.keys().cloned().collect());
             if !t.custom_menu && h.supports_visual() && t.agent.supports_images {
@@ -148,7 +148,7 @@ impl<S: Default> Wingman<S> {
                         visual_schema(h),
                         false,
                     )
-                    .schema(),
+                    .into_schema(),
                 );
                 t.native.insert(VISUAL.into(), false);
             }

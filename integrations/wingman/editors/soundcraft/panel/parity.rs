@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::BTreeSet;
 
 #[test]
 fn mixer_tools_address_the_named_track_even_when_a_different_track_is_selected() {
@@ -26,11 +25,7 @@ fn mixer_tools_address_the_named_track_even_when_a_different_track_is_selected()
 fn command_index_matches_the_advertised_host_contract() {
     let host = SoundApp::new(soundcraft_engine::demo::demo_engine(), None, crate::Services::default());
     let tools = host.tools();
-    let names: BTreeSet<_> = tools.iter().map(Tool::name).collect();
-    assert_eq!(tools.len(), names.len(), "duplicate Wingman tool");
-    let index = include_str!("../docs/wingman-commands.md");
-    let documented: BTreeSet<_> = index.lines().filter_map(|line| line.strip_prefix("| `")?.split_once("` |").map(|(name, _)| name)).collect();
-    assert_eq!(names, documented, "update the command index with the editor contract");
+    Tool::check_index(&tools, include_str!("../docs/wingman-commands.md"), false).unwrap();
     for (name, writes) in [
         ("session_info", false),
         ("write_midi_phrase", true),

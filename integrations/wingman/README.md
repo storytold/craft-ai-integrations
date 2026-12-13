@@ -11,13 +11,14 @@ The editor’s optional Cargo include selects the local [permissions bridge](bri
 
 | Change | Location |
 | --- | --- |
+| Message blocks, math spans and context references | [craft-ai-transcript](../../crates/app/ai-transcript) |
 | Chat, providers, tools, rich text, and shared UI | [craft-wingman](all/runtime) |
 | Build integration used by all editors | [all/source](all/source) |
 | One editor’s tools, UI, native changes, and guide | [editors](editors)/<editor>/ |
 
-This directory is a standalone Cargo workspace. Developing Wingman here does not alter the parent AI workspace’s dependencies or lockfile. Run `cargo test --workspace --manifest-path integrations/wingman/Cargo.toml --locked` from the repository root.
+The panel and editor bridges build in this workspace. The UI-independent transcript parser belongs to the parent AI workspace. From the repository root, run `cargo test -p craft-ai-transcript --locked` and `cargo test --workspace --manifest-path integrations/wingman/Cargo.toml --locked`.
 
-For an offline source distribution, retain the complete sibling checkout, including `crates/app/ai-agents`. Cargo's vendoring of registry and Git packages does not copy these local path sources.
+For an offline source distribution, retain the complete sibling checkout, including `crates/app/ai-agents` and `crates/app/ai-transcript`. Cargo's vendoring of registry and Git packages does not copy these local path sources.
 
 Each editor has one patch under `editors/<app>/<app>.patch`. The builder applies only the current package’s changes to a mirror in Cargo’s build directory. The editor’s commands and undo stack still own the document. Independent edits stay in place; an ambiguous or missing edit target reports its file and hunk. See [verification](overlays) for historical and current-checkout checks.
 
@@ -26,6 +27,10 @@ the shared reader-budget validation where their native reader uses Serde JSON.
 New conversation state is stored separately in `<project filename>-wingman.json`
 beside the desktop project. These session files include a version, save timestamp,
 revision and portable thread snapshot; they never resume jobs or grant approvals.
+Version 3 omits agent settings, credentials and destination fingerprints. Opening
+a v1 or v2 thread ignores its old profile. Review the current destination before
+sending restored history. The conversation itself (including pasted text and tool
+receipts) may contain sensitive information.
 The first pane open imports an adjacent session or migrates legacy embedded chats,
 removing the embedded copy only after the sidecar is written. Untitled and browser
 projects can export/import session JSON through **Threads**. A small adjacent

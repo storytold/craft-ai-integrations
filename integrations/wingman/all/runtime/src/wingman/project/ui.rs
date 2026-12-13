@@ -33,7 +33,7 @@ impl<S: Default> Wingman<S> {
                             self.capture_current()
                         } else {
                             let thread = &self.archives[index - 1];
-                            SavedThread::capture_recovery(thread, &thread.draft, &self.agents)
+                            SavedThread::capture_recovery(thread, &thread.draft)
                         }
                     },
                 ) {
@@ -70,11 +70,11 @@ impl<S: Default> Wingman<S> {
                                 let snapshot = (|| {
                                     let project = Project {
                                         version: VERSION,
-                                        current: SavedThread::capture(&recovery.thread, &recovery.composer.text, &self.agents)?,
+                                        current: SavedThread::capture(&recovery.thread, &recovery.composer.text)?,
                                         archives: recovery
                                             .archives
                                             .iter()
-                                            .map(|t| SavedThread::capture(t, &t.draft, &self.agents))
+                                            .map(|t| SavedThread::capture(t, &t.draft))
                                             .collect::<Result<_, String>>()?,
                                     };
                                     let value = serde_json::to_value(project).map_err(|e| e.to_string())?;
@@ -104,10 +104,10 @@ impl<S: Default> Wingman<S> {
                                 },
                                 |index| {
                                     if index == 0 {
-                                        SavedThread::capture_recovery(&recovery.thread, &recovery.composer.text, &self.agents)
+                                        SavedThread::capture_recovery(&recovery.thread, &recovery.composer.text)
                                     } else {
                                         let thread = &recovery.archives[index - 1];
-                                        SavedThread::capture_recovery(thread, &thread.draft, &self.agents)
+                                        SavedThread::capture_recovery(thread, &thread.draft)
                                     }
                                 },
                             ) {

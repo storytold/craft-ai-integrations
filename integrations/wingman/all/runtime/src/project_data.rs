@@ -8,6 +8,16 @@ pub fn check_json(bytes: &[u8]) -> Result<(), String> {
 }
 
 pub const KEY: &str = "wingman.conversations";
+
+/// Keep legacy project metadata across undo/redo without modifying other extensions.
+/// The host owns copy-on-write and revision tracking; this only changes our key.
+pub fn set_extension<T>(extensions: &mut std::collections::BTreeMap<String, std::sync::Arc<T>>, value: &Option<std::sync::Arc<T>>) {
+    if let Some(data) = value {
+        extensions.insert(KEY.into(), data.clone());
+    } else {
+        extensions.remove(KEY);
+    }
+}
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 /// Move opaque uses of our reserved transport name aside without overwriting any value.

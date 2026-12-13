@@ -63,18 +63,37 @@ diff --git a/crates/engine/src/settings/schema.rs b/crates/engine/src/settings/s
              b("general.showEventIndicator", "Show Event Indicator", false),
              b("general.showToolTips", "Show Tool Tips", true),
              sub("general.showRichToolTips", "Show Rich Tool Tips", Kind::Bool, "general.showToolTips", false),
+diff --git a/crates/format/src/project_folder/editor.rs b/crates/format/src/project_folder/editor.rs
+--- a/crates/format/src/project_folder/editor.rs
++++ b/crates/format/src/project_folder/editor.rs
+@@ -689,6 +689,7 @@
+         narrations,
+         notes,
++        extensions,
+         saved_media_paths: _,
+     } = project;
+     Project {
+         name: name.clone(),
+@@ -704,6 +705,7 @@
+         source_graphics: source_graphics.clone(),
+         narrations: narrations.clone(),
+         notes: notes.clone(),
++        extensions: extensions.clone(),
+         saved_media_paths,
+     }
+ }
 diff --git a/crates/format/src/project_folder/mod.rs b/crates/format/src/project_folder/mod.rs
 --- a/crates/format/src/project_folder/mod.rs
 +++ b/crates/format/src/project_folder/mod.rs
 @@ -122,7 +122,7 @@
- /// makes of it (with its repairs, such as a raised `next_id`).
- fn decode_at(folder: &Path, mut records: ProjectRecords, destination: &Path) -> io::Result<(Vec<u8>, filmcraft_project::Project)> {
+ /// (with its migrations, and its repairs such as a raised `next_id`).
+ fn decode_at(folder: &Path, mut records: ProjectRecords, destination: &Path) -> io::Result<(Vec<u8>, Loaded)> {
      paths::rebase(&mut records, &folder.join(ROOT), destination)?;
--    let document = records.into_document().map_err(invalid)?;
-+    let document = crate::join_records(records).map_err(invalid)?;
-     let bytes = serde_json::to_vec(&document)?;
-     let project = crate::decode(&bytes).map_err(invalid)?.project;
-     Ok((bytes, project))
+-    let bytes = serde_json::to_vec(&records.into_document().map_err(invalid)?)?;
++    let bytes = serde_json::to_vec(&crate::join_records(records).map_err(invalid)?)?;
+     let loaded = crate::decode(&bytes).map_err(invalid)?;
+     Ok((bytes, loaded))
+ }
 @@ -148,7 +148,7 @@
      let mut records = {
          let bytes = read_regular_file_bounded(source, MAX_PROJECT_BYTES)?;
@@ -159,9 +178,9 @@ diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
          self.logic_background(ctx, now);
          self.logic_session_events();
 +        crate::wingman::follow_document(self);
+         self.logic_os_requests(ctx);
          self.advance_playback(ctx);
          // Help's example plays in its private monitor while that shows in Source.
-         if panels::script::with_example_monitor(self, |preview| preview.advance_source_playback(ctx)).is_none() {
 diff --git a/crates/ui-egui/src/app/frame.rs b/crates/ui-egui/src/app/frame.rs
 --- a/crates/ui-egui/src/app/frame.rs
 +++ b/crates/ui-egui/src/app/frame.rs

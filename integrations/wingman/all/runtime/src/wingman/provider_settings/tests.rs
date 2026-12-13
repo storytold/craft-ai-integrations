@@ -270,15 +270,15 @@ fn model_ref_and_alias_preferences_reach_separate_requests_for_the_same_model() 
 }
 
 #[test]
-fn protocol_changes_rebind_live_and_saved_destination_identity() {
-    use super::super::super::{AgentKey, project::Profile};
+fn protocol_changes_rebind_live_destination_identity() {
+    use super::super::super::AgentKey;
     let pane = super::super::super::Wingman::<()>::offline_test_fixture();
     let mut agent = pane.agents[0].clone();
     let live = AgentKey::from(&agent);
-    let saved = Profile::from(&agent);
+    assert!(live.matches(&agent));
     let old_route = agent.chat_url();
     agent.protocol = super::Protocol::Ollama;
     assert_ne!(agent.chat_url(), old_route);
+    assert!(!live.matches(&agent));
     assert!(AgentKey::from(&agent) != live);
-    assert_ne!(Profile::from(&agent), saved);
 }

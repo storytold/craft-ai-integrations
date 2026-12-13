@@ -14,7 +14,7 @@ pub mod math_preview;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
 pub mod mermaid;
-pub mod message_math;
+pub use craft_ai_transcript::message_math;
 mod message_view;
 mod panel;
 pub mod project;
@@ -22,15 +22,15 @@ pub use composer::{Completion, Composer};
 pub use display::dock_owns_focus;
 pub mod pixels;
 pub mod provider;
-mod references;
+use craft_ai_transcript::references;
 pub use references::{markdown_code_ranges, reference_tokens};
 mod session;
 pub mod snap;
-mod transcript;
+use craft_ai_transcript as transcript;
 
 mod suggestions;
 pub use provider::set_config_dir;
-use provider::{Agent, ToolCall};
+use provider::{Agent, AgentKey, ToolCall};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 pub use suggestions::Suggestions;
@@ -113,14 +113,6 @@ impl Approval {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct AgentKey(String, String, String, String, [u8; 32]);
-impl From<&Agent> for AgentKey {
-    fn from(a: &Agent) -> Self {
-        Self(a.name.clone(), a.provider.clone(), a.model.clone(), a.chat_url(), a.credential_identity)
-    }
-}
-
 #[derive(Default)]
 struct Thread {
     id: std::cell::OnceCell<String>,
@@ -132,8 +124,26 @@ struct Thread {
     earlier: VecDeque<Line>,
     title: String,
     draft: String,
-    owner: Option<AgentKey>,
-    profile: Option<project::Profile>,
+    destination: Destination,
+}
+
+/// Consent belongs to the live thread only, never to an imported document.
+#[derive(Default)]
+enum Destination {
+    #[default]
+    Fresh,
+    Unconfirmed,
+    Approved(AgentKey),
+}
+
+impl Destination {
+    fn allows(&self, agent: &Agent) -> bool {
+        match self {
+            Self::Fresh => true,
+            Self::Unconfirmed => false,
+            Self::Approved(key) => key.matches(agent),
+        }
+    }
 }
 struct Line {
     view: message_view::MessageView,
@@ -292,7 +302,6 @@ impl<S> Turn<S> {
 pub struct Wingman<S: Default = ()> {
     loaded: bool,
     offline_fixture: bool,
-    project_loaded: bool,
     project_binding: project::Binding,
     unsaved_projects: BTreeMap<String, project::Recovery>,
     project_paths: BTreeMap<String, project::Association>,
@@ -380,11 +389,6 @@ impl<S: Default> Wingman<S> {
             if self.thread.title.is_empty() {
                 self.thread.title = self.thread.draft.trim().lines().next().unwrap_or("Draft").chars().take(56).collect();
             }
-            self.thread.owner = self.thread.owner.take().or_else(|| self.agents.get(self.selected).map(AgentKey::from));
-            if self.thread.profile.is_none() {
-                self.thread.profile =
-                    self.agents.iter().find(|a| self.thread.owner.as_ref() == Some(&AgentKey::from(*a))).map(project::Profile::from);
-            }
             self.archives.push_front(std::mem::take(&mut self.thread));
         }
         self.thread = Thread::default();
@@ -395,30 +399,18 @@ impl<S: Default> Wingman<S> {
     fn restore_thread(&mut self, mut thread: Thread) {
         self.fresh();
         self.composer.text = std::mem::take(&mut thread.draft);
-        self.bind_saved_profile(&mut thread);
         self.thread = thread;
     }
     fn catalog(&mut self, agents: Vec<Agent>) {
         let old = self.agents.get(self.selected).map(AgentKey::from);
-        let i = old.as_ref().and_then(|k| agents.iter().position(|a| AgentKey::from(a) == *k)).unwrap_or(0);
-        if old != agents.get(i).map(AgentKey::from) && !(old.is_none() && self.project_loaded) {
-            self.fresh();
+        let matched = old.as_ref().and_then(|key| agents.iter().position(|agent| key.matches(agent)));
+        let i = matched.unwrap_or(0);
+        if matched.is_none() && (old.is_some() || !agents.is_empty()) {
+            self.close();
             self.mode = Mode::initial(agents.get(i));
         }
         self.agents = agents;
         self.selected = i;
-        if old.is_none() && self.project_loaded {
-            let mut thread = std::mem::take(&mut self.thread);
-            if thread.profile.is_none() {
-                self.mode = Mode::initial(self.agents.get(i));
-            }
-            self.bind_saved_profile(&mut thread);
-            self.thread = thread;
-            for thread in &mut self.archives {
-                thread.owner =
-                    thread.profile.as_ref().and_then(|p| self.agents.iter().find(|a| project::Profile::from(*a) == *p)).map(AgentKey::from);
-            }
-        }
     }
     fn ensure_catalog(&mut self) {
         if self.offline_fixture {

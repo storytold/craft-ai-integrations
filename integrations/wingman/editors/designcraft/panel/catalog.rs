@@ -172,18 +172,5 @@ fn wingman_index_matches_native_command_access() {
         }
     }
     let index = include_str!("../docs/wingman-commands.md");
-    let documented: BTreeSet<_> = index
-        .lines()
-        .filter_map(|line| {
-            let mut columns = line.strip_prefix("| ")?.strip_suffix(" |")?.split(" | ");
-            let access = columns.next()?;
-            if !matches!(access, "Read" | "Edit") {
-                return None;
-            }
-            let ids = columns.nth(1)?;
-            Some(ids.split(", ").map(move |id| (access, id.trim_matches('`'))))
-        })
-        .flatten()
-        .collect();
-    assert_eq!(expected, documented, "update documented native command IDs and access together");
+    craft_ai_agents::wingman::Tool::check_native_index(&expected, index).unwrap();
 }

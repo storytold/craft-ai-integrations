@@ -24,6 +24,41 @@ pub use settings::{Agent, load};
 pub use stream::{Reply, ToolCall};
 pub use transport::{Discovery, Event, Job, discover, start, summarize};
 
+/// Memory-only identity of the destination approved for a thread.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct AgentKey {
+    name: String,
+    provider: String,
+    model: String,
+    endpoint: String,
+    protocol: settings::Protocol,
+    account: [u8; 32],
+}
+
+impl From<&Agent> for AgentKey {
+    fn from(agent: &Agent) -> Self {
+        Self {
+            name: agent.name.clone(),
+            provider: agent.provider.clone(),
+            model: agent.model.clone(),
+            endpoint: agent.endpoint.clone(),
+            protocol: agent.protocol,
+            account: agent.credential_identity,
+        }
+    }
+}
+
+impl AgentKey {
+    pub(super) fn matches(&self, agent: &Agent) -> bool {
+        self.name == agent.name
+            && self.provider == agent.provider
+            && self.model == agent.model
+            && self.endpoint == agent.endpoint
+            && self.protocol == agent.protocol
+            && self.account == agent.credential_identity
+    }
+}
+
 pub(super) fn fixture_agent() -> Agent {
     settings::fixture_catalog(serde_json::json!({"language_models":{"openai_compatible":{"fixture":{
         "api_url":"http://127.0.0.1:9/v1","available_models":[{"name":"fixture"}]

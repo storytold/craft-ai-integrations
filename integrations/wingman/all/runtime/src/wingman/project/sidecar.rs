@@ -7,12 +7,12 @@ pub(super) const LIMIT: usize = super::MAX_BYTES + 4096;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Envelope {
+struct Envelope<T> {
     format: String,
     version: u32,
     revision: String,
     updated_at_unix_ms: String,
-    conversations: Value,
+    conversations: T,
 }
 
 pub(super) fn export(value: &Value) -> Result<String, String> {
@@ -21,13 +21,8 @@ pub(super) fn export(value: &Value) -> Result<String, String> {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_millis().to_string();
     #[cfg(target_arch = "wasm32")]
     let stamp = format!("{:.0}", js_sys::Date::now());
-    let envelope = Envelope {
-        format: "wingman.session".into(),
-        version: 1,
-        revision: super::merge::new_id(),
-        updated_at_unix_ms: stamp,
-        conversations: value.clone(),
-    };
+    let envelope =
+        Envelope { format: "wingman.session".into(), version: 1, revision: super::merge::new_id(), updated_at_unix_ms: stamp, conversations: value };
     let text = serde_json::to_string(&envelope).map_err(|e| e.to_string())?;
     if text.len() > LIMIT {
         return Err("The Wingman session exceeds its file size limit.".into());
@@ -41,7 +36,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Value, String> {
     }
     let value: Value = serde_json::from_slice(bytes).map_err(|e| format!("Cannot read the Wingman session: {e}"))?;
     let value = if value.get("format").is_some() {
-        let envelope: Envelope = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        let envelope: Envelope<Value> = serde_json::from_value(value).map_err(|e| e.to_string())?;
         if envelope.format != "wingman.session" || envelope.version != 1 {
             return Err("This Wingman session needs a newer or different reader; it was left unchanged.".into());
         }

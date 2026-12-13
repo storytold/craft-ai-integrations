@@ -49,15 +49,7 @@ impl Session {
         if !instance.ptr_eq(&Arc::downgrade(&self.project_instance)) || self.project.extensions.get(project::KEY) == value.as_ref() {
             return;
         }
-        let data = &mut Arc::make_mut(&mut self.project).extensions;
-        match value {
-            Some(value) => {
-                data.insert(project::KEY.into(), value.clone());
-            }
-            None => {
-                data.remove(project::KEY);
-            }
-        }
+        project::set_extension(&mut Arc::make_mut(&mut self.project).extensions, value);
     }
 }
 

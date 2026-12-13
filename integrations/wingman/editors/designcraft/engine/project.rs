@@ -12,15 +12,7 @@ impl DocState {
         if self.doc.extensions.get(project::KEY) == value.as_ref() {
             return;
         }
-        let data = &mut Arc::make_mut(&mut self.doc).extensions;
-        match value {
-            Some(value) => {
-                data.insert(project::KEY.into(), value.clone());
-            }
-            None => {
-                data.remove(project::KEY);
-            }
-        }
+        project::set_extension(&mut Arc::make_mut(&mut self.doc).extensions, value);
         if self.doc == self.saved_doc {
             self.doc = self.saved_doc.clone();
         }

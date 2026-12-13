@@ -65,12 +65,8 @@ impl<S: Default> Wingman<S> {
         if self.project_binding.key().is_some() {
             ui.weak(l.tr(app.project_storage_notice()));
         }
-        if self.turn.is_none()
-            && self.agents.get(self.selected).is_some_and(|a| self.thread.profile.as_ref().is_some_and(|p| *p != super::project::Profile::from(a)))
-        {
-            ui.label(l.tr(
-                "This saved chat has a different or unverified provider identity. Review the selected model and endpoint before sharing its history.",
-            ));
+        if self.turn.is_none() && self.agents.get(self.selected).is_some_and(|agent| !self.thread.destination.allows(agent)) {
+            ui.label(l.tr("Review the selected model and endpoint before sharing this conversation."));
             if ui.add_enabled(app.physical_input(), Button::new(l.tr("Allow selected model to receive this history"))).clicked() {
                 self.trust_selected_profile();
             }
@@ -182,7 +178,7 @@ impl<S: Default> Wingman<S> {
                 });
             }
             if let Some(t) = &mut self.turn {
-                let (thinking, answer) = super::display::assistant_parts(&t.thinking, &t.partial, false);
+                let (thinking, answer) = super::transcript::assistant_parts(&t.thinking, &t.partial, false);
                 if self.show_thinking && !thinking.is_empty() {
                     ui.strong(l.tr("Thinking"));
                     ui.push_id(t.live_views.thinking.id, |ui| message(ui, l, thinking, false, &[], &mut t.live_views.thinking, app));
@@ -207,9 +203,6 @@ impl<S: Default> Wingman<S> {
                         if ui.button(&thread.title).clicked() {
                             restore = Some(i);
                             ui.close();
-                        }
-                        if let Some(profile) = &thread.profile {
-                            ui.weak(&profile.name).on_hover_text(format!("{} · {}", profile.provider, profile.model));
                         }
                         if ui.small_button(l.tr("Delete")).on_hover_text(l.tr("Delete this conversation from the project")).clicked() {
                             remove = Some(i);
@@ -434,16 +427,15 @@ fn message<S: Default>(
 ) {
     let mut left = 32;
     let end = text.floor_char_boundary(text.len().min(32 * 1024));
-    super::transcript::render_parts(text, end, |language, start, value, rendered, closed| {
-        if start >= end {
-            return;
+    use super::transcript::Block;
+    super::transcript::render_parts(text, end, |part| match part {
+        Block::Code(fence) if fence.start < end => {
+            ui.push_id(fence.start, |ui| view.code_block(host, ui, l, fence, finished, &mut left));
         }
-        ui.push_id(start, |ui| match language {
-            Some(language) => {
-                view.code_block(host, ui, l, super::message_view::Fence { start, language, body: value, rendered, closed, finished }, &mut left)
-            }
-            None => super::message_view::prose(ui, l, &value[..value.len().min(end - start)], start, references, &mut left),
-        });
+        Block::Code(_) => {}
+        Block::Prose { start, text } => {
+            ui.push_id(start, |ui| super::message_view::prose(ui, l, text, start, references, &mut left));
+        }
     });
     if text.len() > end {
         ui.weak(l.tr("Preview limited to 32 KiB."));

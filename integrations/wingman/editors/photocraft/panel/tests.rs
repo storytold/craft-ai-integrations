@@ -2,6 +2,22 @@ use super::*;
 use craft_ai_agents::image;
 
 #[test]
+fn layer_pages_use_panel_order_and_cannot_target_a_second_document() {
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({"width":32,"height":24})).unwrap();
+    app.call("new_layer", &json!({"name":"Upper"})).unwrap();
+    let list = |params: Value| json!({"id":"layer.list","parameters":params});
+    let page = app.call("read_photo_command", &list(json!({"limit":1}))).unwrap();
+    assert_eq!(page["layers"][0]["name"], "Upper");
+    assert_eq!(page["next"], 1);
+    let tail = app.call("read_photo_command", &list(json!({"offset":1}))).unwrap();
+    assert_eq!(tail["next"], Value::Null);
+    assert!(app.call("read_photo_command", &list(json!({"document":0}))).is_err());
+    assert!(app.call("edit_photo_command", &list(json!({}))).is_err());
+    assert!(app.call("read_photo_command", &json!({"id":"filter.other.colorToAlpha","parameters":{}})).is_err());
+}
+
+#[test]
 fn home_chat_cannot_inspect_or_edit_the_image_behind_it() {
     let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
     app.run("file.new", json!({"width":32,"height":24})).unwrap();

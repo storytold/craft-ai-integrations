@@ -13,15 +13,7 @@ impl DocState {
         if self.inputs.doc.metadata.extensions.get(project::KEY) == value.as_ref() {
             return false;
         }
-        let data = &mut Arc::make_mut(&mut self.inputs.doc).metadata.extensions;
-        match value {
-            Some(value) => {
-                data.insert(project::KEY.into(), value.clone());
-            }
-            None => {
-                data.remove(project::KEY);
-            }
-        }
+        project::set_extension(&mut Arc::make_mut(&mut self.inputs.doc).metadata.extensions, value);
         true
     }
 }

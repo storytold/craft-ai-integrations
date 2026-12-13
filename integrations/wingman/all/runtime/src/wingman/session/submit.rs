@@ -1,5 +1,5 @@
 use super::{AgentKey, Approval, Context, Host, Mode, Turn, Value, WIRE_LIMIT, Wingman, json, provider, sections};
-use crate::wingman::project::Profile;
+use crate::wingman::Destination;
 
 impl<S: Default> Turn<S> {
     pub(super) fn new(
@@ -123,14 +123,8 @@ impl<S: Default> Wingman<S> {
             return Err("Unknown command. Use /help.".into());
         }
         let agent = self.agents.get(self.selected).ok_or("Choose an agent or open wingman.json to configure one.")?.clone();
-        if self.thread.profile.as_ref().is_some_and(|profile| *profile != Profile::from(&agent)) {
-            return Err(
-                "This conversation belongs to a different model profile. Configure that profile or start a new chat before sending to another model."
-                    .into(),
-            );
-        }
-        if self.thread.owner.as_ref().is_some_and(|k| k != &AgentKey::from(&agent)) {
-            return Err("Start a new chat before changing providers.".into());
+        if !self.thread.destination.allows(&agent) {
+            return Err("Confirm the selected model before sending this conversation.".into());
         }
         let context = host.attachments(&text)?;
         let content = if context.is_empty() {
@@ -144,8 +138,7 @@ impl<S: Default> Wingman<S> {
         let manual = text == "/compact";
         let mut turn = Turn::new(host, agent, self.mode, self.approval, content, manual)?;
         self.request(&mut turn, host, ctx)?;
-        self.thread.owner = Some(AgentKey::from(&turn.agent));
-        self.thread.profile = Some(Profile::from(&turn.agent));
+        self.thread.destination = Destination::Approved(AgentKey::from(&turn.agent));
         if self.thread.title.is_empty() {
             self.thread.title = text.lines().next().unwrap_or("Chat").chars().take(56).collect();
         }

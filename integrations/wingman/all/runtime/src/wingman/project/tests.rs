@@ -57,7 +57,7 @@ fn project_round_trip_keeps_all_threads_drafts_and_earlier_transcript_without_pe
     pane.agents[0].credential_identity = [73; 32];
     for n in 0..12 {
         pane.thread.title = format!("Thread {n}");
-        pane.thread.owner = Some(AgentKey::from(&pane.agents[0]));
+        pane.thread.destination = Destination::Approved(AgentKey::from(&pane.agents[0]));
         for line in 0..170 {
             pane.thread.line("You", format!("Message {line}"));
         }
@@ -95,14 +95,14 @@ fn invalid_or_future_history_cannot_replace_a_live_conversation() {
 #[test]
 fn an_unavailable_saved_model_cannot_silently_send_history_to_another_profile() {
     let mut pane = Wingman::<()>::offline_test_fixture();
-    pane.thread.profile = Some(Profile::from(&pane.agents[0]));
+    pane.thread.destination = Destination::Approved(AgentKey::from(&pane.agents[0]));
     pane.thread.line("You", "Original model's conversation");
     let data = pane.project_snapshot().unwrap();
     let mut reopened = Wingman::<()>::offline_test_fixture();
     reopened.agents[0].name = "Different model".into();
     reopened.restore_project(&data).unwrap();
     reopened.composer.text = "Continue".into();
-    assert!(reopened.submit(&Projects::default(), &egui::Context::default()).unwrap_err().contains("different model profile"));
+    assert!(reopened.submit(&Projects::default(), &egui::Context::default()).unwrap_err().contains("Confirm the selected model"));
     assert!(reopened.turn.is_none());
     assert_eq!(reopened.composer.text, "Continue");
 }
@@ -110,7 +110,7 @@ fn an_unavailable_saved_model_cannot_silently_send_history_to_another_profile() 
 #[test]
 fn restored_history_cannot_follow_a_changed_destination_or_account_without_confirmation() {
     let mut original = Wingman::<()>::offline_test_fixture();
-    original.thread.profile = Some(Profile::from(&original.agents[0]));
+    original.thread.destination = Destination::Approved(AgentKey::from(&original.agents[0]));
     original.thread.line("You", "Private document conversation");
     let data = original.project_snapshot().unwrap();
     for changed_destination in 0..2 {
@@ -122,21 +122,73 @@ fn restored_history_cannot_follow_a_changed_destination_or_account_without_confi
         }
         pane.restore_project(&data).unwrap();
         pane.composer.text = "Continue".into();
-        assert!(pane.submit(&Projects::default(), &egui::Context::default()).unwrap_err().contains("different model profile"));
+        assert!(pane.submit(&Projects::default(), &egui::Context::default()).unwrap_err().contains("Confirm the selected model"));
         assert!(pane.turn.is_none());
         pane.trust_selected_profile();
-        assert_eq!(pane.thread.profile, Some(Profile::from(&pane.agents[0])));
+        assert!(pane.thread.destination.allows(&pane.agents[0]));
         assert!(pane.approval == Approval::Ask);
         assert!(pane.submit(&Projects::default(), &egui::Context::default()).unwrap_err().contains("requires the Responses API"));
     }
     let mut unchanged = Wingman::<()>::offline_test_fixture();
     unchanged.restore_project(&data).unwrap();
-    assert_eq!(unchanged.thread.profile, Some(Profile::from(&unchanged.agents[0])));
-    let mut legacy = data;
-    legacy["current"]["profile"].as_object_mut().unwrap().remove("identity");
-    unchanged.restore_project(&legacy).unwrap();
-    unchanged.composer.text = "Continue".into();
-    assert!(unchanged.submit(&Projects::default(), &egui::Context::default()).unwrap_err().contains("different model profile"));
+    assert!(!unchanged.thread.destination.allows(&unchanged.agents[0]));
+}
+
+#[test]
+fn concurrent_import_retains_receipts_but_not_provider_envelopes() {
+    let pane = Wingman::<()>::offline_test_fixture();
+    let local = pane.project_snapshot().unwrap();
+    let mut remote = local.clone();
+    remote["version"] = json!(2);
+    remote["current"]["id"] = json!("other-window");
+    remote["current"]["profile"] = json!({"provider":"old","model":"old"});
+    remote["current"]["history"] = json!([[
+        {"role":"assistant","content":"answer","api_key":"private","model":"old","headers":{"Authorization":"hidden"},
+         "tool_calls":[{"id":"call","function":{"name":"inspect","arguments":"{}"},"provider_options":{"key":"hidden"}}]},
+        {"role":"tool","tool_call_id":"call","content":"done","endpoint":"hidden"}
+    ]]);
+    let merged = merge::reconcile(local, &remote, &merge::Versions::default()).unwrap();
+    let incoming = &merged["archives"][0];
+    assert!(incoming.get("profile").is_none());
+    assert_eq!(
+        incoming["history"],
+        json!([[
+            {"role":"assistant","content":"answer","tool_calls":[{"id":"call","type":"function","function":{"name":"inspect","arguments":"{}"}}]},
+            {"role":"tool","tool_call_id":"call","content":"done"}
+        ]])
+    );
+}
+
+#[test]
+fn legacy_profiles_are_ignored_even_offline_and_never_written_back() {
+    let mut pane = Wingman::<()>::offline_test_fixture();
+    pane.thread.line("You", "Archived conversation");
+    pane.fresh();
+    pane.thread.line("Assistant", "Current answer");
+    pane.composer.text = "A local draft".into();
+    let expected = pane.project_snapshot().unwrap();
+    let agent = pane.agents[0].clone();
+    pane.catalog(Vec::new());
+    for version in [1, 2] {
+        let mut legacy = expected.clone();
+        legacy["version"] = json!(version);
+        let profile = json!({"name":"past","provider":"old","model":"old-model","identity":vec![7;32]});
+        legacy["current"]["profile"] = profile.clone();
+        legacy["archives"][0]["profile"] = profile;
+        pane.restore_project(&legacy).unwrap();
+        assert_eq!(pane.project_snapshot().unwrap(), expected);
+        for thread in [&expected["current"], &expected["archives"][0]] {
+            assert!(thread.get("profile").is_none());
+        }
+    }
+    pane.catalog(vec![agent]);
+    assert_eq!(pane.composer.text, "A local draft");
+    assert!(!pane.thread.destination.allows(&pane.agents[0]));
+    pane.trust_selected_profile();
+    assert_eq!(pane.project_snapshot().unwrap(), expected);
+    let archived = pane.archives.remove(0).unwrap();
+    pane.restore_thread(archived);
+    assert!(!pane.thread.destination.allows(&pane.agents[0]));
 }
 
 #[test]
@@ -261,7 +313,7 @@ fn legacy_projects_gain_stable_identities_and_future_readers_are_guarded() {
     let first = pane.project_snapshot().unwrap();
     pane.restore_project(&value).unwrap();
     assert_eq!(pane.project_snapshot().unwrap(), first);
-    assert_eq!(first["version"], 2);
+    assert_eq!(first["version"], VERSION);
 }
 
 #[test]
@@ -272,7 +324,7 @@ fn failed_project_saves_remain_isolated_and_recover_on_return() {
     other_agent.name = "Project B model".into();
     pane.agents.push(other_agent);
     pane.sync_project(&mut host);
-    pane.thread.profile = Some(Profile::from(&pane.agents[0]));
+    pane.thread.destination = Destination::Approved(AgentKey::from(&pane.agents[0]));
     pane.thread.line("You", "Unsaved A");
     pane.composer.text = "Draft A".into();
     pane.sync_project(&mut host);
@@ -288,8 +340,9 @@ fn failed_project_saves_remain_isolated_and_recover_on_return() {
     pane.sync_project(&mut host);
     assert_eq!(pane.thread.log[0].text, "Unsaved A");
     assert_eq!(pane.composer.text, "Draft A");
-    assert_eq!(pane.selected, 0);
-    assert!(pane.thread.owner == Some(AgentKey::from(&pane.agents[0])));
+    assert_eq!(pane.selected, 1);
+    assert!(!pane.thread.destination.allows(&pane.agents[1]));
+    assert!(pane.thread.destination.allows(&pane.agents[0]));
     assert!(pane.project_binding.failure.is_none() && pane.unsaved_projects.is_empty());
     assert_eq!(host.data["B"]["current"]["transcript"][0]["text"], "Saved B");
     assert_eq!(host.data["A"]["current"]["draft"], "Draft A");

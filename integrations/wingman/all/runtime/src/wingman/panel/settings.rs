@@ -26,7 +26,7 @@ impl<S: Default> Wingman<S> {
                 })
                 .labelled_by(label.id);
                 if index != self.selected {
-                    self.fresh();
+                    self.close();
                     self.selected = index;
                     self.mode = Mode::initial(self.agents.get(index));
                 }

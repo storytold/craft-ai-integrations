@@ -2,7 +2,7 @@
 
 Each editor has [one patch bearing its name](../editors/), next to its panel, command bindings and guides. The host crate embeds it so vendored builds do not reach outside the package. The source projector applies only the changes for the package being compiled. Cargo uses the app's actual manifests and lockfile. Normal builds need neither Git nor Python for projection.
 
-[`apps.json`](apps.json) records the immutable upstream commit (`base`), original integrated commit in the corresponding CommanderTurtle app fork (`feature`), and SHA-256 of each editor's patch. From this directory, verify the captures with Git and Python 3:
+[`apps.json`](apps.json) records the immutable upstream commit (`base`), original integrated commit in the corresponding CommanderTurtle app fork (`feature`), and SHA-256 of each editor's patch. From this directory, verify the captures and check that SoundCraft’s session format uses the host’s craft-libs revision with Git and Python 3.11+:
 
 ```sh
 python -I capture.py /path/to/parent/of/the/eight/app/repos

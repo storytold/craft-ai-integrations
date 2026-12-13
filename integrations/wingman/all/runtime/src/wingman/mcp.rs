@@ -7,7 +7,7 @@ use super::provider;
 use crate::Labels;
 use reqwest::header::{HeaderName, HeaderValue};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::Arc,
@@ -316,7 +316,8 @@ impl Hub {
             };
             for e in live.catalog.entries() {
                 let name = e.wire_name();
-                let s = json!({"type":"function","function":{"name":name,"description":format!("External tool {}. {}",e.label(),e.description),"parameters":e.schema}});
+                let description = format!("External tool {}. {}", e.label(), e.description);
+                let s = super::tool::function_schema(name.clone(), description, e.schema.clone());
                 size += s.to_string().len();
                 if size > 128 * 1024 || offered.len() >= 64 {
                     return Err("Too many MCP tools for this turn; disconnect a server or narrow allowed_tools.".into());
@@ -350,6 +351,7 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn endpoint_labels_do_not_disclose_credentials_or_query_tokens() {
