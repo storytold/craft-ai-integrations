@@ -1,0 +1,26 @@
+[package]
+name = "craft-scraft-format"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/storytold/craft-libs"
+description = "SoundCraft session format with editable Muz clip source"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "33da5638d0064983fb747f023e9b7e7e5aec3ada", features = ["lossless-encode", "peaks", "serde"] }
+craft-midi = { git = "https://github.com/storytold/craft-libs", rev = "33da5638d0064983fb747f023e9b7e7e5aec3ada", features = ["serde"] }
+craft-time = { git = "https://github.com/storytold/craft-libs", rev = "33da5638d0064983fb747f023e9b7e7e5aec3ada" }
+craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "33da5638d0064983fb747f023e9b7e7e5aec3ada" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+thiserror = "2"
+
+[dev-dependencies]
+craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "33da5638d0064983fb747f023e9b7e7e5aec3ada", features = ["decode", "serde"] }
+craft-testkit = { git = "https://github.com/storytold/craft-libs", rev = "33da5638d0064983fb747f023e9b7e7e5aec3ada" }
+proptest = "1"

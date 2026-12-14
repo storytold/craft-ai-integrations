@@ -1,0 +1,480 @@
+diff --git a/crates/engine/src/cmd/animation.rs b/crates/engine/src/cmd/animation.rs
+--- a/crates/engine/src/cmd/animation.rs
++++ b/crates/engine/src/cmd/animation.rs
+@@ -37,7 +37,7 @@
+             "Timing",
+             ["Animations", "Timing"],
+             None,
+-            "{index? (else selected shapes), start?: onClick|withPrevious|afterPrevious, duration?: ms, delay?: ms, repeat?: n, rewind?: bool, trigger?: shape id | null, smoothStart?: number (0–1), smoothEnd?: number (0–1), bounceEnd?: number (0–1)}",
++            "{index? (else selected shapes), start?: onClick|withPrevious|afterPrevious, duration?: ms, delay?: ms, repeat?: n, rewind?: bool, trigger?: shape id|null, smoothStart?: number (0–1), smoothEnd?: number (0–1), bounceEnd?: number (0–1)}",
+             has_slide,
+             timing
+         ),
+@@ -403,7 +403,15 @@
+     let delay = p.get("delay").and_then(Value::as_u64).map(|v| v.min(600_000) as u32);
+     let repeat = p.get("repeat").and_then(Value::as_u64).map(|v| v.min(u32::MAX as u64) as u32);
+     let rewind = bool_param(p, "rewind");
+-    let trigger = p.get("trigger").map(|v| v.as_u64().and_then(|x| u32::try_from(x).ok()).map(deckcraft_model::ShapeId));
++    let trigger = match p.get("trigger") {
++        None => None,
++        Some(Value::Null) => Some(None),
++        Some(v) => {
++            let id =
++                v.as_u64().and_then(|x| u32::try_from(x).ok()).ok_or_else(|| bad("animation.timing", "expected a shape ID or null for trigger"))?;
++            Some(Some(deckcraft_model::ShapeId(id)))
++        }
++    };
+     let smooth_start = easing_fraction(p, "smoothStart", "animation.timing")?;
+     let smooth_end = easing_fraction(p, "smoothEnd", "animation.timing")?;
+     let bounce_end = easing_fraction(p, "bounceEnd", "animation.timing")?;
+@@ -744,6 +752,20 @@
+     }
+ 
+     #[test]
++    fn trigger_is_cleared_only_by_explicit_null() {
++        let (mut s, [a, b, _, _]) = setup_triggers();
++        s.execute("animation.add", &json!({"effect":"fade","ids":[a]})).unwrap();
++        s.execute("animation.timing", &json!({"index":0,"trigger":b})).unwrap();
++        for invalid in [json!(true), json!(-1), json!(4294967296_u64)] {
++            assert!(s.execute("animation.timing", &json!({"index":0,"trigger":invalid})).is_err());
++        }
++        s.execute("animation.timing", &json!({"index":0,"rewind":true})).unwrap();
++        assert_eq!(triggers(&s), vec![Some(deckcraft_model::ShapeId(b as u32))]);
++        s.execute("animation.timing", &json!({"index":0,"trigger":null})).unwrap();
++        assert_eq!(triggers(&s), vec![None]);
++    }
++
++    #[test]
+     fn deleting_a_trigger_shape_clears_the_trigger() {
+         let (mut s, [a, b, c, d]) = setup_triggers();
+         let id = |v: u64| Some(deckcraft_model::ShapeId(v as u32));
+diff --git a/crates/engine/src/cmd/edit.rs b/crates/engine/src/cmd/edit.rs
+--- a/crates/engine/src/cmd/edit.rs
++++ b/crates/engine/src/cmd/edit.rs
+@@ -53,6 +53,7 @@
+     let Some(e) = from.pop() else { return ok() };
+     to.push(HistoryEntry { label: e.label.clone(), doc: st.doc.clone(), selection: st.selection.clone(), vertex_kind });
+     st.doc = e.doc;
++    st.preserve_project_chats();
+     st.selection = e.selection;
+     st.interaction = None;
+     // A later shape can get an undone copy's id: Duplicate starts over with the usual offset.
+diff --git a/crates/engine/src/cmd/transition.rs b/crates/engine/src/cmd/transition.rs
+--- a/crates/engine/src/cmd/transition.rs
++++ b/crates/engine/src/cmd/transition.rs
+@@ -26,7 +26,7 @@
+             "Timing",
+             ["Transitions", "Timing"],
+             None,
+-            "{duration?: ms, onClick?: bool, after?: ms | null, index?}",
++            "{duration?: ms, onClick?: bool, after?: ms|null, index?}",
+             has_slide,
+             timing
+         ),
+diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
+--- a/crates/engine/src/lib.rs
++++ b/crates/engine/src/lib.rs
+@@ -7,6 +7,7 @@
+ #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+ #![forbid(unsafe_code)]
+ 
++craft_ai_agents::wingman::bind!(deckcraft_project);
+ pub mod cmd;
+ pub mod compare;
+ pub mod connect;
+@@ -215,6 +216,8 @@
+ 
+ #[derive(Clone, Debug)]
+ pub struct DocState {
++    project_chats: Option<Option<Arc<Value>>>,
++    project_meta_revision: Option<(u64, u64)>,
+     pub doc: Arc<Presentation>,
+     pub selection: Selection,
+     pub history: History,
+@@ -258,6 +261,8 @@
+     pub fn new(doc: Presentation, path: Option<String>, title: String) -> Self {
+         let doc = Arc::new(doc);
+         DocState {
++            project_chats: None,
++            project_meta_revision: None,
+             saved_doc: doc.clone(),
+             doc,
+             selection: Selection::default(),
+diff --git a/crates/model/src/defaults.rs b/crates/model/src/defaults.rs
+--- a/crates/model/src/defaults.rs
++++ b/crates/model/src/defaults.rs
+@@ -496,6 +496,7 @@
+     let (master, next) = build_master(size, theme, 1);
+     let first_layout = master.layouts.first().map(|l| l.id).unwrap_or_default();
+     let mut p = Presentation {
++        extensions: Default::default(),
+         slide_size: size,
+         notes_size: Size::new(540.0, 720.0),
+         slides: vec![],
+diff --git a/crates/model/src/lib.rs b/crates/model/src/lib.rs
+--- a/crates/model/src/lib.rs
++++ b/crates/model/src/lib.rs
+@@ -986,6 +986,8 @@
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ #[serde(default, rename_all = "camelCase")]
+ pub struct Presentation {
++    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
++    pub extensions: std::collections::BTreeMap<String, Arc<serde_json::Value>>,
+     /// Slide size in points (default 16:9, 960 × 540). Read leniently: a missing, null or
+     /// non-numeric side becomes NaN for `deckcraft_format::repair` to replace, instead of the
+     /// whole file failing to open.
+diff --git a/crates/pptx/src/convert.rs b/crates/pptx/src/convert.rs
+--- a/crates/pptx/src/convert.rs
++++ b/crates/pptx/src/convert.rs
+@@ -2250,6 +2250,7 @@
+         header_footer.date_format = infer_date_format(&slides);
+     }
+     deckcraft_model::Presentation {
++        extensions: Default::default(),
+         slide_size: p.slide_size,
+         notes_size: p.notes_size,
+         slides,
+diff --git a/crates/pptx/src/lib.rs b/crates/pptx/src/lib.rs
+--- a/crates/pptx/src/lib.rs
++++ b/crates/pptx/src/lib.rs
+@@ -9,6 +9,7 @@
+ 
+ mod cfb;
+ mod convert;
++craft_ai_agents::wingman::bind!(deckcraft_pptx_project_data);
+ mod xml;
+ 
+ pub use craft_pptx::MAX_TAG_BYTES;
+@@ -647,6 +648,7 @@
+ pub fn import(bytes: &[u8]) -> Result<Presentation, PptxError> {
+     preflight_slides(bytes)?;
+     let mut pres = craft_pptx::import(bytes, &DeckDefaults).map(convert::pres_from_craft)?;
++    project_data::read(&mut pres)?;
+     post_import_timing(bytes, &mut pres);
+     Ok(pres)
+ }
+@@ -666,6 +668,7 @@
+     let (p, lost, warnings) = craft_pptx::import_report(bytes, &DeckDefaults)?;
+     missing.extend(lost);
+     let mut pres = convert::pres_from_craft(p);
++    project_data::read(&mut pres)?;
+     post_import_timing(bytes, &mut pres);
+     Ok((pres, missing, warnings))
+ }
+@@ -676,6 +679,7 @@
+ pub fn import_with_chart_budget(bytes: &[u8], points: usize) -> Result<Presentation, PptxError> {
+     preflight_slides(bytes)?;
+     let mut pres = craft_pptx::import_with_chart_budget(bytes, &DeckDefaults, points).map(convert::pres_from_craft)?;
++    project_data::read(&mut pres)?;
+     post_import_timing(bytes, &mut pres);
+     Ok(pres)
+ }
+@@ -1028,7 +1032,9 @@
+ /// Write a `.pptx` package.
+ pub fn export(p: &Presentation) -> Result<Vec<u8>, PptxError> {
+     check_table_caps(p)?;
+-    let bytes = craft_pptx::export(&convert::pres_to_craft(p), &DeckDefaults)?;
++    let mut model = convert::pres_to_craft(p);
++    project_data::write(p, &mut model)?;
++    let bytes = craft_pptx::export(&model, &DeckDefaults)?;
+     patch_exported_slides(p, bytes)
+ }
+ 
+@@ -1037,7 +1043,9 @@
+ pub fn export_as(p: &Presentation, ext: &str) -> Result<Vec<u8>, PptxError> {
+     check_table_caps(p)?;
+     let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+-    let bytes = craft_pptx::export_as(&convert::pres_to_craft(p), &DeckDefaults, &ext)?;
++    let mut model = convert::pres_to_craft(p);
++    project_data::write(p, &mut model)?;
++    let bytes = craft_pptx::export_as(&model, &DeckDefaults, &ext)?;
+     patch_exported_slides(p, bytes)
+ }
+ 
+diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
+--- a/crates/ui-egui/src/app.rs
++++ b/crates/ui-egui/src/app.rs
+@@ -114,6 +114,7 @@
+                 &options.probe,
+             );
+             if let Some(dir) = resolved.dir {
++                craft_ai_agents::wingman::set_config_dir(dir.clone());
+                 options.location = craft::settings::Location::Dir(dir.clone());
+                 options.legacy = crate::settings::legacy(&dir);
+             } else {
+@@ -139,6 +140,10 @@
+         // PLAN: assumed OpeningJobs::new(Arc<dyn Jobs>, Wake) -> OpeningJobs (shell-w3)
+         let opening_jobs = crate::opening::OpeningJobs::new(host.jobs_shared().clone(), wake);
+         let mut app = Self {
++            wingman: Default::default(),
++            wingman_open: false,
++            wingman_picture: Default::default(),
++            wingman_pick: None,
+             host,
+             control,
+             control_roots: None,
+@@ -399,6 +404,7 @@
+             #[cfg(not(target_arch = "wasm32"))]
+             updates_ui::tick(self, ctx);
+             self.take_file_answers();
++            self.take_wingman_picture();
+         }
+         // AutoRecover writes the app's own folder, also while an agent's input is handled.
+         deckcraft_engine::file_access::unconfined(|| self.autosave_if_due(ctx));
+@@ -453,6 +459,11 @@
+         };
+         let page_scope = if show_page { show::SHOW_SCOPE } else { craft::menu::ribbon::BackstageCommands::SCOPE };
+         let editor = !show_page && self.backstage.is_none() && self.session.active().is_some();
++        self.sync_wingman_project();
++        if self.wingman_open && (!self.ui.show_wingman || show_page || self.session.active().is_none()) {
++            self.wingman.close();
++            self.wingman_open = false;
++        }
+         AppShell::new(WindowKey::main())
+             .title_bar(|_| None, |ui, cx, app| ribbon::title_bar(app, ui, cx))
+             .top(Slot::new("ribbon").label("Ribbon").visible(editor).size(SlotSize::Content), |_| None, |ui, _, app| ribbon::show(app, ui))
+@@ -473,6 +484,7 @@
+             .page_kind(page_kind)
+             .body(|ui, _, app| {
+                 if app.session.active().is_some() {
++                    app.wingman_pane(ui);
+                     match app.ui.view {
+                         ViewMode::Sorter => sorter::show(app, ui),
+                         ViewMode::NotesPage => sorter::notes_page(app, ui),
+diff --git a/crates/ui-egui/src/dialogs/preferences.rs b/crates/ui-egui/src/dialogs/preferences.rs
+--- a/crates/ui-egui/src/dialogs/preferences.rs
++++ b/crates/ui-egui/src/dialogs/preferences.rs
+@@ -13,6 +13,7 @@
+     Closed, GroupSpec, PageSpec, PrefValue, PreferencesDraft, PreferencesLayout, PreferencesMode, PreferencesModel, PreferencesState,
+     PreferencesWindow, RowKind, RowSpec,
+ };
++use craft::ui::runtime::env::UnitKind;
+ use craft::ui::table::Table;
+ use craft::ui::text::TextField;
+ use deckcraft_geom::Unit;
+@@ -28,6 +29,7 @@
+ #[serde(rename_all = "camelCase")]
+ pub(crate) struct PrefDraft {
+     dark: bool,
++    wingman: bool,
+     ui_scale: f64,
+     /// The unit shared with the automation preferences writer.
+     pub(crate) units: Unit,
+@@ -82,6 +84,7 @@
+     let prefs = &app.session.prefs;
+     PrefDraft {
+         dark: app.ui.brightness == Brightness::Dark,
++        wingman: app.ui.show_wingman,
+         ui_scale: f64::from(app.ui.ui_scale),
+         units: prefs.units,
+         smart_guides: prefs.smart_guides,
+@@ -102,6 +105,9 @@
+ 
+ /// Applies the shared preferences value; persistence belongs to the shell's settings store.
+ pub(crate) fn write(app: &mut SlideApp, draft: &PrefDraft) {
++    {
++        app.ui.show_wingman = draft.wingman;
++    }
+     if draft.dark != (app.ui.brightness == Brightness::Dark)
+         && let Err(error) = app.run("view.dark", json!({ "on": draft.dark }))
+     {
+@@ -265,7 +271,8 @@
+     draft: PrefDraft,
+     saved: PrefDraft,
+     applied: Option<PrefDraft>,
+-    scale_shown: f64,
++    // The control edits whole percentages, while settings and automation keep the scale ratio.
++    scale_percent: f64,
+     autocorrect: Option<AutoCorrectForm>,
+     actions: Vec<Value>,
+     /// The AI Integrations page, where agents may use the window.
+@@ -285,6 +292,7 @@
+             Some(tl!("General")),
+             vec![
+                 RowSpec::new("dark", tl!("Dark appearance"), RowKind::Bool(d.dark)),
++                RowSpec::new("wingman", tl!("Show Wingman pane"), RowKind::Bool(d.wingman)),
+                 RowSpec::new("uiScale", tl!("Interface size"), RowKind::Custom),
+                 RowSpec::new("language", tl!("Interface language"), RowKind::choice(language, languages)),
+                 RowSpec::new(
+@@ -333,21 +341,24 @@
+             _ => return,
+         };
+         if set_serde_field(&mut self.draft, key, json).is_ok() && key == "uiScale" {
+-            self.scale_shown = self.draft.ui_scale;
++            self.scale_percent = self.draft.ui_scale * 100.0;
+         }
+     }
+ 
+     fn custom_row(&mut self, ui: &mut Ui, key: &str) -> bool {
+         match key {
+             "uiScale" => {
+-                let response = SliderField::new(tl!("Interface size"), Bind::bound(&mut self.scale_shown), 0.75..=1.75)
++                let response = SliderField::new(tl!("Interface size"), Bind::bound(&mut self.scale_percent), 75.0..=175.0)
+                     .layout(SliderFieldLayout::Inline)
+-                    .field_decimals(FieldDecimals::Fixed(2))
++                    .unit_kind(UnitKind::Percent)
++                    .step(1.0)
++                    .field_decimals(FieldDecimals::Fixed(0))
+                     .show(ui);
+                 // Applying Update would resize the track under the pointer.
+                 if let Some(value) = response.events.committed() {
+-                    let changed = self.draft.ui_scale != *value;
+-                    self.draft.ui_scale = *value;
++                    let scale = value / 100.0;
++                    let changed = self.draft.ui_scale != scale;
++                    self.draft.ui_scale = scale;
+                     changed
+                 } else {
+                     false
+@@ -420,7 +431,7 @@
+ 
+     fn cancel(&mut self) {
+         self.draft = self.saved.clone();
+-        self.scale_shown = self.draft.ui_scale;
++        self.scale_percent = self.draft.ui_scale * 100.0;
+         #[cfg(not(target_arch = "wasm32"))]
+         if let Some(agents) = self.agents.as_mut() {
+             agents.reset();
+@@ -507,12 +518,15 @@
+         let value = if field == "language" {
+             let code = value.as_str().and_then(crate::i18n::normalize_pref).ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
+             json!(code)
++        } else if field == "uiScale" {
++            let scale = value.as_f64().filter(|v| (0.5..=3.0).contains(v)).ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
++            json!(scale)
+         } else {
+             value
+         };
+         set_serde_field(&mut self.draft, field, value)?;
+         if field == "uiScale" {
+-            self.scale_shown = self.draft.ui_scale;
++            self.scale_percent = self.draft.ui_scale * 100.0;
+         }
+         // A setting set through automation applies live, as one changed in the window does.
+         self.apply()
+@@ -529,7 +543,7 @@
+             state: PreferencesState::default(),
+             saved: draft.clone(),
+             applied: None,
+-            scale_shown: draft.ui_scale,
++            scale_percent: draft.ui_scale * 100.0,
+             draft,
+             autocorrect: None,
+             actions: Vec::new(),
+diff --git a/crates/ui-egui/src/dialogs/preferences_tests.rs b/crates/ui-egui/src/dialogs/preferences_tests.rs
+--- a/crates/ui-egui/src/dialogs/preferences_tests.rs
++++ b/crates/ui-egui/src/dialogs/preferences_tests.rs
+@@ -109,7 +109,7 @@
+         set(&mut h, "uiScale", json!(scale_edited));
+         assert!((h.state().ui.ui_scale - scale_edited).abs() < f32::EPSILON, "scale applies with the dialog open");
+         assert_ne!(h.state().ui.ui_scale, scale_before);
+-        interface_size(&h).set_value_accesskit(f64::from(scale_committed));
++        interface_size(&h).set_value_accesskit((f64::from(scale_committed) * 100.0).round());
+         h.run_steps(1);
+         assert!((h.state().ui.ui_scale - scale_committed).abs() < f32::EPSILON, "the slider's Set commits across a second pass");
+ 
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -54,6 +54,7 @@
+ pub mod thumb_source;
+ pub mod toast;
+ pub mod uifonts;
++craft_ai_agents::wingman::bind!(deckcraft);
+ 
+ mod app;
+ mod icon_sheet;
+@@ -140,6 +141,10 @@
+ 
+ /// Presentation sessions and the transient state of their window.
+ pub struct SlideApp {
++    wingman: craft_ai_agents::wingman::Wingman,
++    wingman_open: bool,
++    wingman_picture: craft_ai_agents::wingman::attachments::Slot<u64, wingman::Picture>,
++    wingman_pick: Option<(u64, craft::host::PickId)>,
+     /// Shared services also installed on the window context.
+     pub(crate) host: craft::host::Host,
+     control: Option<craft::automation::control::ControlChannel>,
+diff --git a/crates/ui-egui/src/ribbon.rs b/crates/ui-egui/src/ribbon.rs
+--- a/crates/ui-egui/src/ribbon.rs
++++ b/crates/ui-egui/src/ribbon.rs
+@@ -187,6 +187,21 @@
+ 
+ /// Tab row and the ribbon card.
+ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
++    if app.ui.show_wingman && ui.available_width() >= 128.0 {
++        let area = ui.available_rect_before_wrap();
++        let compact = app.ui.ribbon_collapsed;
++        let boundary = area.right() - if compact { 88.0 } else { 74.0 };
++        let ribbon = egui::Rect::from_min_max(area.min, egui::pos2(boundary - 6.0, area.bottom()));
++        let shown = ui.scope_builder(egui::UiBuilder::new().max_rect(ribbon), |ui| show_ribbon(app, ui));
++        let height = shown.response.rect.height();
++        let tile = egui::Rect::from_min_max(egui::pos2(boundary, area.top()), egui::pos2(area.right(), area.top() + height));
++        app.wingman_tile(ui, tile, compact);
++        return;
++    }
++    show_ribbon(app, ui);
++}
++
++fn show_ribbon(app: &mut SlideApp, ui: &mut Ui) {
+     let current = current_key(app);
+     if let TabKey::Tab(id) = current
+         && app.ui.tab != id
+diff --git a/crates/ui-egui/src/settings.rs b/crates/ui-egui/src/settings.rs
+--- a/crates/ui-egui/src/settings.rs
++++ b/crates/ui-egui/src/settings.rs
+@@ -94,6 +94,35 @@
+ 
+     fn options(dir: &Path) -> OpenOptions<DeckSettings> {
+         OpenOptions::new(Location::Dir(dir.to_path_buf())).legacy(legacy(dir))
++    }
++
++    #[test]
++    fn interface_percent_survives_a_window_restart() -> TestResult {
++        use egui_kittest::kittest::Queryable;
++        let path = dir("interface-percent")?;
++        let window = || {
++            crate::test_harness::harness_with(
++                deckcraft_engine::Session::with_new(),
++                crate::Services::default(),
++                egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)),
++                |platform| platform.settings = Location::Dir(path.clone()),
++            )
++        };
++        let mut h = window();
++        h.state_mut().open_dialog("preferences", serde_json::json!({}));
++        h.run_steps(3);
++        h.get_by_role_and_label(egui::accesskit::Role::Slider, "Interface size").set_value_accesskit(125.0);
++        h.run_steps(2);
++        h.get_by_role_and_label(egui::accesskit::Role::Button, "OK").click_accesskit();
++        h.run_steps(2);
++        h.state_mut().leave();
++        drop(h);
++        let mut reopened = window();
++        reopened.run_steps(2);
++        assert_eq!(reopened.state().ui.ui_scale, 1.25, "125% reopens as a scale ratio, not a percent");
++        drop(reopened);
++        std::fs::remove_dir_all(path)?;
++        Ok(())
+     }
+ 
+     #[test]
+diff --git a/crates/ui-egui/src/state.rs b/crates/ui-egui/src/state.rs
+--- a/crates/ui-egui/src/state.rs
++++ b/crates/ui-egui/src/state.rs
+@@ -53,6 +53,7 @@
+     pub brightness: Brightness,
+     pub tab: String,
+     pub ribbon_collapsed: bool,
++    pub show_wingman: bool,
+     pub view: ViewMode,
+     pub notes: bool,
+     pub notes_height: f32,
+@@ -96,6 +97,7 @@
+             brightness: Brightness::Light,
+             tab: "Home".into(),
+             ribbon_collapsed: false,
++            show_wingman: false,
+             view: ViewMode::Normal,
+             notes: true,
+             // Two lines of notes with the pane's padding: the height the pane stood at, and saved, in 0.19.

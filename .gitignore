@@ -1,4 +1,5 @@
 target
+integrations/wingman/editors/soundcraft/session-format/Cargo.lock
 *.orig
 __pycache__/
 *.pyc
