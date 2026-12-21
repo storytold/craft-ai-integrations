@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 const ENTRY: &[u8] = b"CraftWingmanConversations";
+pub type Cleanup = fn(&str) -> Result<(), String>;
 
 #[derive(Clone)]
 pub(crate) struct Data {
@@ -17,8 +18,8 @@ pub(crate) struct Data {
 }
 
 impl Data {
-    pub(crate) fn cleared() -> Self {
-        Self { current: None, saved: None, force_save: true, privacy_reset: true, revision: None }
+    pub(crate) fn cleared(privacy_reset: bool) -> Self {
+        Self { current: None, saved: None, force_save: true, privacy_reset, revision: None }
     }
 }
 
@@ -97,6 +98,12 @@ impl Document {
 }
 
 impl Session {
+    /// Only the desktop owner may authorize adjacent-file access, never a caller-provided automation path.
+    pub fn with_project_cleanup(mut self, cleanup: Cleanup) -> Self {
+        self.project_cleanup = Some(cleanup);
+        self
+    }
+
     pub fn project_conversations_revoked(&self, key: &str) -> bool {
         key.split_once(':').is_some_and(|(id, _)| self.docs.iter().any(|doc| doc.id.0.to_string() == id && doc.project_conversation_key() != key))
     }
@@ -310,6 +317,32 @@ mod tests {
         assert!(!s.get(id).unwrap().project_conversations_reset());
         assert_eq!(s.get(id).unwrap().project_conversation_key(), before);
         assert!(!s.project_conversations_revoked(&before));
+    }
+
+    #[test]
+    fn privacy_edit_requires_desktop_cleanup_before_save_or_reload() {
+        let mut s = Session::new().with_project_cleanup(|_| Err("session locked".into()));
+        let id = s.open("Example.pdf", Some("Example.pdf".into()), Arc::new(crate::tests::fixture(1)), None).unwrap();
+        s.apply(id, Edit::SetInfo { key: "Title".into(), value: "Redo me".into() }).unwrap();
+        s.undo(id).unwrap();
+        assert!(s.get(id).unwrap().can_redo().is_some());
+        let key = s.get(id).unwrap().project_conversation_key();
+        let chat = json!({"version":1,"draft":"Private conversation"});
+        s.set_project_conversations(&key, chat.clone()).unwrap();
+        assert!(matches!(s.apply(id, Edit::Sanitize), Err(EditError::Write(reason)) if reason == "session locked"));
+        assert_eq!(s.project_conversations(&key).unwrap(), Some(chat));
+        assert!(s.get(id).unwrap().can_redo().is_some());
+        s = s.with_project_cleanup(|path| {
+            assert_eq!(path, "Example.pdf");
+            Ok(())
+        });
+        s.apply(id, Edit::Sanitize).unwrap();
+        assert!(!s.get(id).unwrap().project_conversations_reset());
+        let bytes = s.save_bytes(id).unwrap();
+        s.mark_saved(id, bytes.clone(), None).unwrap();
+        s.reload(id, bytes).unwrap();
+        assert!(s.project_conversations_revoked(&key));
+        assert_eq!(s.project_conversations(&s.get(id).unwrap().project_conversation_key()).unwrap(), None);
     }
 
     #[test]

@@ -1,6 +1,29 @@
 use super::{Completion, Mode, Tool, compact, composer, references, session};
 use serde_json::{Value, json};
 
+/// Shared host methods for editors with a tabbed session. The key is a
+/// document identity, never its path, title, selection, or edit revision.
+#[macro_export]
+macro_rules! tabbed_project {
+    (key: $key:ident $(.$member:tt)*, pane: $pane:ident $(.$field:ident)*) => {
+        fn project_sidecar(&self) -> Option<$crate::project::SidecarTarget> {
+            Some($crate::project::SidecarTarget { path: self.session.active()?.path.as_ref().map(Into::into), reset: false })
+        }
+        fn project_pane_open(&self) -> bool {
+            self.$pane$(.$field)*
+        }
+        fn project_key(&self) -> Option<String> {
+            self.session.active().map(|d| d.$key$(.$member)*.to_string())
+        }
+        fn load_project_conversations(&self, key: &str) -> Result<Option<serde_json::Value>, String> {
+            self.session.project_conversations(key)
+        }
+        fn store_project_conversations(&mut self, key: &str, value: serde_json::Value) -> Result<(), String> {
+            self.session.set_project_conversations(key, value)
+        }
+    };
+}
+
 /// The app owns its edit dispatcher, undo stack and current document. No filesystem or
 /// desktop control is implicitly granted by implementing this interface.
 pub trait Host<S: Default = ()>: Sized {
@@ -206,4 +229,50 @@ pub struct Preview {
     pub message: Value,
     pub tokens: usize,
     pub receipt: Value,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    #[test]
+    fn tab_switch_saves_to_the_original_identity_even_for_identical_paths() {
+        #[derive(Default)]
+        struct Session {
+            doc: (u64,),
+            path: Option<String>,
+            data: std::collections::BTreeMap<String, Value>,
+        }
+        impl Session {
+            fn active(&self) -> Option<&Self> {
+                (self.doc.0 != 0).then_some(self)
+            }
+            fn project_conversations(&self, key: &str) -> Result<Option<Value>, String> {
+                Ok(self.data.get(key).cloned())
+            }
+            fn set_project_conversations(&mut self, key: &str, value: Value) -> Result<(), String> {
+                self.data.insert(key.into(), value);
+                Ok(())
+            }
+        }
+        struct Pane {
+            open: bool,
+        }
+        struct Editor {
+            session: Session,
+            pane: Pane,
+        }
+        impl Editor {
+            crate::tabbed_project!(key: doc.0, pane: pane.open);
+        }
+        let mut app = Editor { session: Session::default(), pane: Pane { open: true } };
+        assert!(app.project_pane_open() && app.project_sidecar().is_none());
+        app.session.path = Some("shared.project".into());
+        app.session.doc.0 = 1;
+        let previous = app.project_key().unwrap();
+        app.session.doc.0 = 2;
+        app.store_project_conversations(&previous, json!("old draft")).unwrap();
+        assert_eq!(app.load_project_conversations(&app.project_key().unwrap()).unwrap(), None);
+        assert_eq!(app.load_project_conversations(&previous).unwrap(), Some(json!("old draft")));
+    }
 }

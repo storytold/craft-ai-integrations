@@ -22,7 +22,8 @@ pub(super) fn inputs(editor: &str, workspace: &Path) -> Result<Inputs, Box<dyn s
         let wrapped = fs::read_to_string(&file)?;
         let (head, body) = crate::unwrap_root(&wrapped)?;
         let native = files.remove(path).unwrap_or_else(|| format!("{head}{body}").into_bytes());
-        crate::root::projected_body(&wrapped, std::str::from_utf8(&native)?)?;
+        let projected = crate::root::projected_body(&wrapped, std::str::from_utf8(&native)?)?;
+        preserve_modules(body, &projected).map_err(|error| format!("{editor}: {name}: {error}"))?;
         inputs.extend(files);
         inputs.insert(path.to_owned(), native);
     }
@@ -33,6 +34,30 @@ pub(super) fn inputs(editor: &str, workspace: &Path) -> Result<Inputs, Box<dyn s
     Ok(inputs)
 }
 
+// Check the Rust tokens rather than counting occurrences of declarations in
+// comments or strings. Private test modules count just like public API modules.
+fn preserve_modules(stock: &str, projected: &str) -> Result<(), String> {
+    use proc_macro2::{TokenStream, TokenTree};
+    fn modules(source: &str) -> Result<std::collections::BTreeSet<String>, String> {
+        let mut tokens = source.parse::<TokenStream>().map_err(|error| error.to_string())?.into_iter();
+        let mut names = std::collections::BTreeSet::new();
+        while let Some(token) = tokens.next() {
+            if matches!(token, TokenTree::Ident(word) if word == "mod")
+                && let Some(TokenTree::Ident(name)) = tokens.next()
+            {
+                names.insert(name.to_string());
+            }
+        }
+        Ok(names)
+    }
+    let original = modules(stock)?;
+    let current = modules(projected)?;
+    if let Some(missing) = original.difference(&current).next() {
+        return Err(format!("projection dropped native module {missing}"));
+    }
+    Ok(())
+}
+
 fn check_coverage(editor: &str, patch: &str, inputs: &Inputs) -> Result<(), String> {
     for section in crate::delta::sections(editor, patch)? {
         let (name, _) = section?;
@@ -41,6 +66,13 @@ fn check_coverage(editor: &str, patch: &str, inputs: &Inputs) -> Result<(), Stri
         }
     }
     Ok(())
+}
+
+#[test]
+fn comments_and_strings_cannot_stand_in_for_native_test_modules() {
+    let original = "#[cfg(test)] mod tests;";
+    assert!(preserve_modules(original, "mod panel; #[cfg(test)] mod tests;").is_ok());
+    assert!(preserve_modules(original, r#"const HELP: &str = "mod tests;"; // mod tests;"#).is_err());
 }
 
 #[test]

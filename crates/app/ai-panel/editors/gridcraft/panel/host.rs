@@ -54,21 +54,7 @@ pub(super) struct WorkbookTurn {
     visual: Option<vision::Pending>,
 }
 impl Host<WorkbookTurn> for SheetApp {
-    fn project_sidecar(&self) -> Option<craft_ai_agents::wingman::project::SidecarTarget> {
-        Some(craft_ai_agents::wingman::project::SidecarTarget { path: self.session.active()?.path.as_ref().map(Into::into), reset: false })
-    }
-    fn project_pane_open(&self) -> bool {
-        self.wingman.open
-    }
-    fn project_key(&self) -> Option<String> {
-        self.session.active().map(|d| d.uid.to_string())
-    }
-    fn load_project_conversations(&self, key: &str) -> Result<Option<Value>, String> {
-        self.session.project_conversations(key)
-    }
-    fn store_project_conversations(&mut self, key: &str, value: Value) -> Result<(), String> {
-        self.session.set_project_conversations(key, value)
-    }
+    craft_ai_agents::wingman::tabbed_project!(key: uid, pane: wingman.open);
     fn app_name(&self) -> &'static str {
         "GridCraft"
     }

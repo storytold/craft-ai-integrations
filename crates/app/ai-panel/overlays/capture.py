@@ -90,6 +90,27 @@ def verify_session_format(soundcraft):
                 raise ValueError(f"soundcraft: align session-format {name} with {host['git']} at {host['rev']}")
 
 
+SELECTORS = {
+    "editor.toml": ("craft-ai-integrations", "craft-ai-agents", "bridge/agents"),
+    "soundcraft.toml": ("craft-libs", "craft-scraft-format", "editors/soundcraft/session-format"),
+}
+
+
+def verify_selector(selector):
+    source, package, relative = SELECTORS[selector.name]
+    expected = {"patch": {f"https://github.com/storytold/{source}": {package: {"path": relative}}}}
+    with selector.open("rb") as stream:
+        if tomllib.load(stream) != expected:
+            raise ValueError(f"{selector}: expected only the local {package} patch")
+    panel = selector.parent.parent.resolve()
+    manifest = (panel / relative / "Cargo.toml").resolve(strict=True)
+    if not manifest.is_relative_to(panel):
+        raise ValueError(f"{selector}: selector leaves the panel")
+    with manifest.open("rb") as stream:
+        if tomllib.load(stream)["package"]["name"] != package:
+            raise ValueError(f"{selector}: wrong package at {manifest}")
+
+
 def verify_bridge(repo):
     # Cargo quietly skips a stale optional include. A patch can still project
     # perfectly in that state, but an ordinary editor build would be stock.
@@ -105,6 +126,7 @@ def verify_bridge(repo):
         selector = ROOT.parent / "bridge" / name
         if selector not in optional or not selector.is_file():
             raise ValueError(f"{config}: missing optional include for {selector}")
+        verify_selector(selector)
     manifest = repo / "apps" / repo.name / "Cargo.toml"
     with manifest.open("rb") as source:
         features = tomllib.load(source)["features"]

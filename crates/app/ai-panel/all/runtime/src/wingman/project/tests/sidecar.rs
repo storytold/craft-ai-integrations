@@ -24,6 +24,63 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn replacement_at_the_same_path_keeps_history_private_until_confirmed() {
+    let fixture = Fixture::new();
+    let path = fixture.project("shared.pdf");
+    let mut host = Projects { current: "A".into(), sidecar: true, pane_open: true, path: Some(path.clone()), ..Default::default() };
+    let mut pane = Wingman::<()>::default();
+    pane.sync_project(&mut host);
+    pane.composer.text = "Private draft".into();
+    pane.sync_project(&mut host);
+    let saved = fs::read(fixture.sidecar("shared.pdf")).unwrap();
+    assert!(serde_json::from_slice::<Value>(&saved).unwrap()["project_stamp"].is_string());
+    let portable = super::super::sidecar::export(&pane.project_snapshot().unwrap()).unwrap();
+    assert!(!portable.contains("project_stamp"));
+    fs::write(&path, b"replaced doc").unwrap();
+    host.current = "B".into();
+    pane.sync_project(&mut host);
+    assert!(pane.project_binding.detached());
+    assert!(pane.composer.text.is_empty());
+    assert_eq!(fs::read(fixture.sidecar("shared.pdf")).unwrap(), saved);
+    pane.project_binding.confirm_attachment();
+    pane.sync_project(&mut host);
+    assert!(pane.project_binding.failure.is_none());
+    assert_eq!(pane.composer.text, "Private draft");
+    let mut reopened = Wingman::<()>::default();
+    reopened.sync_project(&mut host);
+    assert_eq!(reopened.composer.text, "Private draft");
+}
+
+#[test]
+fn retry_after_committed_delete_clears_only_legacy_chats() {
+    let fixture = Fixture::new();
+    let mut host = Projects { current: "A".into(), sidecar: true, pane_open: true, path: Some(fixture.project("shared.pdf")), ..Default::default() };
+    let mut first = Wingman::<()>::default();
+    first.sync_project(&mut host);
+    first.composer.text = "Old private draft".into();
+    first.sync_project(&mut host);
+    host.data.insert("A".into(), first.project_snapshot().unwrap());
+    host.failing = true;
+    first.delete_project_chats();
+    first.sync_project(&mut host);
+    assert!(first.project_binding.failure.is_some());
+    let mut second = Wingman::<()>::default();
+    second.sync_project(&mut host);
+    assert!(second.composer.text.is_empty());
+    second.composer.text = "New work".into();
+    second.sync_project(&mut host);
+    let path = fixture.sidecar("shared.pdf");
+    let saved = fs::read(&path).unwrap();
+    assert_eq!(super::super::sidecar::decode(&saved).unwrap()["current"]["draft"], "New work");
+    host.failing = false;
+    first.retry_project_save();
+    first.sync_project(&mut host);
+    assert!(first.project_binding.failure.is_none());
+    assert!(host.data["A"].is_null());
+    assert_eq!(fs::read(path).unwrap(), saved);
+}
+
+#[test]
 fn a_committed_merge_survives_repeated_legacy_cleanup_failures() {
     let fixture = Fixture::new();
     let mut host =

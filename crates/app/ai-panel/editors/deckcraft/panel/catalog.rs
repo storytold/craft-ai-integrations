@@ -84,6 +84,12 @@ enum Kind {
     Number,
     Fraction,
     NullableNumber,
+    NullableText,
+    Legend,
+    Quartiles,
+    BinCount,
+    BinSize,
+    ChartColor,
     Index,
     NullableIndex,
     Layout,
@@ -119,7 +125,15 @@ impl Kind {
             ("shape.adjust", "value") => Number,
             ("chart.data" | "insert.chart", "series") => Series,
             ("chart.data" | "insert.chart", "categories") => Strings,
-            ("chart.options", "gridlines" | "dataLabels") => Bool,
+            ("chart.options", "gridlines" | "dataLabels" | "upDownBars") => Bool,
+            ("chart.options", "title") => NullableText,
+            ("chart.options", "legend") => Legend,
+            ("chart.options", "quartiles") => Quartiles,
+            ("chart.options", "binCount") => BinCount,
+            ("chart.options", "binSize") => BinSize,
+            ("chart.options", "textColor") => ChartColor,
+            ("chart.options", "palette") => Text,
+            ("chart.options", "subtotals") => Ids,
             ("slide.move", "from" | "to") => Index,
             ("transition.set", "duration") => Number,
             ("format.align", "align") | ("arrange.align", "edge" | "to") | ("shape.fill" | "design.background", "preset") => Text,
@@ -141,6 +155,12 @@ impl Kind {
             Self::Number => json!({"type":"number"}),
             Self::Fraction => json!({"type":"number","minimum":0,"maximum":1}),
             Self::NullableNumber => json!({"type":["number","null"]}),
+            Self::NullableText => json!({"type":["string","null"],"maxLength":65536}),
+            Self::Legend => json!({"enum":["b","t","l","r",null]}),
+            Self::Quartiles => json!({"enum":["exclusive","inclusive"]}),
+            Self::BinCount => json!({"type":["integer","null"],"minimum":1,"maximum":deckcraft_model::chart::MAX_BINS}),
+            Self::BinSize => json!({"type":["number","null"],"exclusiveMinimum":0}),
+            Self::ChartColor => json!({"anyOf":[Self::NullableText.schema(), Self::Object.schema()]}),
             Self::Index => json!({"type":"integer","minimum":0,"maximum":u32::MAX}),
             Self::NullableIndex => json!({"type":["integer","null"],"minimum":0,"maximum":u32::MAX}),
             Self::Layout => json!({"anyOf":[Self::Index.schema(),Self::Text.schema()]}),
@@ -164,6 +184,12 @@ impl Kind {
             Self::Number => v.is_number(),
             Self::Fraction => v.as_f64().is_some_and(|n| (0.0..=1.0).contains(&n)),
             Self::NullableNumber => v.is_number() || v.is_null(),
+            Self::NullableText => v.is_null() || Self::Text.accepts(v),
+            Self::Legend => v.is_null() || matches!(v.as_str(), Some("b" | "t" | "l" | "r")),
+            Self::Quartiles => matches!(v.as_str(), Some("exclusive" | "inclusive")),
+            Self::BinCount => v.is_null() || v.as_u64().is_some_and(|n| (1..=deckcraft_model::chart::MAX_BINS as u64).contains(&n)),
+            Self::BinSize => v.is_null() || v.as_f64().is_some_and(|n| n.is_finite() && n > 0.0),
+            Self::ChartColor => Self::NullableText.accepts(v) || v.is_object(),
             Self::Index => v.as_u64().is_some_and(|n| u32::try_from(n).is_ok()),
             Self::NullableIndex => v.is_null() || Self::Index.accepts(v),
             Self::Layout => Self::Index.accepts(v) || Self::Text.accepts(v),
@@ -316,6 +342,9 @@ pub(super) fn command(name: &str, args: &Value) -> Result<&'static str, String> 
     if e.spec.id == "insert.table" && ["rows", "cols"].iter().any(|k| !matches!(args[*k].as_u64(), Some(1..=TABLE_MAX))) {
         return Err(format!("Rows and columns must be in 1–{TABLE_MAX}"));
     }
+    if e.spec.id == "chart.options" && !args["binCount"].is_null() && !args["binSize"].is_null() {
+        return Err("Supply a histogram bin count or a width, not both.".into());
+    }
     Ok(e.spec.id)
 }
 #[cfg(test)]
@@ -345,6 +374,29 @@ mod tests {
             assert_eq!(command("shape_sizePosition", &json!({"ids":[1],(key):25})), Ok("shape.sizePosition"), "{key}");
         }
     }
+    #[test]
+    fn chart_options_distinguish_resets_from_invalid_values() {
+        for args in [
+            json!({"title":null,"legend":null,"binSize":null,"binCount":null,"textColor":null}),
+            json!({"legend":"l","title":"Totals","subtotals":[0,2],"upDownBars":true,"quartiles":"inclusive","binSize":0.5}),
+        ] {
+            assert_eq!(command("chart_options", &args), Ok("chart.options"));
+        }
+        for args in [
+            json!({"title":false}),
+            json!({"legend":"left"}),
+            json!({"binCount":"5"}),
+            json!({"binCount":0}),
+            json!({"binSize":0}),
+            json!({"quartiles":"maybe"}),
+            json!({"subtotals":[-1]}),
+            json!({"binSize":0.1,"binCount":10}),
+            json!({"upDownBars":"false"}),
+        ] {
+            assert!(command("chart_options", &args).is_err(), "{args}");
+        }
+    }
+
     #[test]
     fn engine_style_controls_keep_their_native_value_types() {
         for value in [json!(null), json!(8.5)] {

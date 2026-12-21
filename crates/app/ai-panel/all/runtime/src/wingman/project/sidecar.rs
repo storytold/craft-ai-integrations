@@ -12,17 +12,29 @@ struct Envelope<T> {
     version: u32,
     revision: String,
     updated_at_unix_ms: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project_stamp: Option<String>,
     conversations: T,
 }
 
 pub(super) fn export(value: &Value) -> Result<String, String> {
+    encode(value, None)
+}
+
+fn encode(value: &Value, project_stamp: Option<String>) -> Result<String, String> {
     super::wire::check_size(value)?;
     #[cfg(not(target_arch = "wasm32"))]
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_millis().to_string();
     #[cfg(target_arch = "wasm32")]
     let stamp = format!("{:.0}", js_sys::Date::now());
-    let envelope =
-        Envelope { format: "wingman.session".into(), version: 1, revision: super::merge::new_id(), updated_at_unix_ms: stamp, conversations: value };
+    let envelope = Envelope {
+        format: "wingman.session".into(),
+        version: 1,
+        revision: super::merge::new_id(),
+        updated_at_unix_ms: stamp,
+        project_stamp,
+        conversations: value,
+    };
     let text = serde_json::to_string(&envelope).map_err(|e| e.to_string())?;
     if text.len() > LIMIT {
         return Err("The Wingman session exceeds its file size limit.".into());
@@ -31,20 +43,24 @@ pub(super) fn export(value: &Value) -> Result<String, String> {
 }
 
 pub(super) fn decode(bytes: &[u8]) -> Result<Value, String> {
+    decode_stored(bytes).map(|(value, _)| value)
+}
+
+fn decode_stored(bytes: &[u8]) -> Result<(Value, Option<String>), String> {
     if bytes.len() > LIMIT {
         return Err("The Wingman session exceeds 16 MiB.".into());
     }
     let value: Value = serde_json::from_slice(bytes).map_err(|e| format!("Cannot read the Wingman session: {e}"))?;
-    let value = if value.get("format").is_some() {
+    let (value, stamp) = if value.get("format").is_some() {
         let envelope: Envelope<Value> = serde_json::from_value(value).map_err(|e| e.to_string())?;
         if envelope.format != "wingman.session" || envelope.version != 1 {
             return Err("This Wingman session needs a newer or different reader; it was left unchanged.".into());
         }
-        envelope.conversations
+        (envelope.conversations, envelope.project_stamp)
     } else {
-        value
+        (value, None)
     };
-    portable(value)
+    Ok((portable(value)?, stamp))
 }
 
 // Keep only the same fields used for thread identity and conflict resolution.
@@ -69,6 +85,19 @@ pub struct Target {
     pub reset: bool,
 }
 
+impl Target {
+    /// Desktop privacy edits call this before committing, even with the pane closed.
+    pub fn clear_adjacent(path: &str) -> Result<(), String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return native::clear(std::path::Path::new(path));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = path;
+            Ok(())
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct State {
     pub(super) path: Option<PathBuf>,
@@ -77,6 +106,7 @@ pub(super) struct State {
     pub(super) initial: Option<Value>,
     pub(super) migrate: bool,
     pub(super) persisted: bool,
+    pub(super) detached: bool,
     pub(super) legacy_warning: Option<String>,
 }
 
@@ -116,6 +146,8 @@ impl State {
         if let Some(path) = &self.path {
             native::store(path, expected, &value, self.persisted)?;
             self.persisted = true;
+            self.value = Value::Null;
+            return Ok(());
         }
         self.value = value;
         Ok(())
@@ -126,12 +158,24 @@ impl State {
         if let Some(path) = &self.path {
             native::erase(path, &value)?;
             self.persisted = true;
+            self.value = Value::Null;
+            return Ok(());
         }
         self.value = value;
         Ok(())
     }
 
     pub(super) fn open(target: Target, legacy: impl FnOnce() -> Result<Option<Value>, String>) -> Result<Self, String> {
+        Self::open_with(target, legacy, false)
+    }
+
+    pub(super) fn destination(target: Target) -> Result<Self, String> {
+        Self::open_with(target, || Ok(None), true)
+    }
+
+    fn open_with(target: Target, legacy: impl FnOnce() -> Result<Option<Value>, String>, intentional: bool) -> Result<Self, String> {
+        #[cfg(target_arch = "wasm32")]
+        let _ = intentional;
         let mut state = Self { path: target.path, ..Default::default() };
         if target.reset {
             // A privacy reset must not reimport the previous file's private conversation.
@@ -142,10 +186,14 @@ impl State {
         } else {
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(path) = &state.path
-                && let Some(value) = native::read(path)?
+                && let Some((value, stamp)) = native::read_stored(path)?
             {
-                state.value = value;
                 state.persisted = true;
+                if !intentional && !value.is_null() && stamp.is_some() && stamp != native::project_stamp(path)? {
+                    state.detached = true;
+                    return Ok(state);
+                }
+                state.value = value;
                 let imported = legacy().and_then(|legacy| {
                     if let Some(value) = &legacy {
                         super::merge::versions(value)?;

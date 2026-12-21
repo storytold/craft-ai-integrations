@@ -682,18 +682,22 @@ diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
      }
  
      pub fn can_undo(&self) -> bool {
-@@ -878,6 +919,15 @@
+@@ -878,6 +919,19 @@
                  return Err(EngineError::Internal(id.to_string(), panic_message(&*p)));
              }
          };
-+        if !Arc::ptr_eq(&before, &self.doc) && let Err(err) = self.doc.ensure_ids(0) {
++        if result.is_ok() && !Arc::ptr_eq(&before, &self.doc)
++            && let Err(err) = self.doc.ensure_ids(0).map_err(|err| err.to_string())
++                .and_then(|()| self.project_data.check_clip_growth(&before, &self.doc).map_err(|err| err.to_string()))
++        {
++            // Reject before history or the journal can retain an unsavable edit.
 +            self.doc = before;
 +            self.state_gens = gens;
 +            self.revision = rev.wrapping_add(1);
 +            self.dirty = dirty;
 +            (self.clipboard, self.messages, self.transport_requests, self.last_selection) = side_effects;
 +            self.messages_total = messages_total;
-+            return Err(EngineError::Disabled(id.to_owned(), err.to_string()));
++            return Err(EngineError::Disabled(id.to_owned(), err));
 +        }
          if !Arc::ptr_eq(&before, &self.doc) {
              // Only a change to the document ends a gesture, so Stop doesn't split the pass it ends.

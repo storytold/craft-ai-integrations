@@ -8,6 +8,8 @@ pub(crate) struct Binding {
     stamp: Option<Stamp>,
     blocked: bool,
     delete_all: bool,
+    cleanup_pending: bool,
+    reattach: bool,
     versions: super::merge::Versions,
     sidecar: Option<super::sidecar::State>,
     pub(crate) failure: Option<String>,
@@ -26,6 +28,31 @@ pub(crate) struct Association {
 }
 
 impl Binding {
+    pub(super) fn detached(&self) -> bool {
+        self.sidecar.as_ref().is_some_and(|state| state.detached)
+    }
+    pub(super) fn confirm_attachment(&mut self) {
+        self.reattach = self.detached();
+    }
+    fn retry(&mut self) {
+        if self.cleanup_pending {
+            self.failure = None;
+        } else {
+            self.stamp = None;
+        }
+    }
+
+    fn finish_cleanup<S: Default>(&mut self, host: &mut impl Host<S>) -> Result<(), String> {
+        if self.cleanup_pending
+            && let Some(key) = &self.key
+        {
+            host.store_project_conversations(key, Value::Null)?;
+            self.cleanup_pending = false;
+        }
+        self.failure = None;
+        Ok(())
+    }
+
     fn saved<S: Default>(&mut self, host: &impl Host<S>, key: &str) -> Result<Value, String> {
         self.sidecar.as_mut().map_or_else(|| host.load_project_conversations(key).map(|v| v.unwrap_or(Value::Null)), super::sidecar::State::load)
     }
@@ -37,7 +64,6 @@ impl Binding {
     }
 }
 
-#[derive(PartialEq, Eq)]
 struct Stamp {
     history: u64,
     current: u64,
@@ -64,13 +90,22 @@ impl<S: Default> Wingman<S> {
         if self.project_binding.blocked {
             return Ok(());
         }
-        let Some(key) = self.project_binding.key.clone() else { return Ok(()) };
-        let stamp = self.project_stamp();
-        if self.project_binding.stamp.as_ref() == Some(&stamp) {
-            return Ok(());
+        if self.project_binding.stamp.as_ref().is_some_and(|stamp| {
+            stamp.history == self.history_revision
+                && stamp.current == self.thread.revision
+                && stamp.draft == self.composer.text
+                && stamp.pending == self.turn.as_ref().map(|t| t.wire.len())
+        }) {
+            return if self.project_binding.failure.is_none() { self.project_binding.finish_cleanup(host) } else { Ok(()) };
         }
+        let Some(key) = self.project_binding.key.clone() else { return Ok(()) };
         // A full or read-only document must not rebuild a large snapshot on every repaint.
-        self.project_binding.stamp = Some(stamp);
+        self.project_binding.stamp = Some(self.project_stamp());
+        if std::mem::take(&mut self.project_binding.cleanup_pending)
+            && let Some(sidecar) = &mut self.project_binding.sidecar
+        {
+            sidecar.migrate = true;
+        }
         let value = if self.project_is_empty() { Value::Null } else { self.project_snapshot()? };
         let remote = if self.project_binding.delete_all { Value::Null } else { self.project_binding.saved(host, &key)? };
         let update =
@@ -119,25 +154,79 @@ impl<S: Default> Wingman<S> {
         self.project_binding.versions = versions;
         self.project_binding.stamp = Some(self.project_stamp());
         // The sidecar commit is already durable, even if legacy cleanup needs a retry.
+        let deleted = std::mem::take(&mut self.project_binding.delete_all);
         if let Some(sidecar) = &mut self.project_binding.sidecar
             && ((sidecar.migrate && sidecar.persisted && !sidecar.volatile())
-                || (self.project_binding.delete_all
-                    && host.load_project_conversations(&key).map_or(true, |value| value.is_some_and(|value| !value.is_null()))))
+                || (deleted && host.load_project_conversations(&key).map_or(true, |value| value.is_some_and(|value| !value.is_null()))))
         {
-            host.store_project_conversations(&key, Value::Null)?;
+            self.project_binding.cleanup_pending = true;
             sidecar.migrate = false;
         }
-        self.project_binding.failure = None;
-        self.project_binding.delete_all = false;
         if retained_deletion {
             self.note = "A newer saved chat from another window was retained. Review saved threads before deleting it again.".into();
         }
+        self.project_binding.finish_cleanup(host)
+    }
+
+    fn load_project(&mut self, host: &impl Host<S>, key: &str, target: Option<super::SidecarTarget>) -> Result<(), String> {
+        let value = if let Some(mut target) = target {
+            if let Some(path) = self.project_paths.get(key) {
+                target.path.clone_from(&path.path);
+            }
+            self.project_binding.sidecar = Some(super::sidecar::State { path: target.path.clone(), ..Default::default() });
+            let mut state = super::sidecar::State::open(target, || host.load_project_conversations(key))?;
+            if state.detached {
+                self.project_binding.sidecar = Some(state);
+                return Err("The project has changed since these chats were saved. They may belong to a different file.".into());
+            }
+            self.project_binding.versions = super::merge::versions(&state.value)?;
+            // Persisted sessions reload the file under the write lock; only a
+            // volatile or migrating one needs a second copy as its baseline.
+            let baseline = if state.persisted { state.value.take() } else { state.value.clone() };
+            let value = state.initial.take().unwrap_or(baseline);
+            self.project_binding.sidecar = Some(state);
+            value
+        } else {
+            let value = self.project_binding.saved(host, key)?;
+            self.project_binding.versions = super::merge::versions(&value)?;
+            value
+        };
+        if !value.is_null() {
+            self.restore_project(&value)?;
+        }
+        Ok(())
+    }
+
+    // Save As and explicit reattachment both preserve the history at the
+    // destination. Opening an unrelated document never takes this path.
+    fn follow_destination(&mut self, target: super::SidecarTarget) -> Result<(), String> {
+        let mut state = super::sidecar::State::destination(target)?;
+        let remote = state.value.take();
+        let versions = super::merge::versions(&remote)?;
+        if !remote.is_null() {
+            if self.project_is_empty() {
+                self.restore_project(&remote)?;
+            } else {
+                let local = self.project_snapshot()?;
+                if let Some(merged) = super::merge::merge_changes(&local, &remote, &Default::default())?
+                    && merged != local
+                {
+                    self.restore_project(&merged)?;
+                }
+            }
+        }
+        state.migrate = self.project_binding.sidecar.as_ref().is_some_and(|s| s.migrate);
+        self.project_binding.stamp = (self.project_is_empty() && !state.migrate).then(|| self.project_stamp());
+        self.project_binding.sidecar = Some(state);
+        self.project_binding.versions = versions;
+        self.project_binding.blocked = false;
+        self.project_binding.failure = None;
         Ok(())
     }
 
     pub(in crate::wingman) fn retry_project_save(&mut self) {
         if self.project_binding.can_retry() {
-            self.project_binding.stamp = None;
+            self.project_binding.retry();
         }
     }
 
@@ -164,15 +253,16 @@ impl<S: Default> Wingman<S> {
                 }
             }
         }
-        if let (Some(key), Some(target)) = (&current, &sidecar) {
-            self.project_paths.entry(key.clone()).or_insert_with(|| Association { path: target.path.clone(), loaded: false });
+        if let (Some(key), Some(target)) = (&current, &sidecar)
+            && !self.project_paths.contains_key(key)
+        {
+            self.project_paths.insert(key.clone(), Association { path: target.path.clone(), loaded: false });
         }
         let known = current.as_ref().is_some_and(|key| {
             self.unsaved_projects.contains_key(key)
                 || self.project_paths.get(key).is_some_and(|saved| saved.loaded || sidecar.as_ref().is_some_and(|target| saved.path != target.path))
         });
-        let key =
-            if sidecar.is_some() && !host.project_pane_open() && current != self.project_binding.key && !known { None } else { current.clone() };
+        let key = if sidecar.is_some() && !host.project_pane_open() && current != self.project_binding.key && !known { None } else { current };
         if key != self.project_binding.key {
             self.recovery_export = Default::default();
             self.session_import.clear();
@@ -204,6 +294,7 @@ impl<S: Default> Wingman<S> {
                 self.composer = recovered.composer;
                 self.project_binding = recovered.binding;
                 if self.project_binding.blocked
+                    && !self.project_binding.detached()
                     && host
                         .project_key()
                         .map_or(Ok(()), |key| self.project_binding.saved(host, &key).and_then(|v| super::merge::versions(&v).map(|_| ())))
@@ -211,31 +302,9 @@ impl<S: Default> Wingman<S> {
                 {
                     self.project_binding.blocked = false;
                 }
-                self.project_binding.stamp = None;
+                self.project_binding.retry();
             } else if let Some(key) = &key {
-                let loaded = (|| {
-                    if let Some(mut target) = sidecar.clone() {
-                        if let Some(path) = self.project_paths.get(key) {
-                            target.path.clone_from(&path.path);
-                        }
-                        self.project_binding.sidecar = Some(super::sidecar::State { path: target.path.clone(), ..Default::default() });
-                        let mut state = super::sidecar::State::open(target, || host.load_project_conversations(key))?;
-                        let versions = super::merge::versions(&state.value)?;
-                        let value = state.initial.take().unwrap_or_else(|| state.value.clone());
-                        self.project_binding.sidecar = Some(state);
-                        return Ok((value, versions));
-                    }
-                    let value = self.project_binding.saved(host, key)?;
-                    let versions = super::merge::versions(&value)?;
-                    Ok((value, versions))
-                })()
-                .and_then(|(value, versions)| {
-                    if !value.is_null() {
-                        self.restore_project(&value)?;
-                    }
-                    self.project_binding.versions = versions;
-                    Ok(())
-                });
+                let loaded = self.load_project(host, key, sidecar.clone());
                 if let Err(error) = loaded {
                     // Keep malformed or future-format metadata intact, never replace it with an empty chat.
                     self.project_binding.blocked = true;
@@ -244,13 +313,8 @@ impl<S: Default> Wingman<S> {
                 if let Some(warning) = self.project_binding.sidecar.as_mut().and_then(|state| state.legacy_warning.take()) {
                     self.note = format!("Saved chats restored. Embedded chats could not be imported and were left unchanged: {warning}");
                 }
-                self.project_binding.stamp = if self.project_binding.sidecar.as_ref().is_some_and(|s| s.migrate)
-                    || (self.project_binding.sidecar.is_some() && !self.project_is_empty())
-                {
-                    None
-                } else {
-                    Some(self.project_stamp())
-                };
+                self.project_binding.stamp =
+                    if self.project_binding.sidecar.as_ref().is_some_and(|s| s.migrate) { None } else { Some(self.project_stamp()) };
             }
         }
         let relocating = key == self.project_binding.key
@@ -262,52 +326,24 @@ impl<S: Default> Wingman<S> {
                 return;
             }
         }
-        if key == self.project_binding.key
-            && let (Some(state), Some(target)) = (&self.project_binding.sidecar, &sidecar)
-            && state.path != target.path
+        let reattach = std::mem::take(&mut self.project_binding.reattach);
+        if (relocating || reattach)
+            && let Some(target) = sidecar
+            && let Err(error) = self.follow_destination(target)
         {
-            self.project_binding.stamp = None;
-            let migrate = state.migrate;
-            let relocated = (|| {
-                let mut state = super::sidecar::State::open(target.clone(), || Ok(None))?;
-                let remote = state.value.clone();
-                let versions = super::merge::versions(&remote)?;
-                let local = if self.project_is_empty() { Value::Null } else { self.project_snapshot()? };
-                let merged = if local.is_null() {
-                    remote.clone()
-                } else if remote.is_null() {
-                    local.clone()
-                } else {
-                    super::merge::reconcile(local.clone(), &remote, &Default::default())?
-                };
-                if merged != local && !merged.is_null() {
-                    self.restore_project(&merged)?;
-                }
-                state.migrate = migrate;
-                Ok::<_, String>((state, versions))
-            })();
-            match relocated {
-                Ok((state, versions)) => {
-                    self.project_binding.sidecar = Some(state);
-                    self.project_binding.versions = versions;
-                    self.project_binding.blocked = false;
-                    self.project_binding.failure = None;
-                    self.project_binding.delete_all = false;
-                    if self.project_is_empty() && !self.project_binding.sidecar.as_ref().is_some_and(|state| state.migrate) {
-                        self.project_binding.stamp = Some(self.project_stamp());
-                    }
-                }
-                Err(error) => {
-                    self.project_binding.blocked = true;
-                    self.project_binding.failure = Some(error);
-                }
-            }
+            self.project_binding.blocked = true;
+            self.project_binding.failure = Some(error);
         }
         if let Err(error) = self.flush_project(host) {
             self.project_binding.failure = Some(error);
         }
-        if let (Some(key), Some(state)) = (&self.project_binding.key, &self.project_binding.sidecar) {
-            self.project_paths.insert(key.clone(), Association { path: state.path.clone(), loaded: true });
+        if let (Some(key), Some(state)) = (&self.project_binding.key, &self.project_binding.sidecar)
+            && let Some(entry) = self.project_paths.get_mut(key)
+        {
+            if entry.path != state.path {
+                entry.path.clone_from(&state.path);
+            }
+            entry.loaded = true;
         }
     }
 
@@ -321,6 +357,10 @@ impl<S: Default> Wingman<S> {
         self.history_revision = self.history_revision.wrapping_add(1);
         self.composer.request_focus();
         self.project_binding.blocked = false;
+        self.project_binding.reattach = false;
+        if let Some(sidecar) = &mut self.project_binding.sidecar {
+            sidecar.detached = false;
+        }
         self.project_binding.delete_all = true;
         self.project_binding.stamp = None;
     }

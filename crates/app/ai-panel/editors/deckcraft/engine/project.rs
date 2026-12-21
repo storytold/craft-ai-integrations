@@ -43,6 +43,21 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn revert_drops_the_unsaved_chat_overlay_even_after_another_undo() {
+        let mut s = Session::new();
+        crate::sample::open_sample(&mut s).unwrap();
+        let key = s.active().unwrap().uid.to_string();
+        let saved = s.project_conversations(&key).unwrap();
+        s.set_project_conversations(&key, json!({"version":1,"draft":"Discard me"})).unwrap();
+        s.execute("file.revert", &json!({})).unwrap();
+        assert_eq!(s.project_conversations(&key).unwrap(), saved);
+        assert!(s.active().unwrap().project_meta_revision.is_none());
+        s.execute("slide.new", &json!({})).unwrap();
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(s.project_conversations(&key).unwrap(), saved);
+    }
+
+    #[test]
     fn saved_threads_survive_project_and_pptx_round_trips_and_content_undo() {
         let mut s = Session::new();
         crate::sample::open_sample(&mut s).unwrap();

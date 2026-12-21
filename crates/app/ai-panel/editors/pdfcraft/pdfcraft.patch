@@ -103,6 +103,16 @@ diff --git a/crates/engine/src/optimizer.rs b/crates/engine/src/optimizer.rs
          let report = optimize::optimize_with_progress(&mut cos, &settings, &mut |s| {
              step(match s {
                  optimize::Stage::Reading { done, total } => OptimizeStage::Reading { done, total },
+diff --git a/crates/engine/src/session.rs b/crates/engine/src/session.rs
+--- a/crates/engine/src/session.rs
++++ b/crates/engine/src/session.rs
+@@ -29,5 +29,6 @@
+ #[derive(Default)]
+ pub struct Session {
++    pub(crate) project_cleanup: Option<crate::project_chats::Cleanup>,
+     pub(crate) docs: Vec<Document>,
+     pub(crate) next_id: u64,
+     /// Seconds since the Unix epoch, injected so saves are deterministic in tests.
 diff --git a/crates/engine/src/session/editing.rs b/crates/engine/src/session/editing.rs
 --- a/crates/engine/src/session/editing.rs
 +++ b/crates/engine/src/session/editing.rs
@@ -134,21 +144,60 @@ diff --git a/crates/engine/src/session/editing.rs b/crates/engine/src/session/ed
      }
  
      /// The last part of [`Session::apply`]: keep the edit [`Session::begin_edit`] prepared once
-@@ -318,7 +322,7 @@
+@@ -318,7 +322,8 @@
      ) -> Result<Option<pdfcraft_edit::text::forms::Preparation>, EditError> {
          let BegunEdit { edit, mut next, mut cx, mut scope, is_xfa, signed, generation, comments_before } = begun;
++        let project_cleanup = self.project_cleanup;
          let doc = self.doc_mut(id)?;
 -        if doc.generation != generation {
 +        if doc.project_content_generation() != generation {
              discard_edit_callbacks(&cx);
              return Err(EditError::Invalid("the document changed while the form's script ran; what it did was not kept".into()));
          }
-@@ -545,6 +549,11 @@
+@@ -507,10 +512,6 @@
+         let keys = keys_after(&edit).unwrap_or_else(|| editor.keys.clone());
+         let previous_keys = std::mem::replace(&mut editor.keys, keys);
+         editor.undo.push((label, previous, previous_keys, scope, editor.redaction_lineage.clone()));
+-        if editor.undo.len() > MAX_UNDO {
+-            editor.undo.remove(0);
+-        }
+-        editor.redo.clear();
+         Self::adopt_keys(doc);
+         let refreshed = guard(|| match checked_bytes {
+             Some(bytes) if scope == Scope::Full => Self::refresh_written(doc, bytes),
+@@ -518,6 +519,13 @@
+             _ => Self::refresh_scoped(doc, scope),
+         })
+         .unwrap_or_else(|m| Err(EditError::Reopen(m)));
++        let scrub = crate::project_chats::scrubs_conversations(&edit);
++        let refreshed = refreshed.and_then(|()| {
++            if scrub && let (Some(clear), Some(path)) = (project_cleanup, doc.path.as_deref()) {
++                clear(path).map_err(EditError::Write)?;
++            }
++            Ok(())
++        });
+         if let Err(e) = refreshed {
+             discard_edit_callbacks(&cx);
+             // Roll back: the edit produced something we cannot display.
+@@ -534,6 +542,12 @@
+             }
+             return Err(e);
+         }
++        if let Some(editor) = doc.editor.as_mut() {
++            if editor.undo.len() > MAX_UNDO {
++                editor.undo.remove(0);
++            }
++            editor.redo.clear();
++        }
+         doc.dirty = true;
+         if let Ok(mut runtime) = doc.js_runtime.lock() {
+             runtime.sync_field_ids(doc.form.iter().map(|f| crate::js::field_object_id(f.obj)));
+@@ -545,6 +559,11 @@
          {
              Arc::make_mut(&mut editor.redaction_lineage).push(doc.generation);
          }
-+        if crate::project_chats::scrubs_conversations(&edit) {
-+            doc.project_chats = Some(crate::project_chats::Data::cleared());
++        if scrub {
++            doc.project_chats = Some(crate::project_chats::Data::cleared(project_cleanup.is_none()));
 +            doc.project_chat_epoch = doc.project_chat_epoch.wrapping_add(1);
 +            doc.info.warnings.push("Saved Wingman conversations were removed with private document information.".into());
 +        }
@@ -449,6 +498,15 @@ diff --git a/crates/sign/src/pdf/listing.rs b/crates/sign/src/pdf/listing.rs
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
 --- a/crates/ui-egui/src/app.rs
 +++ b/crates/ui-egui/src/app.rs
+@@ -293,7 +293,7 @@
+             command_states: Default::default(),
+             rail_side: craft::behavior::DockSide::End,
+             rail_controls_top: false,
+-            session: Session::new(),
++            session: Session::new().with_project_cleanup(craft_ai_agents::wingman::project::SidecarTarget::clear_adjacent),
+             status_captions_lang: None,
+             views: Vec::new(),
+             closed_tabs: Vec::new(),
 @@ -392,6 +392,11 @@
              update_check_at_start: true,
              last_update_prompt_day: None,

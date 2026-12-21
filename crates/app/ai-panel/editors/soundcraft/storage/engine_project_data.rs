@@ -90,6 +90,26 @@ impl ProjectData {
         craft_ai_agents::wingman::project_data::check_json(&extensions).map_err(error)
     }
 
+    pub(crate) fn check_clip_growth(&self, before: &Session, after: &Session) -> Result<()> {
+        // Native paste, loop, split and duplicate allocate new IDs. In-place score
+        // replacements go through check_muz_change before mutating the clip.
+        if before.next_id == after.next_id {
+            return Ok(());
+        }
+        let sources = after.tracks.iter().flat_map(|t| &t.playlists).flat_map(|p| &p.clips).filter_map(|c| c.muz_source.as_deref());
+        // A JSON byte escapes to at most six bytes. Reserve space for the ID,
+        // field names and delimiters; count exact bytes only near the boundary.
+        let mut remaining = if self.extensions.is_empty() { MAX_BYTES - 8 } else { 0 };
+        for source in sources {
+            let upper = (source.voice.len() + source.source.len()).saturating_mul(6).saturating_add(64);
+            let Some(left) = remaining.checked_sub(upper) else {
+                return self.check_muz_change(after, None, &[]);
+            };
+            remaining = left;
+        }
+        Ok(())
+    }
+
     pub(crate) fn check_muz_change(&self, session: &Session, replaced: Option<u64>, added: &[MuzSource]) -> Result<()> {
         let mut sources: Vec<_> = session
             .tracks
@@ -210,6 +230,25 @@ mod tests {
         let mut removed = unaware;
         removed.tracks.clear();
         assert!(!data.write(&removed).unwrap().contains("authored pattern"));
+    }
+
+    #[test]
+    fn looping_an_authored_clip_cannot_make_the_session_unsavable() {
+        let mut session = Session::default();
+        let track = session.add_track(soundcraft_model::TrackKind::Midi, soundcraft_model::ChannelFormat::Mono, None);
+        let id = session.new_clip_id();
+        let mut clip = soundcraft_model::Clip::midi(id, "Phrase", 0, 100, Default::default());
+        clip.muz_source = Some(MuzSource { voice: "Piano".into(), source: "a".repeat(MuzSource::MAX_BYTES) }.into());
+        crate::edit::place_clip(&mut session, track, clip);
+        let mut engine = crate::Engine::new(session);
+        let original = engine.session_arc();
+        let error = engine.execute("clip.loop", &json!({"clip":id.0,"count":512})).unwrap_err();
+        assert!(error.to_string().contains("32 MiB"), "{error}");
+        assert!(Arc::ptr_eq(&original, &engine.session_arc()));
+        assert!(!engine.can_undo());
+        engine.execute("clip.loop", &json!({"clip":id.0,"count":2})).unwrap();
+        let text = engine.project_data.write(engine.session()).unwrap();
+        ProjectData::read(&text).unwrap();
     }
 
     #[test]

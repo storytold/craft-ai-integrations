@@ -9,6 +9,15 @@ impl<S: Default> Wingman<S> {
             ui.colored_label(ui.visuals().error_fg_color, l.tr("Chat history is not saved:"));
             ui.label(error);
             ui.horizontal_wrapped(|ui| {
+                if self.project_binding.detached() && self.turn.is_none() {
+                    ui.menu_button(l.tr("Attach existing chats…"), |ui| {
+                        ui.label(l.tr("Use the history beside this file and merge any new chats in this pane?"));
+                        if ui.button(l.tr("Attach to this project")).clicked() {
+                            self.project_binding.confirm_attachment();
+                            ui.close();
+                        }
+                    });
+                }
                 if self.project_binding.can_retry() && ui.button(l.tr("Retry saving chats")).clicked() {
                     self.retry_project_save();
                 }

@@ -1,9 +1,10 @@
 use super::super::{merge, wire};
 use super::LIMIT;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
@@ -23,6 +24,10 @@ fn regular(path: &Path) -> Result<bool, String> {
 }
 
 pub(super) fn read(project: &Path) -> Result<Option<Value>, String> {
+    Ok(read_stored(project)?.map(|(value, _)| value))
+}
+
+pub(super) fn read_stored(project: &Path) -> Result<Option<(Value, Option<String>)>, String> {
     let path = filename(project)?;
     if !regular(&path)? {
         return Ok(None);
@@ -33,7 +38,43 @@ pub(super) fn read(project: &Path) -> Result<Option<Value>, String> {
     if bytes.len() > LIMIT {
         return Err("The adjacent Wingman session exceeds 16 MiB.".into());
     }
-    super::decode(&bytes).map(Some)
+    super::decode_stored(&bytes).map(Some)
+}
+
+// A replacement guard, not authentication. Bound the I/O even for a multi-GB
+// timeline; include modification time for the bytes we deliberately skip.
+pub(super) fn project_stamp(project: &Path) -> Result<Option<String>, String> {
+    const BLOCK: usize = 8192;
+    fn sample(project: &Path) -> std::io::Result<String> {
+        let mut file = File::open(project)?;
+        let meta = file.metadata()?;
+        let len = meta.len();
+        let mut hash = Sha256::new();
+        hash.update(len.to_le_bytes());
+        let mut bytes = [0; BLOCK];
+        let width = len.min(BLOCK as u64) as usize;
+        let end = len - width as u64;
+        for offset in [0, end / 2, end] {
+            file.seek(SeekFrom::Start(offset))?;
+            file.read_exact(&mut bytes[..width])?;
+            hash.update(&bytes[..width]);
+            if end == 0 {
+                break;
+            }
+        }
+        if len > (3 * BLOCK) as u64
+            && let Ok(time) = meta.modified()?.duration_since(std::time::UNIX_EPOCH)
+        {
+            hash.update(time.as_nanos().to_le_bytes());
+        }
+        Ok(merge::identity(hash.finalize().into()))
+    }
+    match fs::metadata(project) {
+        Ok(meta) if meta.is_file() => sample(project).map(Some).map_err(|e| e.to_string()),
+        Ok(_) => Err("The project path is not a file.".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn create(path: &Path) -> Result<File, String> {
@@ -53,9 +94,9 @@ fn lock(path: &Path) -> Result<File, String> {
     Ok(file)
 }
 
-fn write(path: &Path, value: &Value) -> Result<(), String> {
+fn write(path: &Path, value: &Value, stamp: Option<String>) -> Result<(), String> {
     wire::check_size(value)?;
-    let bytes = super::export(value)?;
+    let bytes = super::encode(value, stamp)?;
     let temporary = path.with_file_name(format!(".wingman-{}.json", merge::new_id()));
     let mut file = create(&temporary)?;
     let result = (|| {
@@ -80,22 +121,23 @@ pub(super) fn store(project: &Path, expected: &Value, value: &Value, persisted: 
     let _lock = lock(&path)?;
     // A missing file is a new project or Save As destination; never compare it to an
     // unrelated document. An existing session is replaced only at the reviewed version.
-    match read(project)? {
-        Some(current) if &current != expected => {
+    let stamp = project_stamp(project)?;
+    match read_stored(project)? {
+        Some((current, _)) if &current != expected => {
             return Err("The adjacent Wingman session changed in another window. Retry saving chats to merge it.".into());
         }
-        Some(current) if &current == value => return Ok(()),
+        Some((current, binding)) if &current == value && binding == stamp => return Ok(()),
         None if persisted => return Err("The adjacent Wingman session was removed; it has not been recreated.".into()),
         _ => {}
     }
-    write(&path, value)
+    write(&path, value, stamp)
 }
 
 pub(super) fn clear(project: &Path) -> Result<(), String> {
     let path = filename(project)?;
     if regular(&path)? {
         let _lock = lock(&path)?;
-        write(&path, &Value::Null)?;
+        write(&path, &Value::Null, None)?;
     }
     Ok(())
 }
@@ -104,7 +146,8 @@ pub(super) fn erase(project: &Path, value: &Value) -> Result<(), String> {
     let path = filename(project)?;
     regular(&path)?;
     let _lock = lock(&path)?;
-    write(&path, value)
+    let stamp = if value.is_null() { None } else { project_stamp(project)? };
+    write(&path, value, stamp)
 }
 
 #[cfg(test)]

@@ -50,24 +50,10 @@ impl SlideApp {
 }
 
 impl Host for SlideApp {
-    fn project_sidecar(&self) -> Option<craft_ai_agents::wingman::project::SidecarTarget> {
-        Some(craft_ai_agents::wingman::project::SidecarTarget { path: self.session.active()?.path.as_ref().map(Into::into), reset: false })
-    }
-    fn project_pane_open(&self) -> bool {
-        self.wingman_open
-    }
+    craft_ai_agents::wingman::tabbed_project!(key: uid, pane: wingman_open);
+
     fn app_name(&self) -> &'static str {
         "DeckCraft"
-    }
-
-    fn project_key(&self) -> Option<String> {
-        self.session.active().map(|d| d.uid.to_string())
-    }
-    fn load_project_conversations(&self, key: &str) -> Result<Option<Value>, String> {
-        self.session.project_conversations(key)
-    }
-    fn store_project_conversations(&mut self, key: &str, value: Value) -> Result<(), String> {
-        self.session.set_project_conversations(key, value)
     }
 
     fn supports_visual(&self) -> bool {

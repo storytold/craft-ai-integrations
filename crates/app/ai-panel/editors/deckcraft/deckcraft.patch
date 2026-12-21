@@ -59,6 +59,19 @@ diff --git a/crates/engine/src/cmd/edit.rs b/crates/engine/src/cmd/edit.rs
      st.selection = e.selection;
      st.interaction = None;
      // A later shape can get an undone copy's id: Duplicate starts over with the usual offset.
+diff --git a/crates/engine/src/cmd/file.rs b/crates/engine/src/cmd/file.rs
+--- a/crates/engine/src/cmd/file.rs
++++ b/crates/engine/src/cmd/file.rs
+@@ -905,7 +905,9 @@
+ fn revert(s: &mut Session, _p: &Value) -> Result<Value> {
+     let st = s.doc_mut()?;
+     st.doc = st.saved_doc.clone();
++    st.project_chats = None;
++    st.project_meta_revision = None;
+     st.history = crate::History { limit: st.history.limit, ..Default::default() };
+     st.revision += 1;
+     ok()
+ }
 diff --git a/crates/engine/src/cmd/transition.rs b/crates/engine/src/cmd/transition.rs
 --- a/crates/engine/src/cmd/transition.rs
 +++ b/crates/engine/src/cmd/transition.rs
