@@ -44,7 +44,7 @@ def native(app, path):
         return True
     if app == "gridcraft":
         if path == "assets/wingman/artcraft-ai-256.png":
-            return False  # the UI embeds the copy owned by wingman/all/runtime
+            return False  # the UI embeds the copy owned by the shared panel runtime
     if path in DOCUMENTS or path in LEGACY_VENDOR:
         return False
     raise ValueError(f"{app}: classify new overlay input: {path}")

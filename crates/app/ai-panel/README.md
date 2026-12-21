@@ -11,7 +11,7 @@ The editor’s optional Cargo include selects the local [permissions bridge](bri
 
 | Change | Location |
 | --- | --- |
-| Message blocks, math spans and context references | [craft-ai-transcript](../crates/app/ai-transcript) |
+| Message blocks, math spans and context references | [craft-ai-transcript](../ai-transcript) |
 | Session history, recovery, and sidecars | [project](all/runtime/src/wingman/project) |
 | Provider configuration, reasoning, streams, and native/browser transports | [provider](all/runtime/src/wingman/provider) |
 | Document metadata, undo and revision tracking | [project_data](all/runtime/src/project_data.rs) |
@@ -19,7 +19,7 @@ The editor’s optional Cargo include selects the local [permissions bridge](bri
 | Build integration used by all editors | [all/source](all/source) |
 | One editor’s tools, UI, native changes, and guide | [editors](editors)/<editor>/ |
 
-The panel and editor bridges build in this workspace. The UI-independent transcript parser belongs to the parent AI workspace. From the repository root, run `cargo test -p craft-ai-transcript --locked` and `cargo test --workspace --manifest-path wingman/Cargo.toml --locked`.
+The panel and editor bridges build in their own workspace so the optional permissions bridge and the stock `craft-ai-agents` stay separate. The transcript parser belongs to the parent AI workspace. From the repository root, run `cargo test -p craft-ai-transcript --locked` and `cargo test --workspace --manifest-path crates/app/ai-panel/Cargo.toml --locked`.
 
 For an offline source distribution, retain the complete sibling checkout, including `crates/app/ai-agents` and `crates/app/ai-transcript`. Cargo's vendoring of registry and Git packages does not copy these local path sources.
 

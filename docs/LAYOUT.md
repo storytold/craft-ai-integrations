@@ -7,8 +7,6 @@ data, consent and jobs. It does not own any app's interface. Each app decides ho
 
 ## In this repository
 
-The optional [Wingman workspace](../wingman/) keeps its shared panel, build bridge and editor-specific adapters separate from the core Cargo workspace. Its UI-independent [transcript parser](../crates/app/ai-transcript/) is available to other clients.
-
 Crates sit in four folders under `crates/`, by what they reach:
 
 | Folder | Crates | Owns |
@@ -16,7 +14,7 @@ Crates sit in four folders under `crates/`, by what they reach:
 | `foundation/` | `ai-core`, `ai-http`, `ai-features`, `ai-native`, `ai-media` | The data model and provider trait (wasm-safe), the one TLS and proxy setting every call uses (with a test that fails if any crate builds an agent without it), the tool catalogue and setup options, secret stores and the shared store, and durable copies of provider media. Hosted and local crates both depend on these. |
 | `api/` | `ai-openai`, `ai-gemini`, `ai-vertex`, `ai-bfl`, `ai-seedance`, `ai-artcraft`, `ai-declarative` | Hosted services that take a key and may cost money. One crate per provider API shape, plus the runner for a provider described by a data file. Each is registered in `ai-client`'s `ProviderFactory`. |
 | `local/` | `ai-comfyui`, `ai-comfy-env`, `ai-sam3`, `ai-engine`, `ai-engine-candle`, `ai-engine-rten`, `ai-engine-burn`, `ai-burn-setup` | Models run on this computer. Local servers reached over loopback (ComfyUI, finding and filling an existing ComfyUI install, SAM 3), and built-in engines: the runner contract, registry and shared provider (`ai-engine`), one crate per engine behind `ai-client`'s `candle`, `rten` and `burn` features, and `ai-burn-setup`, which prepares the saved weights Burn reads. A new model or engine never touches an app. |
-| `app/` | `ai-client`, `ai-egui`, `ai-agents`, `ai-mcp` | What an app or agent calls: the app-facing client and tool desk, theme-neutral egui 0.37 widgets (see the consumer recipe below), the switch that lets AI agents use the Craft apps, and the stdio MCP gateway to the apps' own tools (no AI layer dependencies). |
+| `app/` | `ai-client`, `ai-egui`, `ai-agents`, `ai-mcp`, [`ai-transcript`](../crates/app/ai-transcript/), [`ai-panel`](../crates/app/ai-panel/) | What an app or agent calls: the app-facing client and tool desk, theme-neutral egui 0.37 widgets (see the consumer recipe below), the switch that lets AI agents use the Craft apps, the stdio MCP gateway to the apps' own tools (no AI layer dependencies), the transcript parser and the optional Wingman panel workspace. |
 
 A new crate goes in the folder that matches what it reaches. A crate that calls a hosted service
 is `api/`, even when it also has local parts. Package names do not include the folder, so a

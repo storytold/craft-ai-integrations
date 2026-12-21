@@ -12,7 +12,7 @@ The check reconstructs each original capture, verifies its digest and Git tree a
 
 The check also verifies that the current editor checkouts include the adjacent bridge optionally and forward their default Wingman feature to the UI. Keep the integration checkout beside the eight editor directories.
 
-To check current editor sources after merging upstream, run from `wingman`:
+To check current editor sources after merging upstream, run from `crates/app/ai-panel`:
 
 ```sh
 WINGMAN_EDITORS_DIR=/path/to/editor/repos cargo test -p craft-wingman-source current_editor_bridges -- --ignored --nocapture

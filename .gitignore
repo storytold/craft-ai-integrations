@@ -1,5 +1,5 @@
 target
-wingman/editors/soundcraft/session-format/Cargo.lock
+crates/app/ai-panel/editors/soundcraft/session-format/Cargo.lock
 *.orig
 __pycache__/
 *.pyc
