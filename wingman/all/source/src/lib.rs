@@ -8,6 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(test)]
+mod audit;
 mod delta;
 mod projection;
 

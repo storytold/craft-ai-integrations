@@ -1,4 +1,3 @@
-#[path = "provider_settings/io.rs"]
 mod io;
 use io::config;
 #[cfg(target_arch = "wasm32")]
@@ -6,7 +5,6 @@ use io::decode_config;
 #[cfg(not(target_arch = "wasm32"))]
 pub use io::open_config;
 pub use io::set_config_dir;
-#[path = "provider_settings/policy.rs"]
 mod policy;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,7 +16,6 @@ use super::thinking::{Levels, Thinking};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::wingman::mcp::ServerConfig;
 #[cfg(target_arch = "wasm32")]
-#[path = "browser_settings.rs"]
 pub(super) mod browser;
 
 const SETTINGS_LIMIT: u64 = 1024 * 1024;
@@ -490,5 +487,4 @@ pub fn load() -> Result<Vec<Agent>, String> {
 }
 
 #[cfg(test)]
-#[path = "provider_settings/tests.rs"]
 mod tests;

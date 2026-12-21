@@ -12,7 +12,10 @@ The editor’s optional Cargo include selects the local [permissions bridge](bri
 | Change | Location |
 | --- | --- |
 | Message blocks, math spans and context references | [craft-ai-transcript](../crates/app/ai-transcript) |
-| Chat, providers, tools, rich text, and shared UI | [craft-wingman](all/runtime) |
+| Session history, recovery, and sidecars | [project](all/runtime/src/wingman/project) |
+| Provider configuration, reasoning, streams, and native/browser transports | [provider](all/runtime/src/wingman/provider) |
+| Document metadata, undo and revision tracking | [project_data](all/runtime/src/project_data.rs) |
+| Chat, tools, rich text, and shared UI | [craft-wingman](all/runtime) |
 | Build integration used by all editors | [all/source](all/source) |
 | One editor’s tools, UI, native changes, and guide | [editors](editors)/<editor>/ |
 

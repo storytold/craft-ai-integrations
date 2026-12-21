@@ -1,16 +1,11 @@
 //! Native Wingman provider settings and I/O. Reading settings never contacts a server.
 //! Settings vocabulary: https://zed.dev/docs/ai/use-a-local-model and
 //! https://zed.dev/docs/ai/use-api-access#openai-compatible (public documentation).
-#[path = "provider_settings.rs"]
 mod settings;
-#[path = "provider_stream.rs"]
 mod stream;
 #[cfg(test)]
-#[path = "provider_tests.rs"]
 mod tests;
-#[path = "provider_thinking.rs"]
 mod thinking;
-#[path = "provider_transport.rs"]
 mod transport;
 
 #[cfg(target_arch = "wasm32")]

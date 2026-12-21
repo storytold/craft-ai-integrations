@@ -1,9 +1,7 @@
-#[path = "provider_transport/discovery.rs"]
 mod discovery;
 pub use discovery::{Discovery, discover};
 #[cfg(test)]
 use discovery::{ListingCache, merge_alias_limits, reconcile_listing, served_context};
-#[path = "provider_transport/framing.rs"]
 mod framing;
 use framing::unlabelled_sse;
 use std::collections::HashMap;
@@ -17,7 +15,6 @@ use futures_util::future::{AbortHandle, Abortable};
 #[cfg(not(target_arch = "wasm32"))]
 use reqwest::{Client, Response};
 #[cfg(target_arch = "wasm32")]
-#[path = "browser_fetch.rs"]
 mod browser_fetch;
 #[cfg(target_arch = "wasm32")]
 use browser_fetch::{Client, Response, client, open};
@@ -494,5 +491,4 @@ pub fn summarize(a: &Agent, messages: Vec<Value>, limit: u32, ctx: egui::Context
     launch(&a, messages, Vec::new(), ctx, None, false)
 }
 #[cfg(test)]
-#[path = "provider_transport/tests.rs"]
 mod vision_tests;

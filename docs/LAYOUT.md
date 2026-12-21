@@ -7,6 +7,8 @@ data, consent and jobs. It does not own any app's interface. Each app decides ho
 
 ## In this repository
 
+The optional [Wingman workspace](../wingman/) keeps its shared panel, build bridge and editor-specific adapters separate from the core Cargo workspace. Its UI-independent [transcript parser](../crates/app/ai-transcript/) is available to other clients.
+
 Crates sit in four folders under `crates/`, by what they reach:
 
 | Folder | Crates | Owns |

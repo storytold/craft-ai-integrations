@@ -1,5 +1,6 @@
 //! Bounded, inert project metadata, available without a panel or agent transport.
 use serde_json::Value;
+use std::{collections::BTreeMap, sync::Arc};
 mod json;
 
 /// Match the native JSON reader's recursion limit without allocating another document.
@@ -11,13 +12,39 @@ pub const KEY: &str = "wingman.conversations";
 
 /// Keep legacy project metadata across undo/redo without modifying other extensions.
 /// The host owns copy-on-write and revision tracking; this only changes our key.
-pub fn set_extension<T>(extensions: &mut std::collections::BTreeMap<String, std::sync::Arc<T>>, value: &Option<std::sync::Arc<T>>) {
+pub fn set_extension<T>(extensions: &mut BTreeMap<String, Arc<T>>, value: &Option<Arc<T>>) {
     if let Some(data) = value {
         extensions.insert(KEY.into(), data.clone());
     } else {
         extensions.remove(KEY);
     }
 }
+
+/// A chat-only save must not invalidate an edit approved for the same content.
+pub fn content_revision(native: u64, metadata: Option<(u64, u64)>) -> u64 {
+    metadata.filter(|(revision, _)| *revision == native).map_or(native, |(_, content)| content)
+}
+
+/// Retain the latest chat edit across undo/redo. None means untouched; Some(None)
+/// means an explicit deletion that even an older undo snapshot must respect.
+pub fn restore_chats<D: Clone + PartialEq>(
+    doc: &mut Arc<D>,
+    saved: &Arc<D>,
+    edit: &Option<Option<Arc<Value>>>,
+    read: impl Fn(&D) -> &BTreeMap<String, Arc<Value>>,
+    write: impl Fn(&mut D) -> &mut BTreeMap<String, Arc<Value>>,
+) -> bool {
+    let Some(value) = edit else { return false };
+    if read(doc).get(KEY) == value.as_ref() {
+        return false;
+    }
+    set_extension(write(Arc::make_mut(doc)), value);
+    if doc == saved {
+        *doc = saved.clone();
+    }
+    true
+}
+
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 /// Move opaque uses of our reserved transport name aside without overwriting any value.
@@ -92,6 +119,26 @@ pub fn check_size(value: &Value) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn chat_edits_preserve_saved_identity_and_do_not_resurrect_deleted_chats() {
+        let saved = Arc::new(BTreeMap::from([("other".to_owned(), Arc::new(json!(42)))]));
+        let mut doc = saved.clone();
+        let restore = |doc: &mut _, edit| restore_chats(doc, &saved, &edit, |d| d, |d| d);
+        let chat = Some(Some(Arc::new(json!({"title":"Notes"}))));
+        assert!(restore(&mut doc, chat.clone()));
+        let undo = doc.clone();
+        assert!(!restore(&mut doc, chat));
+        assert!(Arc::ptr_eq(&doc, &undo));
+        assert!(restore(&mut doc, Some(None)));
+        assert!(Arc::ptr_eq(&doc, &saved));
+        doc = undo;
+        assert!(!restore(&mut doc, None));
+        assert!(restore(&mut doc, Some(None)));
+        assert!(Arc::ptr_eq(&doc, &saved));
+        assert_eq!(content_revision(6, Some((6, 4))), 4);
+        assert_eq!(content_revision(7, Some((6, 4))), 7);
+    }
 
     #[test]
     fn opaque_reserved_values_keep_unique_inert_names() {

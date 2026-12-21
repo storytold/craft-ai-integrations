@@ -135,6 +135,28 @@ fn restored_history_cannot_follow_a_changed_destination_or_account_without_confi
 }
 
 #[test]
+fn session_reader_returns_only_conversation_data_for_current_and_archived_threads() {
+    let mut raw = Wingman::<()>::offline_test_fixture().project_snapshot().unwrap();
+    raw["current"]["profile"] = json!({"credential":"discard-me"});
+    raw["current"]["history"] = json!([[
+        {"role":"user","content":"keep this","headers":{"Authorization":"discard-me"}},
+        {"role":"assistant","content":"answer","api_key":"discard-me","reasoning_content":"discard-me"}
+    ]]);
+    let mut archive = raw["current"].clone();
+    archive["id"] = json!("earlier");
+    raw["archives"] = json!([archive]);
+    for bytes in [serde_json::to_vec(&raw).unwrap(), super::sidecar::export(&raw).unwrap().into_bytes()] {
+        let clean = super::sidecar::decode(&bytes).unwrap();
+        let exported = super::sidecar::export(&clean).unwrap();
+        assert!(!exported.contains("discard-me"));
+        for thread in [&clean["current"], &clean["archives"][0]] {
+            assert_eq!(thread["history"][0][0], json!({"role":"user","content":"keep this"}));
+            assert_eq!(thread["history"][0][1]["content"], "answer");
+        }
+    }
+}
+
+#[test]
 fn concurrent_import_retains_receipts_but_not_provider_envelopes() {
     let pane = Wingman::<()>::offline_test_fixture();
     let local = pane.project_snapshot().unwrap();

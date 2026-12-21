@@ -44,9 +44,20 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Value, String> {
     } else {
         value
     };
-    super::wire::check_size(&value)?;
-    super::merge::versions(&value)?;
-    Ok(value)
+    portable(value)
+}
+
+// Keep only the same fields used for thread identity and conflict resolution.
+// Null is a deletion marker, distinct from a missing or empty session.
+fn portable(value: Value) -> Result<Value, String> {
+    if value.is_null() {
+        return Ok(value);
+    }
+    let project = super::merge::read(&value)?;
+    drop(value);
+    let clean = serde_json::to_value(project).map_err(|e| e.to_string())?;
+    super::wire::check_size(&clean)?;
+    Ok(clean)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -163,7 +174,7 @@ impl State {
                 }
                 return Ok(state);
             }
-            state.value = legacy()?.unwrap_or(Value::Null);
+            state.value = portable(legacy()?.unwrap_or(Value::Null))?;
             state.migrate = !state.value.is_null();
         }
         Ok(state)

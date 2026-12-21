@@ -39,8 +39,10 @@ futures-util = { optional = true, version = "0.3", default-features = false, fea
 http = { optional = true, version = "1" }
 url = { optional = true, version = "2" }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[target.'cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))'.dependencies]
 open = { optional = true, version = "5" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { optional = true, version = "0.13", default-features = false, features = ["rustls", "json"] }
 rmcp = { optional = true, version = "3.6", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
 sse-stream = { optional = true, version = "0.2.4" }
