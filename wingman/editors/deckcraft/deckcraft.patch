@@ -91,13 +91,14 @@ diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
      pub doc: Arc<Presentation>,
      pub selection: Selection,
      pub history: History,
-@@ -258,6 +261,8 @@
+@@ -264,7 +267,9 @@
      pub fn new(doc: Presentation, path: Option<String>, title: String) -> Self {
          let doc = Arc::new(doc);
          DocState {
 +            project_chats: None,
 +            project_meta_revision: None,
              saved_doc: doc.clone(),
+             opened_themes: Vec::new(),
              doc,
              selection: Selection::default(),
 diff --git a/crates/model/src/defaults.rs b/crates/model/src/defaults.rs
@@ -169,28 +170,14 @@ diff --git a/crates/pptx/src/lib.rs b/crates/pptx/src/lib.rs
      post_import_timing(bytes, &mut pres);
      Ok(pres)
  }
-@@ -1028,7 +1032,9 @@
- /// Write a `.pptx` package.
- pub fn export(p: &Presentation) -> Result<Vec<u8>, PptxError> {
-     check_table_caps(p)?;
--    let bytes = craft_pptx::export(&convert::pres_to_craft(p), &DeckDefaults)?;
-+    let mut model = convert::pres_to_craft(p);
-+    project_data::write(p, &mut model)?;
-+    let bytes = craft_pptx::export(&model, &DeckDefaults)?;
-     patch_exported_slides(p, bytes)
- }
- 
-@@ -1037,7 +1043,9 @@
- pub fn export_as(p: &Presentation, ext: &str) -> Result<Vec<u8>, PptxError> {
+@@ -1064,6 +1068,7 @@
      check_table_caps(p)?;
      let ext = ext.trim_start_matches('.').to_ascii_lowercase();
--    let bytes = craft_pptx::export_as(&convert::pres_to_craft(p), &DeckDefaults, &ext)?;
-+    let mut model = convert::pres_to_craft(p);
-+    project_data::write(p, &mut model)?;
-+    let bytes = craft_pptx::export_as(&model, &DeckDefaults, &ext)?;
+     let mut exported = convert::pres_to_craft(p);
++    project_data::write(p, &mut exported)?;
+     audio::convert_embedded_flac(&mut exported)?;
+     let bytes = craft_pptx::export_as(&exported, &DeckDefaults, &ext)?;
      patch_exported_slides(p, bytes)
- }
- 
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
 --- a/crates/ui-egui/src/app.rs
 +++ b/crates/ui-egui/src/app.rs

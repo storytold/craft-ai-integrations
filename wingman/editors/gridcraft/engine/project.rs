@@ -5,17 +5,10 @@ use std::sync::Arc;
 
 impl DocState {
     pub fn project_content_revision(&self) -> u64 {
-        self.project_meta_revision.filter(|(native, _)| *native == self.revision).map_or(self.revision, |(_, content)| content)
+        project::content_revision(self.revision, self.project_meta_revision)
     }
-    pub(crate) fn preserve_project_chats(&mut self) {
-        let Some(value) = &self.project_chats else { return };
-        if self.wb.extensions.get(project::KEY) == value.as_ref() {
-            return;
-        }
-        project::set_extension(&mut Arc::make_mut(&mut self.wb).extensions, value);
-        if self.wb == self.saved {
-            self.wb = self.saved.clone();
-        }
+    pub(crate) fn preserve_project_chats(&mut self) -> bool {
+        project::restore_chats(&mut self.wb, &self.saved, &self.project_chats, |d| &d.extensions, |d| &mut d.extensions)
     }
 }
 
@@ -28,10 +21,8 @@ impl Session {
         project::check_size(&value)?;
         let d = self.docs.iter_mut().find(|d| d.uid.to_string() == key).ok_or("The workbook is closed.")?;
         let content = d.project_content_revision();
-        let before = d.wb.clone();
         d.project_chats = Some((!value.is_null()).then(|| Arc::new(value)));
-        d.preserve_project_chats();
-        if !Arc::ptr_eq(&before, &d.wb) {
+        if d.preserve_project_chats() {
             d.revision += 1;
             d.project_meta_revision = Some((d.revision, content));
         }

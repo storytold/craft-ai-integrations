@@ -5,17 +5,10 @@ use std::sync::Arc;
 
 impl DocState {
     pub fn project_content_revision(&self) -> u64 {
-        self.project_meta_revision.filter(|(native, _)| *native == self.revision).map_or(self.revision, |(_, content)| content)
+        project::content_revision(self.revision, self.project_meta_revision)
     }
-    pub(crate) fn preserve_project_chats(&mut self) {
-        let Some(value) = &self.project_chats else { return };
-        if self.doc.extensions.get(project::KEY) == value.as_ref() {
-            return;
-        }
-        project::set_extension(&mut Arc::make_mut(&mut self.doc).extensions, value);
-        if self.doc == self.saved_doc {
-            self.doc = self.saved_doc.clone();
-        }
+    pub(crate) fn preserve_project_chats(&mut self) -> bool {
+        project::restore_chats(&mut self.doc, &self.saved_doc, &self.project_chats, |d| &d.extensions, |d| &mut d.extensions)
     }
 }
 
@@ -28,10 +21,8 @@ impl Session {
         project::check_size(&value)?;
         let d = self.docs.iter_mut().find(|d| d.identity_epoch.to_string() == key).ok_or("The document is closed.")?;
         let content = d.project_content_revision();
-        let before = d.doc.clone();
         d.project_chats = Some((!value.is_null()).then(|| Arc::new(value)));
-        d.preserve_project_chats();
-        if !Arc::ptr_eq(&before, &d.doc) {
+        if d.preserve_project_chats() {
             d.bump_revision();
             d.project_meta_revision = Some((d.revision, content));
         }
@@ -44,6 +35,23 @@ mod tests {
     use super::*;
     use designcraft_doc::{Document, build::NewDocument};
     use serde_json::json;
+
+    #[test]
+    fn history_cannot_restore_removed_chats_into_a_new_document() {
+        let mut s = Session::new();
+        let mut doc = Document::new(&NewDocument::default());
+        doc.extensions.insert(project::KEY.into(), Arc::new(json!({"draft":"Old chat"})));
+        doc.extensions.insert("other".into(), Arc::new(json!("retained")));
+        s.add_document(DocState::new(doc, None));
+        let key = s.active().unwrap().identity_epoch.to_string();
+        s.execute("frame.create", &json!({"rect":[72, 72, 200, 200]})).unwrap();
+        s.set_project_conversations(&key, Value::Null).unwrap();
+        s.execute("edit.history.newDocument", &json!({"index":0})).unwrap();
+        let copy = s.active().unwrap();
+        assert_ne!(copy.identity_epoch.to_string(), key);
+        assert!(!copy.doc.extensions.contains_key(project::KEY));
+        assert_eq!(copy.doc.extensions.get("other").map(Arc::as_ref), Some(&json!("retained")));
+    }
 
     #[test]
     fn native_project_keeps_conversations_without_content_undo_steps() {

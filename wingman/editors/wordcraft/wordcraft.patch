@@ -227,7 +227,7 @@ diff --git a/crates/engine/src/cmd/review/proofing.rs b/crates/engine/src/cmd/re
 diff --git a/crates/engine/src/cmd/text.rs b/crates/engine/src/cmd/text.rs
 --- a/crates/engine/src/cmd/text.rs
 +++ b/crates/engine/src/cmd/text.rs
-@@ -21,10 +21,13 @@
+@@ -23,10 +23,13 @@
  use unicode::{ins_char, insert_break, insert_code, toggle_unicode};
  pub use unicode::{oem_code_page, system_code_pages, system_oem_code_page};
  
@@ -240,13 +240,13 @@ diff --git a/crates/engine/src/cmd/text.rs b/crates/engine/src/cmd/text.rs
 +        CommandSpec::new("text.insertAtPosition", "Insert at Position", "Editing", insert_at_position).when(position_disabled).params(r#"{"at": Pos, "end"?: Pos, "text": string, "raw"?: bool, "paragraphs"?: bool}"#),
          CommandSpec::new("text.newParagraph", "New Paragraph", "Editing", new_paragraph).key("Enter"),
          CommandSpec::new("text.lineBreak", "Line Break", "Editing", line_break).key("Shift+Enter"),
-         CommandSpec::new("text.pageBreak", "Page Break", "Insert › Pages", |s, _| insert_break(s, PAGE_BREAK)).key("Mod+Enter"),
+         CommandSpec::new("text.pageBreak", "Page Break", "Insert › Pages", |s, _| page_break(s)).key("Mod+Enter"),
 diff --git a/crates/engine/src/cmd/text/autoformat.rs b/crates/engine/src/cmd/text/autoformat.rs
 --- a/crates/engine/src/cmd/text/autoformat.rs
 +++ b/crates/engine/src/cmd/text/autoformat.rs
-@@ -67,12 +67,24 @@
- /// trigger character records the IME outcome, and list, AutoCorrect, dash and double-space
- /// AutoFormat run as a separate undo step when they rewrite the paragraph.
+@@ -119,12 +119,22 @@
+ /// trigger character or a word-ending IME commit runs AutoCorrect, and list, dash and double-space
+ /// AutoFormat run on their own keyboard trigger. Rewrites get a separate undo step.
  pub(super) fn insert(s: &mut Session, v: &Value) -> CmdResult {
 +    insert_with_target(s, v, true)
 +}
@@ -262,20 +262,17 @@ diff --git a/crates/engine/src/cmd/text/autoformat.rs b/crates/engine/src/cmd/te
      let raw = p::bool(v, "raw").unwrap_or(false);
      if p::bool(v, "paragraphs").unwrap_or(false) {
 -        return insert_paragraphs(s, text);
--    }
--    typing_options(s, text);
 +        return insert_paragraphs(s, text, keyboard, raw);
-+    }
-+    if keyboard {
-+        typing_options(s, text);
-+    }
+     }
+-    let overtyped = typing_options(s, text);
++    let overtyped = keyboard && typing_options(s, text);
      let smart_quote = if raw { None } else { autoformat(s, text) };
      let was_collapsed = s.sel.is_collapsed();
-     let effect = type_text_effect(s, smart_quote.as_deref().unwrap_or(text))?;
+     let effect = type_with_overtype_caret(s, smart_quote.as_deref().unwrap_or(text), overtyped)?;
 diff --git a/crates/engine/src/cmd/text/enter_tab.rs b/crates/engine/src/cmd/text/enter_tab.rs
 --- a/crates/engine/src/cmd/text/enter_tab.rs
 +++ b/crates/engine/src/cmd/text/enter_tab.rs
-@@ -86,20 +86,34 @@
+@@ -87,20 +87,33 @@
  /// one undo step instead of a command and a whole-document snapshot per line (#3692). Where
  /// Enter would do nothing (a one-line control, a check box, a list) the text is refused and,
  /// like any failed command, nothing of it stays. More than [`MAX_TYPED_PARAGRAPHS`] lines are
@@ -289,10 +286,9 @@ diff --git a/crates/engine/src/cmd/text/enter_tab.rs b/crates/engine/src/cmd/tex
      if lines > MAX_TYPED_PARAGRAPHS {
          return Err(CmdError::Params(format!("text.insert: `text` has {lines} lines; type at most {MAX_TYPED_PARAGRAPHS} paragraphs per call")));
      }
--    typing_options(s, &text);
-+    if keyboard {
-+        typing_options(s, &text);
-+    } else if text.is_empty() && !s.sel.is_collapsed() {
+-    let overtyped = typing_options(s, &text);
++    let overtyped = keyboard && typing_options(s, &text);
++    if !keyboard && text.is_empty() && !s.sel.is_collapsed() {
 +        type_text(s, "")?;
 +        return sel_result(s);
 +    }
@@ -313,7 +309,7 @@ diff --git a/crates/engine/src/cmd/text/enter_tab.rs b/crates/engine/src/cmd/tex
 +            }
          }
          if !line.is_empty() {
-             type_text(s, line)?;
+             type_with_overtype_caret(s, line, overtyped)?;
 diff --git a/crates/engine/src/io.rs b/crates/engine/src/io.rs
 --- a/crates/engine/src/io.rs
 +++ b/crates/engine/src/io.rs
@@ -401,9 +397,9 @@ diff --git a/crates/engine/src/session/snapshot.rs b/crates/engine/src/session/s
              doc,
              sel,
              view: _,
-@@ -256,8 +257,9 @@
-         self.ime_text_join = ime_text_join;
+@@ -271,8 +272,9 @@
          self.ime_body_epoch = ime_body_epoch;
+         self.find = find;
          self.join_anchor = join_anchor;
 +        let project_changed = self.preserve_project_chats();
          self.touch();
@@ -562,7 +558,7 @@ diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
  pub mod credits;
  pub mod crop;
  pub mod dialogs;
-@@ -388,6 +390,9 @@
+@@ -415,6 +417,9 @@
  
  /// The application.
  pub struct WordApp {
@@ -571,7 +567,7 @@ diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
 +    writing: crate::wingman::Writing,
      pub session: Session,
      pub ui: prefs::Prefs,
-     pub services: Services,
+     /// Shared like the recent list itself, so a change of agent access invalidates every window.
 diff --git a/crates/ui-egui/src/options.rs b/crates/ui-egui/src/options.rs
 --- a/crates/ui-egui/src/options.rs
 +++ b/crates/ui-egui/src/options.rs

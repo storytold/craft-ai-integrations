@@ -9,16 +9,10 @@ fn read(doc: &deckcraft_model::Presentation) -> Result<Option<Value>, String> {
 
 impl DocState {
     pub fn project_content_revision(&self) -> u64 {
-        self.project_meta_revision.filter(|(native, _)| *native == self.revision).map_or(self.revision, |(_, content)| content)
+        project::content_revision(self.revision, self.project_meta_revision)
     }
-    pub(crate) fn preserve_project_chats(&mut self) {
-        let Some(value) = &self.project_chats else { return };
-        if self.doc.extensions.get(project::KEY) != value.as_ref() {
-            project::set_extension(&mut Arc::make_mut(&mut self.doc).extensions, value);
-            if self.doc == self.saved_doc {
-                self.doc = self.saved_doc.clone();
-            }
-        }
+    pub(crate) fn preserve_project_chats(&mut self) -> bool {
+        project::restore_chats(&mut self.doc, &self.saved_doc, &self.project_chats, |d| &d.extensions, |d| &mut d.extensions)
     }
 }
 
@@ -34,10 +28,8 @@ impl Session {
         let value = (!value.is_null()).then(|| Arc::new(value));
         let d = self.docs.iter_mut().find(|d| d.uid.to_string() == key).ok_or("The presentation is closed.")?;
         let content = d.project_content_revision();
-        let before = d.doc.clone();
         d.project_chats = Some(value);
-        d.preserve_project_chats();
-        if !Arc::ptr_eq(&before, &d.doc) {
+        if d.preserve_project_chats() {
             d.revision += 1;
             d.project_meta_revision = Some((d.revision, content));
         }

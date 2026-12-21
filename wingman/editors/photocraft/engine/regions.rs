@@ -1,10 +1,64 @@
-use super::{CommandSpec, Document, EngineError, Mean, Rect, Result, Session, Value, averaging_model, bad, json, layers_param, sampled_document};
+use super::{CommandSpec, Document, EngineError, Rect, Result, Session, Value, averaging_model, bad, json, layers_param, quantize, sampled_document};
+use photocraft_color::{ColorMode, PixelFormat, SampleType};
 use photocraft_compose::RenderBandsError;
 use photocraft_raster::Surface;
 use serde::Deserialize;
 
 const ID: &str = "document.sampleRegions";
 const MAX_PIXELS: u64 = 4 * 1024 * 1024;
+
+// Streaming counterpart to sample_cmds::average. The mask weights both coverage
+// and area; retain integer channel units until the final tie-to-even rounding.
+struct Mean {
+    fmt: PixelFormat,
+    depth: SampleType,
+    levels: f32,
+    sum: [f64; 8],
+    alpha: f64,
+    weight: f64,
+}
+
+impl Mean {
+    fn new(mode: ColorMode, depth: SampleType) -> Self {
+        let levels = match depth {
+            SampleType::U8 => 255.0,
+            SampleType::U16 => 65_535.0,
+            SampleType::F32 => 1.0,
+        };
+        Self { fmt: PixelFormat::new(mode, depth, false), depth, levels, sum: [0.0; 8], alpha: 0.0, weight: 0.0 }
+    }
+
+    fn add(&mut self, p: [f32; 4], weight: f64) {
+        if !weight.is_finite() || weight <= 0.0 {
+            return;
+        }
+        self.weight += weight;
+        if p[3] <= 0.0 || p.iter().any(|v| !v.is_finite()) {
+            return;
+        }
+        let mass = f64::from(p[3].min(1.0)) * weight;
+        let mut native = [0.0; 8];
+        let n = photocraft_raster::from_rgba_into(&self.fmt, p, &mut native).min(self.fmt.channels()).min(native.len());
+        for (s, v) in self.sum.iter_mut().zip(&native[..n]) {
+            let scaled = *v * self.levels;
+            let level = if scaled.is_finite() { f64::from(scaled) } else { f64::from(*v) * f64::from(self.levels) };
+            *s += level * mass;
+        }
+        self.alpha += mass;
+    }
+
+    fn rgba(&self) -> [f32; 4] {
+        if self.alpha <= 0.0 {
+            return [0.0; 4];
+        }
+        let native = self.sum.map(|sum| match self.depth {
+            SampleType::F32 => (sum / self.alpha) as f32,
+            _ => quantize((sum / self.alpha).round_ties_even() as f32 / self.levels, self.depth),
+        });
+        let [r, g, b, _] = photocraft_raster::to_rgba(&self.fmt, &native[..self.fmt.channels().min(native.len())]);
+        [r, g, b, quantize((self.alpha / self.weight) as f32, self.depth)]
+    }
+}
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -101,7 +155,8 @@ pub(super) fn spec() -> CommandSpec {
                 Some(Some(true)) => Some(d.doc.selection.as_ref().ok_or_else(|| bad(ID, "selectionOnly requires a pixel selection"))?),
                 Some(None) => return Err(bad(ID, "selectionOnly must be a boolean")),
             };
-            let source = sampled_document(&d.doc, d.active_layer, which).ok_or_else(|| bad(ID, "the requested sampling mode needs an active layer"))?;
+            let source =
+                sampled_document(&d.doc, d.active_layer, which).ok_or_else(|| bad(ID, "the requested sampling mode needs an active layer"))?;
             let scratch = photocraft_raster::spill::read_error_generation();
             let results = rects.into_iter().map(|r| measure(&source, r, mask)).collect::<Result<Vec<_>>>()?;
             photocraft_raster::spill::check_since(scratch).map_err(EngineError::Other)?;
@@ -116,8 +171,21 @@ pub(super) fn spec() -> CommandSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use photocraft_color::{ColorMode, PixelFormat, SampleType};
     use photocraft_doc::{Layer, Size};
+
+    #[test]
+    fn uniform_masks_match_eyedropper_at_half_levels() {
+        for (depth, max) in [(SampleType::U8, 255.0), (SampleType::U16, 65_535.0)] {
+            for low in [2.0, 3.0, 80.0, 127.0, 210.0] {
+                let pixels = [[low / max, 0.0, 0.0, 1.0], [(low + 1.0) / max, 0.0, 0.0, 1.0]];
+                let mut mean = Mean::new(ColorMode::Rgb, depth);
+                for p in pixels {
+                    mean.add(p, 0.5);
+                }
+                assert_eq!(mean.rgba(), super::super::average(&pixels, ColorMode::Rgb, depth));
+            }
+        }
+    }
 
     #[test]
     fn transparent_pixels_and_mask_holes_are_not_color_samples() {

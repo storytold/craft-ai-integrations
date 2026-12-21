@@ -13,28 +13,17 @@ fn read(doc: &Document) -> Result<Option<Value>, String> {
     Ok(doc.extensions.get(project::KEY).map(|v| (**v).clone()))
 }
 
-fn write(doc: &mut Document, value: Option<&Arc<Value>>) -> bool {
-    if doc.extensions.get(project::KEY) == value {
+fn write(doc: &mut Document, value: &Option<Arc<Value>>) -> bool {
+    if doc.extensions.get(project::KEY) == value.as_ref() {
         return false;
     }
-    match value {
-        Some(value) => {
-            doc.extensions.insert(project::KEY.into(), value.clone());
-        }
-        None => {
-            doc.extensions.remove(project::KEY);
-        }
-    }
+    project::set_extension(&mut doc.extensions, value);
     true
 }
 
 impl Session {
     pub fn project_content_revision(&self) -> u64 {
-        self.project_chats
-            .get(&self.document_id)
-            .map(|data| data.revision)
-            .filter(|(native, _)| *native == self.rev)
-            .map_or(self.rev, |(_, content)| content)
+        project::content_revision(self.rev, self.project_chats.get(&self.document_id).map(|data| data.revision))
     }
     pub fn project_conversations(&self, key: &str) -> Result<Option<Value>, String> {
         if self.document_id.to_string() == key {
@@ -50,16 +39,15 @@ impl Session {
         let id = key.parse::<u64>().map_err(|e| e.to_string())?;
         let revision = if self.document_id == id {
             let content = self.project_content_revision();
-            if write(&mut self.doc, value.as_ref()) {
+            if write(&mut self.doc, &value) {
                 self.dirty = true;
                 self.rev = self.rev.wrapping_add(1);
             }
             (self.rev, content)
         } else {
             let doc = self.others.iter_mut().find(|d| d.id() == id).ok_or("The document is closed.")?;
-            let content =
-                self.project_chats.get(&id).map(|d| d.revision).filter(|(native, _)| *native == doc.rev).map_or(doc.rev, |(_, content)| content);
-            if write(&mut doc.doc, value.as_ref()) {
+            let content = project::content_revision(doc.rev, self.project_chats.get(&id).map(|d| d.revision));
+            if write(&mut doc.doc, &value) {
                 doc.dirty = true;
                 doc.rev = doc.rev.wrapping_add(1);
             }
@@ -72,7 +60,7 @@ impl Session {
 
     pub(super) fn preserve_project_chats(&mut self) -> bool {
         if let Some(data) = self.project_chats.get(&self.document_id) {
-            return write(&mut self.doc, data.value.as_ref());
+            return write(&mut self.doc, &data.value);
         }
         false
     }

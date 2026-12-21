@@ -66,6 +66,14 @@ diff --git a/crates/engine/src/settings/schema.rs b/crates/engine/src/settings/s
 diff --git a/crates/format/src/project_folder/editor.rs b/crates/format/src/project_folder/editor.rs
 --- a/crates/format/src/project_folder/editor.rs
 +++ b/crates/format/src/project_folder/editor.rs
+@@ -286,6 +286,6 @@
+         });
+         self.files = writer.files;
+-        self.schema = SCHEMA_VERSION;
++        self.schema = crate::schema::version_for(after);
+         self.saved_media_paths = saved_media_paths;
+         self.revision.clone_from(&revision);
+         Ok(SaveResult { revision, bytes, move_backups: backups })
 @@ -689,6 +689,7 @@
          narrations,
          notes,
@@ -82,6 +90,15 @@ diff --git a/crates/format/src/project_folder/editor.rs b/crates/format/src/proj
          saved_media_paths,
      }
  }
+@@ -752,6 +754,7 @@
+ /// The envelope record of `metadata`, with the inventory of `project`.
+ fn envelope(metadata: &Project, view: &ProjectView, project: &Project) -> io::Result<Value> {
+-    let out = EnvelopeOut { format: FORMAT_ID, schema_version: SCHEMA_VERSION, generator: crate::generator(), project: metadata, view: Some(view) };
++    let schema_version = crate::schema::version_for(metadata);
++    let out = EnvelopeOut { format: FORMAT_ID, schema_version, generator: crate::generator(), project: metadata, view: Some(view) };
+     let mut value = serde_json::to_value(out)?;
+     // In the order `ProjectRecords::split` finds the items, by their keys as text.
+     let mut inventory: Vec<_> = project.items.keys().map(|id| (id.0.to_string(), id.0)).collect();
 diff --git a/crates/format/src/project_folder/mod.rs b/crates/format/src/project_folder/mod.rs
 --- a/crates/format/src/project_folder/mod.rs
 +++ b/crates/format/src/project_folder/mod.rs
@@ -116,11 +133,10 @@ diff --git a/crates/format/src/lib.rs b/crates/format/src/lib.rs
  #[cfg(test)]
 @@ -60,7 +61,8 @@
  
- pub use atomic::{atomic_write, atomic_write_new, atomic_write_no_follow};
+ pub use atomic::{atomic_write, atomic_write_new, atomic_write_no_follow, atomic_write_with};
  
--pub use craft_fcproj_format::{FORMAT_ID, FormatError, MIGRATIONS, Migration, OLDEST_SCHEMA, SCHEMA_VERSION, detect_version, migrate_with};
-+pub use craft_fcproj_format::{FORMAT_ID, FormatError, Migration, OLDEST_SCHEMA, detect_version, migrate_with};
-+pub use schema::{MIGRATIONS, SCHEMA_VERSION, split_records, join_records};
+ pub use craft_fcproj_format::{FORMAT_ID, FormatError, MIGRATIONS, Migration, OLDEST_SCHEMA, SCHEMA_VERSION, detect_version, migrate_with};
++pub use schema::{join_records, split_records};
  
  /// Largest project file this build will read (256 MiB). Project JSON is read whole, so
  /// larger files would commit several times their size in memory before validation.

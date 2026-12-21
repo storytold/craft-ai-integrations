@@ -1,14 +1,14 @@
 diff --git a/apps/photocraft/src/main.rs b/apps/photocraft/src/main.rs
 --- a/apps/photocraft/src/main.rs
 +++ b/apps/photocraft/src/main.rs
-@@ -747,6 +747,9 @@
-             // the first (R71); the app then runs on that context.
-             PhotocraftApp::setup_window_with_preferences(&cc.egui_ctx, Default::default(), decision, services::config_dir().as_deref(), &interface);
+@@ -831,6 +831,9 @@
+             let windows = craft::ui::shell::embed::listed_monitors(cc);
+             PhotocraftApp::setup_window_with_preferences(&cc.egui_ctx, Default::default(), decision, services::config_dir().as_deref(), &interface, windows);
              let mut app = PhotocraftApp::with_context(cc.egui_ctx.clone(), session, services);
 +            if let Some(dir) = services::config_dir() {
 +                photocraft_ui_egui::set_wingman_config_dir(dir);
 +            }
-             app.open_suite(&cc.egui_ctx);
+             app.open_suite(&cc.egui_ctx, app_dirs::suite_themes_dir(app_dirs::current()).as_deref());
              app.min_frame_ms = uncapped.then_some(1000.0 / 240.0);
              // Only the title bar's free gap drags the window, never the menus (mac_window.rs).
 diff --git a/apps/photocraft/src/services.rs b/apps/photocraft/src/services.rs
@@ -34,14 +34,14 @@ diff --git a/crates/algo/src/tone.rs b/crates/algo/src/tone.rs
  
  fn luma(c: [f32; 3]) -> f32 {
      0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
-@@ -362,6 +364,8 @@
+@@ -456,6 +456,8 @@
  mod tests {
      use super::*;
  
 +    craft_ai_agents::wingman::bind!(photocraft_hue_math_tests);
 +
-     /// #6278: the Result swatch is the sampled colour after the shift, and a picked Result sets
-     /// the sliders that give it.
+     /// #6278, #26051: the Result swatch is the sampled colour after the shift; a picked Result
+     /// round-trips hue and saturation and sets lightness to the plain HSL lightness difference.
      #[test]
 diff --git a/crates/doc/src/lib.rs b/crates/doc/src/lib.rs
 --- a/crates/doc/src/lib.rs
@@ -323,120 +323,12 @@ diff --git a/crates/engine-core/src/cmd/sample_cmds.rs b/crates/engine-core/src/
  
  /// The Sample Size choices: 1 = Point Sample, otherwise the side of the averaged square.
  pub const SAMPLE_SIZES: [u32; 7] = [1, 3, 5, 11, 31, 51, 101];
-@@ -118,28 +120,51 @@
- /// CMYK conversions use the CMYK space active on this thread
- /// (`photocraft_color::convert::with_cmyk_space`).
- pub fn average(px: &[[f32; 4]], mode: ColorMode, depth: SampleType) -> [f32; 4] {
--    let fmt = PixelFormat::new(mode, depth, false);
--    let n = fmt.channels().min(8);
--    let mut sum = [0.0f64; 8];
--    let mut alpha = 0.0f64;
--    let mut native = [0.0f32; 8];
-+    let mut mean = Mean::new(mode, depth);
-     for p in px {
-+        mean.add(*p, 1.0);
-+    }
-+    mean.rgba()
-+}
-+
-+struct Mean {
-+    fmt: PixelFormat,
-+    depth: SampleType,
-+    channels: usize,
-+    sum: [f64; 8],
-+    alpha: f64,
-+    weight: f64,
-+}
-+
-+impl Mean {
-+    fn new(mode: ColorMode, depth: SampleType) -> Self {
-+        let fmt = PixelFormat::new(mode, depth, false);
-+        Self { fmt, depth, channels: fmt.channels().min(8), sum: [0.0; 8], alpha: 0.0, weight: 0.0 }
-+    }
-+
-+    fn add(&mut self, p: [f32; 4], weight: f64) {
-+        self.weight += weight;
-         let a = if p[3].is_finite() { p[3].clamp(0.0, 1.0) } else { 0.0 };
--        if a <= 0.0 || p[..3].iter().any(|v| !v.is_finite()) {
--            continue;
--        }
--        let k = photocraft_raster::from_rgba_into(&fmt, *p, &mut native).min(n);
--        for (s, v) in sum.iter_mut().zip(&native[..k]) {
--            *s += f64::from(*v) * f64::from(a);
--        }
--        alpha += f64::from(a);
--    }
--    if px.is_empty() || alpha <= 0.0 {
--        return [0.0; 4];
--    }
--    let mean: Vec<f32> = sum[..n].iter().map(|s| quantize((s / alpha) as f32, depth)).collect();
--    let [r, g, b, _] = photocraft_raster::to_rgba(&fmt, &mean);
--    [r, g, b, quantize((alpha / px.len() as f64) as f32, depth)]
-+        if a <= 0.0 || weight == 0.0 || p[..3].iter().any(|v| !v.is_finite()) {
-+            return;
-+        }
-+        let a = f64::from(a) * weight;
-+        let mut native = [0.0; 8];
-+        let k = photocraft_raster::from_rgba_into(&self.fmt, p, &mut native).min(self.channels);
-+        for (s, v) in self.sum.iter_mut().zip(&native[..k]) {
-+            *s += f64::from(*v) * a;
-+        }
-+        self.alpha += a;
-+    }
-+
-+    fn rgba(&self) -> [f32; 4] {
-+        if self.alpha <= 0.0 {
-+            return [0.0; 4];
-+        }
-+        let native = self.sum.map(|s| quantize((s / self.alpha) as f32, self.depth));
-+        let [r, g, b, _] = photocraft_raster::to_rgba(&self.fmt, &native[..self.channels]);
-+        [r, g, b, quantize((self.alpha / self.weight) as f32, self.depth)]
-+    }
- }
- 
- /// The document that renders what `which` samples: the whole document, or a copy with the layers
-@@ -344,24 +369,27 @@
- }
- 
- pub fn specs() -> Vec<CommandSpec> {
--    vec![CommandSpec {
--        id: "document.sampleColor",
--        label: "Sample Color",
--        menu: &[],
--        shortcut: None,
--        params: r##"{"x":f64,"y":f64,"size":"point"|1|3|5|11|31|51|101=1,"sampleLayer":"current"|"currentAndBelow"|"all"|"allNoAdjustments"|"currentAndBelowNoAdjustments"="all","zoom":f64? (the view zoom, 1 = 100 %: at 100 % and below an N by N Average covers (N+1)×(N+1) screen pixels, as in Photoshop; missing: the centred square)} → [r,g,b,a] (the Eyedropper's Sample Size and Sample: the composite pixel, or the average of the size×size square centred on it (without `zoom`; with it, the zoom-dependent box above), clipped to the canvas; transparent off the canvas)"##,
--        enabled: |s| s.active().map(|_| ()).ok_or_else(|| "no document open".into()),
--        run: |s: &mut Session, p: &Value| {
--            const CMD: &str = "document.sampleColor";
--            let (x, y) = (coord(CMD, p, "x")?, coord(CMD, p, "y")?);
--            let size = size_param(CMD, p)?;
--            let zoom = zoom_param(CMD, p)?;
--            let which = layers_param(CMD, p)?;
--            let d = s.active().ok_or(EngineError::NoDocument)?;
--            Ok(json!(sample_color_at(&d.doc, d.active_layer, x, y, size, zoom, which)))
-+    vec![
-+        CommandSpec {
-+            id: "document.sampleColor",
-+            label: "Sample Color",
-+            menu: &[],
-+            shortcut: None,
-+            params: r##"{"x":f64,"y":f64,"size":"point"|1|3|5|11|31|51|101=1,"sampleLayer":"current"|"currentAndBelow"|"all"|"allNoAdjustments"|"currentAndBelowNoAdjustments"="all","zoom":f64? (the view zoom, 1 = 100 %: at 100 % and below an N by N Average covers (N+1)×(N+1) screen pixels, as in Photoshop; missing: the centred square)} → [r,g,b,a] (the Eyedropper's Sample Size and Sample: the composite pixel, or the average of the size×size square centred on it (without `zoom`; with it, the zoom-dependent box above), clipped to the canvas; transparent off the canvas)"##,
-+            enabled: |s| s.active().map(|_| ()).ok_or_else(|| "no document open".into()),
-+            run: |s: &mut Session, p: &Value| {
-+                const CMD: &str = "document.sampleColor";
-+                let (x, y) = (coord(CMD, p, "x")?, coord(CMD, p, "y")?);
-+                let size = size_param(CMD, p)?;
-+                let zoom = zoom_param(CMD, p)?;
-+                let which = layers_param(CMD, p)?;
-+                let d = s.active().ok_or(EngineError::NoDocument)?;
-+                Ok(json!(sample_color_at(&d.doc, d.active_layer, x, y, size, zoom, which)))
-+            },
-+            journal: false,
+@@ -403,7 +405,7 @@
+             Ok(json!(sample_color_at(&d.doc, d.active_layer, x, y, size, zoom, which)))
          },
--        journal: false,
+         journal: false,
 -    }]
-+        regions::spec(),
-+    ]
++    }, regions::spec()]
  }
  
  #[cfg(test)]
@@ -469,7 +361,7 @@ diff --git a/crates/engine-core/src/cmd/selection_cmds.rs b/crates/engine-core/s
 diff --git a/crates/engine-core/src/cmd/smart_cmds/filters.rs b/crates/engine-core/src/cmd/smart_cmds/filters.rs
 --- a/crates/engine-core/src/cmd/smart_cmds/filters.rs
 +++ b/crates/engine-core/src/cmd/smart_cmds/filters.rs
-@@ -75,6 +75,9 @@
+@@ -85,6 +85,9 @@
      ctx.check()?;
      let canvas = doc.bounds();
      let renderable = source_bytes(&doc.metadata, &smart(doc, id)?.source).is_some();
@@ -478,12 +370,12 @@ diff --git a/crates/engine-core/src/cmd/smart_cmds/filters.rs b/crates/engine-co
 +    }
      let sm = smart_mut(doc, id)?;
      if renderable {
-         if let Some(sel) = selection
+         refuse_kept_filter(sm, None)?;
 diff --git a/crates/engine-core/src/cmd/smart_cmds/rendering.rs b/crates/engine-core/src/cmd/smart_cmds/rendering.rs
 --- a/crates/engine-core/src/cmd/smart_cmds/rendering.rs
 +++ b/crates/engine-core/src/cmd/smart_cmds/rendering.rs
-@@ -216,7 +216,7 @@
-     let params = crate::distort_cmds::placed_puppet_params(&f.command, &f.params, sm);
+@@ -281,7 +281,7 @@
+     }
      let rendered = if f.command == "image.adjustments.equalize" {
          ctx.check()?;
 -        crate::adjust_cmds::adjust_as_filter("equalize", &params, cur, sm.filter_mask.as_ref())?
@@ -494,12 +386,12 @@ diff --git a/crates/engine-core/src/cmd/smart_cmds/rendering.rs b/crates/engine-
 diff --git a/crates/engine-core/src/cmd/table/model/layer_menu.rs b/crates/engine-core/src/cmd/table/model/layer_menu.rs
 --- a/crates/engine-core/src/cmd/table/model/layer_menu.rs
 +++ b/crates/engine-core/src/cmd/table/model/layer_menu.rs
-@@ -205,7 +205,7 @@
+@@ -217,7 +217,7 @@
              "Select Layer",
              [],
              None,
--            r##"{"layer":id|str|{"index":uint}|{"ordinal":"Trgt|Frwr|Bckw|Frnt|Back"} | "name":str,"occurrence":index?,"mode":"replace|toggle|range|add|remove"="replace"} | {"layers":[id,…]} (layers: exactly these selected, the last active; typed references use the recorded full layer stack; name occurrence: zero-based document walk order; required for duplicate names; toggle = ⌘-click, range = ⇧-click, remove = deselect it, keeping at least one)"##,
-+            r##"{"layer":id|str|{"index":uint}|{"ordinal":"Trgt|Frwr|Bckw|Frnt|Back"} | "name":str,"occurrence":index?,"mode":"replace|toggle|range|add|remove"="replace"} | {"layers":[id,…],"mode":"replace|toggle|add|remove"="replace"} (multiple IDs validated together, duplicates count once. Replace targets exactly these layers with the last active. Typed references use the recorded full layer stack; name occurrence: zero-based document walk order; required for duplicate names; toggle = ⌘-click, range = ⇧-click, remove = deselect it, keeping at least one)"##,
+-            r##"{"layer":id|str|{"name":str}|{"background":true}|{"psdId":uint}|{"index":uint}|{"ordinal":"Trgt|Frwr|Bckw|Frnt|Back"}?,"name":str?,"occurrence":index?,"mode":"replace|toggle|range|add|remove"="replace","layers":[id,…]?} (psdId: the layer's id in its PSD file; choose layer, name, or layers; layers selects exactly those IDs with the last active; typed references use the recorded full layer stack; name occurrence is zero-based document walk order and is required for duplicate names; remove keeps at least one layer selected)"##,
++            r##"{"layer":id|str|{"name":str}|{"background":true}|{"psdId":uint}|{"index":uint}|{"ordinal":"Trgt|Frwr|Bckw|Frnt|Back"}?,"name":str?,"occurrence":index?,"mode":"replace|toggle|range|add|remove"="replace","layers":[id,…]?} (psdId: the layer's id in its PSD file; choose layer, name, or layers; layers applies replace, add, remove or toggle to distinct IDs; replace selects exactly those IDs with the last active; typed references use the recorded full layer stack; name occurrence is zero-based document walk order and is required for duplicate names; remove keeps at least one layer selected)"##,
              has_doc,
              crate::layer_multi_cmds::select
          ),
@@ -776,7 +668,7 @@ diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
 +            wingman_launcher: None,
              session,
              ui: UiState::default(),
-             services,
+             shown_scratch_error: None,
 diff --git a/crates/ui-egui/src/app/commands.rs b/crates/ui-egui/src/app/commands.rs
 --- a/crates/ui-egui/src/app/commands.rs
 +++ b/crates/ui-egui/src/app/commands.rs
@@ -820,8 +712,8 @@ diff --git a/crates/ui-egui/src/app/frame.rs b/crates/ui-egui/src/app/frame.rs
          #[cfg(not(target_arch = "wasm32"))]
          let capture_unissued = self.poll_captures(ctx);
          #[cfg(target_arch = "wasm32")]
-@@ -254,13 +255,15 @@
-             .options_bar_layout(|app| Some(panels::region_versions::options_bar_layout(app)))
+@@ -274,13 +274,15 @@
+             .fixed_floating_options_bar(1100, 14, 34)
              .status(shell_status, |app| Some(panels::region_versions::status_bar(app)), |ui, _cx, app| panels::status_bar(app, ui))
              .body(|ui, cx, app| {
 +                let panels_hidden = cx.shell().is_some_and(|shell| shell.panels_hidden());
@@ -960,10 +852,11 @@ diff --git a/crates/ui-egui/src/dialogs/export_dialog/tests.rs b/crates/ui-egui/
 diff --git a/crates/ui-egui/src/input/shortcuts.rs b/crates/ui-egui/src/input/shortcuts.rs
 --- a/crates/ui-egui/src/input/shortcuts.rs
 +++ b/crates/ui-egui/src/input/shortcuts.rs
-@@ -309,6 +309,13 @@
+@@ -385,7 +385,14 @@
  /// screen color picker is open.
  pub fn handle(app: &mut PhotocraftApp, ctx: &egui::Context) {
      let fired = std::mem::take(&mut app.framework.fired);
+     let declined = std::mem::take(&mut app.framework.declined);
 +    if app.wingman_open && app.wingman.composer_focused(ctx) {
 +        let mut releases = fired;
 +        releases.retain(|f| f.phase == craft::ui::runtime::commands::FirePhase::Release);
@@ -996,8 +889,8 @@ diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
  mod input;
  mod prefs;
  mod services;
-@@ -323,6 +325,11 @@
- type InfoSampleKey = (DocId, i32, i32, u64, u32, u32);
+@@ -336,6 +336,11 @@
+ pub(crate) type TypeLayouts = ((u64, u64, u64), HashMap<u64, std::sync::Arc<photocraft_text::TextLayout>>);
  
  pub struct PhotocraftApp {
 +    wingman: craft_ai_agents::wingman::Wingman,
@@ -1007,7 +900,7 @@ diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
 +    wingman_launcher: Option<egui::Id>,
      pub session: Session,
      pub ui: UiState,
-     pub services: Services,
+     /// The scratch disk message the status bar last showed (see `app::show_scratch_status`).
 diff --git a/crates/ui-egui/src/panels/region_versions.rs b/crates/ui-egui/src/panels/region_versions.rs
 --- a/crates/ui-egui/src/panels/region_versions.rs
 +++ b/crates/ui-egui/src/panels/region_versions.rs
@@ -1019,14 +912,14 @@ diff --git a/crates/ui-egui/src/panels/region_versions.rs b/crates/ui-egui/src/p
      let rows = craft::ui::menu::bar::is_open(app.ctx()).then(|| version(app, ()));
      settings(
          app,
-@@ -133,6 +134,7 @@
+@@ -174,6 +174,7 @@
              keys,
              crate::menus::zoom_out_at_minimum(app),
              rows,
 +            wingman,
+             // A menu shown whole, and its reopen after Show All Menu Items (#14333).
+             (app.menu_show_all.full.as_deref(), app.menu_show_all.reopen.is_some()),
          ),
-     )
- }
 diff --git a/crates/ui-egui/src/panels/title_bar.rs b/crates/ui-egui/src/panels/title_bar.rs
 --- a/crates/ui-egui/src/panels/title_bar.rs
 +++ b/crates/ui-egui/src/panels/title_bar.rs
@@ -1089,14 +982,14 @@ diff --git a/crates/ui-egui/src/panels/title_bar/tests.rs b/crates/ui-egui/src/p
 diff --git a/crates/ui-egui/src/prefs/prefs_ui/fields.rs b/crates/ui-egui/src/prefs/prefs_ui/fields.rs
 --- a/crates/ui-egui/src/prefs/prefs_ui/fields.rs
 +++ b/crates/ui-egui/src/prefs/prefs_ui/fields.rs
-@@ -268,6 +268,7 @@
+@@ -938,6 +938,7 @@
  fn label_override(key: &str) -> Option<&'static str> {
      Some(match key {
          "appearanceMode" => "Appearance Mode",
 +        "showWingmanPane" => "Show Wingman pane",
-         "arrowKeysRotateBrushTip" => "Arrow Keys Rotate Brush Tip",
-         "exrAcesCg" => "Open color-less EXR as ACEScg",
-         "darkTheme" => "Dark Theme",
+         // Interface › Presentation, as the reference application labels the three rows (#25953). The search still
+         // finds them by "Language", "font size" and "scale" (the label's words and the key).
+         "language" => "UI Language",
 diff --git a/crates/ui-egui/src/prefs/prefs_ui/tests.rs b/crates/ui-egui/src/prefs/prefs_ui/tests.rs
 --- a/crates/ui-egui/src/prefs/prefs_ui/tests.rs
 +++ b/crates/ui-egui/src/prefs/prefs_ui/tests.rs

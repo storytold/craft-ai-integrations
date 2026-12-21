@@ -13,16 +13,16 @@ diff --git a/apps/gridcraft/src/app_dirs.rs b/apps/gridcraft/src/app_dirs.rs
 diff --git a/apps/gridcraft/src/main.rs b/apps/gridcraft/src/main.rs
 --- a/apps/gridcraft/src/main.rs
 +++ b/apps/gridcraft/src/main.rs
-@@ -584,6 +584,9 @@
-         && let Err(e) = session.execute("file.new", json!({"sample": s}))
-     {
-         log::warn!("sample {s}: {e}");
-+    }
+@@ -635,6 +635,9 @@
+             None => logger.no_file(),
+         }
+     }
 +    if let Some(dir) = config_dir() {
 +        gridcraft_ui_egui::wingman::set_config_dir(dir);
-     }
-     let mut app = SheetApp::new(session, services());
++    }
+     let mut app = SheetApp::new(Session::new(), services());
      app.watch_desktop_theme();
+     // Load the saved region and then the explicit override before a sample, blank workbook
 diff --git a/crates/calc/src/recalc/graph.rs b/crates/calc/src/recalc/graph.rs
 --- a/crates/calc/src/recalc/graph.rs
 +++ b/crates/calc/src/recalc/graph.rs
@@ -205,20 +205,28 @@ diff --git a/crates/engine/src/cmd/edit.rs b/crates/engine/src/cmd/edit.rs
                  has_clipboard,
                  paste_special
              )
-@@ -212,6 +233,7 @@
+@@ -214,10 +235,11 @@
      }
-     super::extra::keep_watch_list(&now, &mut d.wb);
+     let list_kept = super::extra::keep_watch_list(&now, &mut d.wb);
      super::extra::keep_page_breaks(d, &now);
 +    d.preserve_project_chats();
+     d.apply_region(region);
      d.calc.rebuild(&d.wb);
+     if let Some(rewrite) = list_kept {
+         super::name_readers::recalc_after_rewrite(&mut d.calc, std::sync::Arc::make_mut(&mut d.wb), rewrite);
+     }
      d.revision += 1;
      Ok(json!({"undone": label}))
-@@ -235,6 +257,7 @@
+@@ -243,10 +265,11 @@
      }
-     super::extra::keep_watch_list(&now, &mut d.wb);
+     let list_kept = super::extra::keep_watch_list(&now, &mut d.wb);
      super::extra::keep_page_breaks(d, &now);
 +    d.preserve_project_chats();
+     d.apply_region(region);
      d.calc.rebuild(&d.wb);
+     if let Some(rewrite) = list_kept {
+         super::name_readers::recalc_after_rewrite(&mut d.calc, std::sync::Arc::make_mut(&mut d.wb), rewrite);
+     }
      d.revision += 1;
      Ok(json!({"redone": label}))
 diff --git a/crates/engine/src/cmd/edit/cell.rs b/crates/engine/src/cmd/edit/cell.rs
@@ -506,14 +514,14 @@ diff --git a/crates/engine/src/cmd/extra.rs b/crates/engine/src/cmd/extra.rs
  use window::{arrange_all, custom_views, hide_window, new_window, ruler, set_view, split, switch_windows, unhide_window, watch_window};
  pub(crate) use window::{keep_page_breaks, keep_view_modes, keep_watch_list, window_param};
  
-@@ -242,6 +242,7 @@
+@@ -251,6 +251,7 @@
              new_script
          ),
          cmd!(query "automate.allScripts", "All Scripts", ["Automate", "Scripting Tools"], None, "{} → saved scripts", has_doc, all_scripts),
 +        cmd!(query "automate.getScript", "Read Script", [], None, "{name} → {name, commands}: reads a native Automate script without running it", has_doc, get_script),
-         cmd!(
-             "automate.runScript",
-             "Run Script",
+         // The journal stores its exact steps as one replayable command, preserving the script's
+         // single undo boundary even if the stored script is later deleted.
+         CommandSpec {
 diff --git a/crates/engine/src/cmd/extra/scripts.rs b/crates/engine/src/cmd/extra/scripts.rs
 --- a/crates/engine/src/cmd/extra/scripts.rs
 +++ b/crates/engine/src/cmd/extra/scripts.rs
@@ -1196,22 +1204,23 @@ diff --git a/crates/model/src/store.rs b/crates/model/src/store.rs
 diff --git a/crates/model/src/workbook.rs b/crates/model/src/workbook.rs
 --- a/crates/model/src/workbook.rs
 +++ b/crates/model/src/workbook.rs
-@@ -247,6 +247,8 @@
+@@ -434,7 +434,9 @@
  
  #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
  pub struct Workbook {
 +    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
 +    pub extensions: std::collections::BTreeMap<String, Arc<serde_json::Value>>,
      pub sheets: Vec<Arc<Sheet>>,
-     pub names: Vec<DefinedName>,
+     /// Written through [`Workbook::names_mut`] only (see [`DefinedNames`]).
+     pub names: DefinedNames,
      pub styles: StyleTable,
-@@ -635,6 +637,7 @@
+@@ -855,6 +857,7 @@
      /// A new workbook with one sheet, "Sheet1".
      pub fn new() -> Workbook {
          Workbook {
 +            extensions: Default::default(),
              sheets: vec![Arc::new(Sheet::new("Sheet1"))],
-             names: vec![],
+             names: DefinedNames::default(),
              styles: StyleTable::default(),
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
 --- a/crates/ui-egui/src/app.rs
@@ -1235,15 +1244,18 @@ diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
 diff --git a/crates/ui-egui/src/app/commands.rs b/crates/ui-egui/src/app/commands.rs
 --- a/crates/ui-egui/src/app/commands.rs
 +++ b/crates/ui-egui/src/app/commands.rs
-@@ -8,6 +8,8 @@
+@@ -8,9 +8,11 @@
      pub fn run(&mut self, id: &str, params: Json) -> Result<Json, String> {
 +        self.follow_active_window();
+         // All UI entry points share this boundary: remember a border preset only
+         // after the engine accepts it. Without a preset, the engine uses "bottom".
+         let border_preset =
+             if id == "home.borders" { Some(params.get("preset").and_then(Json::as_str).unwrap_or("bottom").to_owned()) } else { None };
          let r = self.run_command(id, params);
 +        self.follow_active_window();
-         // This copy leaves the system clipboard alone: note what it holds, so Paste can tell
-         // that GridCraft's copy is newer while that text is still there.
-         if matches!(id, "edit.copy" | "edit.cut") && r.is_ok() {
-             self.clipboard_text_at_copy = self.system_clipboard_text();
+         if r.is_ok()
+             && let Some(preset) = border_preset
+         {
 @@ -17,6 +17,22 @@
      }
  
@@ -1325,16 +1337,15 @@ diff --git a/crates/ui-egui/src/backstage.rs b/crates/ui-egui/src/backstage.rs
 diff --git a/crates/ui-egui/src/backstage/options.rs b/crates/ui-egui/src/backstage/options.rs
 --- a/crates/ui-egui/src/backstage/options.rs
 +++ b/crates/ui-egui/src/backstage/options.rs
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,6 @@
  use super::{Key, Language, Modifiers, SheetApp, Ui, dim, i18n, json, section, vec2};
  
--/// Excel's File › Options page: General (display theme, interface language and Show formula bar),
-+/// Excel's File › Options page: General (display theme, interface language, interface size and
-+/// Show formula bar),
- /// Editing (AutoComplete) and Save (the autosave checkbox toggling `app.ui.autosave`), plus Formulas
- /// (calculation mode and iterative calculation) and the display options for this workbook (sheet
- /// tabs and scroll bars) when a document is active. Theme, language, formula
-@@ -19,6 +20,14 @@
+-/// Excel's File › Options page: General (display theme, interface language, default zoom for new
++/// Excel's File › Options page: General (display theme, interface language, interface size, default zoom for new
+ /// workbooks, default Accounting currency and its position, and Show formula bar), Editing (Edit
+ /// cells on double-click and AutoComplete) and Save (the autosave checkbox toggling
+ /// `app.ui.autosave`), plus Formulas
+@@ -22,6 +22,14 @@
      if ui.checkbox(&mut highlight_row, lang.tr("Highlight the active cell's row")).changed() {
          app.run_or_alert("options.highlightActiveRow", json!({"on": highlight_row}));
      }
@@ -1348,18 +1359,18 @@ diff --git a/crates/ui-egui/src/backstage/options.rs b/crates/ui-egui/src/backst
 +    }
      ui.add_space(18.0);
      section(ui, lang, "Options|Editing");
-     let mut autocomplete = app.ui.autocomplete;
-@@ -89,7 +98,9 @@
-     );
- }
- 
--/// The display theme and interface language controls of the General section.
-+/// The display theme, interface language and interface size controls of the General section. The
-+/// interface size is also in the View tab (#230); it is here too, beside the theme and language, where
-+/// application settings are looked for.
+     let mut edit_directly = app.ui.edit_directly_in_cells;
+@@ -99,7 +107,8 @@
+-/// The display theme, interface language, default zoom, default currency and currency position
+-/// controls of the General section.
++/// The display theme, interface language, default zoom, default currency, currency position
++/// and interface size controls of the General section. Interface size is also in the View tab.
++/// It is here too, beside the theme and language, where application settings are looked for.
  fn general_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
      egui::Grid::new("backstage_options_general").num_columns(2).spacing(vec2(18.0, 10.0)).show(ui, |ui| {
          let label = ui.label(lang.tr("Display theme"));
+         let mode = app.ui.theme_mode();
+         let current = match mode {
 @@ -126,6 +137,22 @@
              .response
              .labelled_by(label.id);
@@ -1412,16 +1423,6 @@ diff --git a/crates/ui-egui/src/code_editor.rs b/crates/ui-egui/src/code_editor.
 diff --git a/crates/ui-egui/src/control.rs b/crates/ui-egui/src/control.rs
 --- a/crates/ui-egui/src/control.rs
 +++ b/crates/ui-egui/src/control.rs
-@@ -110,8 +110,9 @@
- /// window afterwards unless the command itself switched windows.
- fn run_in(app: &mut SheetApp, target: gridcraft_engine::Target, id: &str, params: Json) -> Result<Json, String> {
-     let guard = app.session.enter_target(target).map_err(|e| e.to_string())?;
-     let r = run(app, id, params);
-     app.session.leave_target(guard);
-+    app.follow_active_window();
-     r
- }
- 
 @@ -261,6 +263,8 @@
              let language_params = format!("{{language: {}}} (alias: code)", crate::i18n::Language::code_list("|"));
              for (id, label, params) in [
@@ -1881,10 +1882,10 @@ diff --git a/crates/ui-egui/src/window_ui.rs b/crates/ui-egui/src/window_ui.rs
      editor: Option<editor::EditState>,
      text_box_editor: Option<text_box::EditState>,
      dialog: Option<dialogs::Dialog>,
-@@ -53,10 +54,21 @@
- }
+@@ -67,10 +68,21 @@
+         }
+     }
  
- impl SheetApp {
 +    pub(crate) fn set_wingman_visible(&mut self, visible: bool) {
 +        self.ui.show_wingman_pane = visible;
 +        if !visible {
@@ -2009,10 +2010,11 @@ diff --git a/crates/ui-egui/tests/it/file_menu.rs b/crates/ui-egui/tests/it/file
 diff --git a/crates/xlsx/src/lib.rs b/crates/xlsx/src/lib.rs
 --- a/crates/xlsx/src/lib.rs
 +++ b/crates/xlsx/src/lib.rs
-@@ -26,6 +26,7 @@
+@@ -28,7 +28,8 @@
  mod package;
  mod passthrough;
  mod pivot;
+ mod pivot_model;
 +craft_ai_agents::wingman::bind!(gridcraft_xlsx_project_data);
  mod python_part;
  mod read;
@@ -2031,8 +2033,8 @@ diff --git a/crates/xlsx/src/package.rs b/crates/xlsx/src/package.rs
 diff --git a/crates/xlsx/src/read.rs b/crates/xlsx/src/read.rs
 --- a/crates/xlsx/src/read.rs
 +++ b/crates/xlsx/src/read.rs
-@@ -654,6 +654,7 @@
-     wb.preserved = kept.workbook(&mut cx, &wb_part, &wb_xml, &file_to_model, libreoffice_ref_syntax.is_some());
+@@ -695,6 +695,7 @@
+     crate::document_properties::promote(&mut wb, custom_properties);
      let active_rel = sheet_els.get(active_tab).and_then(|sheet| sheet.attr("id"));
      remember_imported_chart_tab(&wb, active_rel.filter(|_| matches!(file_to_model.get(active_tab), Some(None))));
 +    crate::project_data::read(&mut wb, &mut cx);

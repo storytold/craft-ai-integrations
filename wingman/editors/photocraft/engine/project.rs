@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 impl DocState {
     pub fn project_content_revision(&self) -> u64 {
-        self.project_meta_revision.filter(|(native, _)| *native == self.revision).map_or(self.revision, |(_, content)| content)
+        project::content_revision(self.revision, self.project_meta_revision)
     }
     pub(super) fn preserve_project_chats(&mut self) -> bool {
         let Some(value) = &self.project_chats else { return false };

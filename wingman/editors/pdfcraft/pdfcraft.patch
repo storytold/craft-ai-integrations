@@ -1,28 +1,3 @@
-diff --git a/crates/automation/src/dispatch.rs b/crates/automation/src/dispatch.rs
---- a/crates/automation/src/dispatch.rs
-+++ b/crates/automation/src/dispatch.rs
-@@ -972,6 +972,9 @@
-         let text = a.str("text")?.to_owned();
-         let wanted: String = text.split_whitespace().collect();
-         let mut out = self.apply(a, Edit::EditTextLine { page, line: line as usize - 1, text })?;
-+        if wanted.is_empty() {
-+            return Ok(out);
-+        }
-         let doc = self.doc(a)?;
-         let after = doc.text_lines(page);
-         // The edited line is looked for in this order, and only a line that shows the requested
-diff --git a/crates/automation/src/tools.rs b/crates/automation/src/tools.rs
---- a/crates/automation/src/tools.rs
-+++ b/crates/automation/src/tools.rs
-@@ -1830,7 +1830,7 @@
-             .with(schema(json!({ "doc": doc() }), &["doc"])),
-         t("doc_open_revision", "Open a revision", "Open saved revision `revision` (1 = the oldest) of a document as a new, unsaved document, to see the file as it was then.")
-             .with(schema(json!({ "doc": doc(), "revision": { "type": "integer", "minimum": 1 } }), &["doc", "revision"])),
--        t("doc_optimize", "Optimize PDF", "Write an optimized copy to `path` (Acrobat's PDF Optimizer). preset: standard (default; Reduce File Size's choices) or mobile (images to 96 ppi above 144, JPEG high quality); the options below change it. compatibility: retain (default; keeps the document's version, or 1.5 when object streams are written), 1.4, 1.5, 1.6, 1.7 or 2.0. merge_fragments (default true) first puts a page picture drawn as many stacked image strips (as some PDF printers write it) back together into one image, so it can be resampled (merged_images, fragments_merged). color / gray: { downsample, ppi, above_ppi, compression: jpeg|zip|retain, quality 1–100 } (defaults: downsample to 150 ppi above 225, JPEG 60). mono: { downsample, ppi, above_ppi, compression: ccitt_g4|jbig2|retain } for black-and-white images and image masks (default: averaged down to 300 ppi above 450 ppi, counted in images_resampled; stored losslessly as CCITT Group 4 or JBIG2 (or 1-bit Flate, once resampled or packed from more bits) when that is smaller, up to 16 JBIG2 images sharing one symbol dictionary (/JBIG2Globals) where that is smaller still (image masks and DeviceGray images named directly, of at most 64 Mi pixels, which redaction can store again without it), Group 3 fax images, JBIG2 images, black-and-white RGB and indexed images using only palette entries 0 and 1 among them, counted in images_recompressed; a picture's stencil /Mask and one-bit /SMask are stored again the same way, at their size, not resampled and sharing no dictionary, counted as images; retain resamples only, a CCITT image staying CCITT, a JBIG2 image JBIG2 and any other becoming Flate). Images past what one run may decode stay as they are, counted in images_refused; streams it only stores with Flate past that stay LZW, uncounted. Images are measured where pages draw them and replaced only when smaller. discard_*: thumbnails (default true), alternate_images (true), tags, search_index (removes the catalog's /PieceInfo entries whose application name contains \"index\" in any letter case; search_indexes), print_settings (entries removed: print_settings), form_actions (submit, import and reset actions removed: form_actions; the fields and links stay, and the actions chained after one still run); flate_unencoded (true); object_streams (default true; always off for 1.4); lzw_to_flate (true) decodes LZW streams and stores them with Flate instead, leaving any it cannot decode unchanged (lzw_streams counts the streams converted); flate_predictor: off (default), png or auto PNG-predicts the image samples stored with Flate (colour and grey images set to zip, which are then stored again at their size if they are 8-bit and eligible for recompression (a JPEG one set to zip is converted to Flate with or without this option), the soft mask of any colour or grey image it resamples, JPEG ones included, 1-bit Flate images, and unfiltered images flate_unencoded compresses), auto only where that is smaller (images_predicted); remove_invalid_links and remove_unreferenced_dests (true); discard_external_refs takes GoToR, GoToE, Launch and ImportData actions, and Thread actions with /F, out of links and bookmarks, removes a link left with nothing to do, and keeps links within the document and web links (external_links, external_bookmarks); images and forms the pages list but never draw are always dropped (unused_xobjects). discard: Remove Hidden Information categories (metadata, attachments, comments, form-fields, hidden-text, hidden-layers, bookmarks, links-actions-scripts, private-data). Signed documents are refused, and so are documents whose security doesn't allow changes. target_bytes (optional): if the copy is larger, retry with up to 5 progressively stronger image settings (downsample to at most 110, 96, 72, 54, 36 ppi, applied to colour and grey images; images set to JPEG also get JPEG quality at most 45, 35, 28, 20, 12, while zip and retain images keep their encoding and only get the lower ppi) and stop at the first copy that fits; reports target_reached, attempts and target_settings, and writes the smallest copy with target_reached false when none fits. Without it nothing changes. The open document is unchanged.")
-+        t("doc_optimize", "Optimize PDF", "Write an optimized copy to `path` (Acrobat's PDF Optimizer). preset: standard (default; Reduce File Size's choices) or mobile (images to 96 ppi above 144, JPEG high quality); the options below change it. compatibility: retain (default; keeps the document's version, or 1.5 when object streams are written), 1.4, 1.5, 1.6, 1.7 or 2.0. merge_fragments (default true) first puts a page picture drawn as many stacked image strips (as some PDF printers write it) back together into one image, so it can be resampled (merged_images, fragments_merged). color / gray: { downsample, ppi, above_ppi, compression: jpeg|zip|retain, quality 1–100 } (defaults: downsample to 150 ppi above 225, JPEG 60). mono: { downsample, ppi, above_ppi, compression: ccitt_g4|jbig2|retain } for black-and-white images and image masks (default: averaged down to 300 ppi above 450 ppi, counted in images_resampled; stored losslessly as CCITT Group 4 or JBIG2 (or 1-bit Flate, once resampled or packed from more bits) when that is smaller, up to 16 JBIG2 images sharing one symbol dictionary (/JBIG2Globals) where that is smaller still (image masks and DeviceGray images named directly, of at most 64 Mi pixels, which redaction can store again without it), Group 3 fax images, JBIG2 images, black-and-white RGB and indexed images using only palette entries 0 and 1 among them, counted in images_recompressed; a picture's stencil /Mask and one-bit /SMask are stored again the same way, at their size, not resampled and sharing no dictionary, counted as images; retain resamples only, a CCITT image staying CCITT, a JBIG2 image JBIG2 and any other becoming Flate). Images past what one run may decode stay as they are, counted in images_refused; streams it only stores with Flate past that stay LZW, uncounted. Images are measured where pages draw them and replaced only when smaller. discard_*: thumbnails (default true), alternate_images (true), tags, search_index (removes the catalog's /PieceInfo entries whose application name contains \"index\" in any letter case; search_indexes), print_settings (entries removed: print_settings), form_actions (submit, import and reset actions removed: form_actions; the fields and links stay, and the actions chained after one still run); flate_unencoded (true); object_streams (default true; always off for 1.4); lzw_to_flate (true) decodes LZW streams and stores them with Flate instead, leaving any it cannot decode unchanged (lzw_streams counts the streams converted); flate_predictor: off (default), png or auto PNG-predicts the image samples stored with Flate (colour and grey images set to zip, which are then stored again at their size if they are 8-bit and eligible for recompression (a JPEG one set to zip is converted to Flate with or without this option), the soft mask of any colour or grey image it resamples, JPEG ones included, 1-bit Flate images, and unfiltered images flate_unencoded compresses), auto only where that is smaller (images_predicted); remove_invalid_links and remove_unreferenced_dests (true); discard_external_refs takes GoToR, GoToE, Launch and ImportData actions, and Thread actions with /F, out of links and bookmarks, removes a link left with nothing to do, and keeps links within the document and web links (external_links, external_bookmarks); images and forms the pages list but never draw are always dropped (unused_xobjects). discard: Remove Hidden Information categories (metadata, attachments, comments, form-fields, hidden-text, hidden-layers, bookmarks, links-actions-scripts, private-data). Signed documents are refused. Documents whose security doesn't allow changes are refused when discard requests at least one category. target_bytes (optional): if the copy is larger, retry with up to 5 progressively stronger image settings (downsample to at most 110, 96, 72, 54, 36 ppi, applied to colour and grey images; images set to JPEG also get JPEG quality at most 45, 35, 28, 20, 12, while zip and retain images keep their encoding and only get the lower ppi) and stop at the first copy that fits; reports target_reached, attempts and target_settings, and writes the smallest copy with target_reached false when none fits. Without it nothing changes. The open document is unchanged.")
-             .cmd("optimize.advanced")
-             .with(schema(
-                 json!({
 diff --git a/crates/automation/tests/it/automation.rs b/crates/automation/tests/it/automation.rs
 --- a/crates/automation/tests/it/automation.rs
 +++ b/crates/automation/tests/it/automation.rs
@@ -102,9 +77,9 @@ diff --git a/crates/engine/src/open.rs b/crates/engine/src/open.rs
 diff --git a/crates/engine/src/optimizer.rs b/crates/engine/src/optimizer.rs
 --- a/crates/engine/src/optimizer.rs
 +++ b/crates/engine/src/optimizer.rs
-@@ -73,7 +73,7 @@
+@@ -113,7 +113,7 @@
+             return Err(EditError::NotPermitted("changes to the document"));
          }
-         let editor = doc.editor.as_ref().ok_or_else(|| EditError::ReadOnly(doc.read_only_reason.clone().unwrap_or_default()))?;
          Ok(OptimizeJob {
 -            cos: editor.cos.clone(),
 +            cos: doc.project_chat_cos(&editor.cos)?.into_owned(),
@@ -131,46 +106,47 @@ diff --git a/crates/engine/src/optimizer.rs b/crates/engine/src/optimizer.rs
 diff --git a/crates/engine/src/session/editing.rs b/crates/engine/src/session/editing.rs
 --- a/crates/engine/src/session/editing.rs
 +++ b/crates/engine/src/session/editing.rs
-@@ -49,6 +49,9 @@
+@@ -104,7 +104,10 @@
  pub(crate) fn run_checked_edit(next: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut EditCtx) -> Result<(), EditError> {
      let result = guard(|| run_edit(next, edit, cx))
          .unwrap_or_else(|m| Err(EditError::Invalid(format!("{} failed unexpectedly ({m}); the document was not changed", edit.label()))));
+     let result = result.and_then(|()| drop_stale_measurement_entries(next, cx));
 +    if result.is_ok() {
 +        crate::project_chats::scrub_cos(next, edit);
 +    }
      let refusal = cx.js.as_mut().and_then(|runner| runner.refused.take());
      if refusal.is_some() || result.is_err() {
          discard_edit_callbacks(cx);
-@@ -206,6 +209,7 @@
-             return Ok(None);
-         }
+@@ -293,6 +296,7 @@
+         // are taken now and checked once the last layout is done, before the edit is kept.
+         let comments_before = if imports_data(&edit) { comments_without_permission(cx.permissions.as_ref(), &editor.cos) } else { None };
          let next = editor.cos.clone();
 +        let next = if crate::project_chats::scrubs_conversations(&edit) { doc.project_chat_cos(&next)?.into_owned() } else { next };
          if !js_off && uses_scripts(&edit) {
              let mut runner = js::JsRunner::new(&next, &name, highlight);
              runner.runtime = doc.js_runtime.clone();
-@@ -217,7 +221,7 @@
+@@ -304,7 +308,7 @@
          cx.renamed_fields.clear();
          cx.redaction_overlays.clear();
          cx.redaction_marks.clear();
--        Ok(Some(BegunEdit { edit, next, cx, scope, is_xfa, signed, generation: doc.generation }))
-+        Ok(Some(BegunEdit { edit, next, cx, scope, is_xfa, signed, generation: doc.project_content_generation() }))
+-        Ok(Some(BegunEdit { edit, next, cx, scope, is_xfa, signed, generation: doc.generation, comments_before }))
++        Ok(Some(BegunEdit { edit, next, cx, scope, is_xfa, signed, generation: doc.project_content_generation(), comments_before }))
      }
  
      /// The last part of [`Session::apply`]: keep the edit [`Session::begin_edit`] prepared once
-@@ -231,7 +235,7 @@
+@@ -318,7 +322,7 @@
      ) -> Result<Option<pdfcraft_edit::text::forms::Preparation>, EditError> {
-         let BegunEdit { edit, mut next, mut cx, mut scope, is_xfa, signed, generation } = begun;
+         let BegunEdit { edit, mut next, mut cx, mut scope, is_xfa, signed, generation, comments_before } = begun;
          let doc = self.doc_mut(id)?;
 -        if doc.generation != generation {
 +        if doc.project_content_generation() != generation {
              discard_edit_callbacks(&cx);
              return Err(EditError::Invalid("the document changed while the form's script ran; what it did was not kept".into()));
          }
-@@ -430,6 +434,11 @@
-             runtime.sync_field_ids(doc.form.iter().map(|f| crate::js::field_object_id(f.obj)));
+@@ -545,6 +549,11 @@
+         {
+             Arc::make_mut(&mut editor.redaction_lineage).push(doc.generation);
          }
-         doc.generation += 1;
 +        if crate::project_chats::scrubs_conversations(&edit) {
 +            doc.project_chats = Some(crate::project_chats::Data::cleared());
 +            doc.project_chat_epoch = doc.project_chat_epoch.wrapping_add(1);
@@ -227,18 +203,18 @@ diff --git a/crates/engine/src/session/save.rs b/crates/engine/src/session/save.
          doc.generation += 1;
          let refreshed = if renumbered { Self::refresh_renumbered(doc) } else { Self::refresh(doc) };
          refreshed.inspect_err(|_| Self::show_released(doc))
-@@ -156,6 +160,7 @@
-         editor.keys = keys;
+@@ -173,6 +177,7 @@
+         editor.redaction_lineage = editor.saved_redaction_lineage.clone();
          editor.undo.clear();
          editor.redo.clear();
 +        doc.project_chats = None;
          Self::adopt_keys(doc);
          Self::sync_dirty(doc);
          // The changes whose exits ran are gone with the rest: skip no exit.
-@@ -183,11 +188,13 @@
-             return Err(OpenError::Invalid("a script is still running in this document; retry the reload once it finishes".into()));
+@@ -202,11 +207,13 @@
          }
-         let (name, path, generation) = (doc.name.clone(), doc.path.clone(), doc.generation);
+         let (name, path, generation, content_generation, reload_generation) =
+             (doc.name.clone(), doc.path.clone(), doc.generation, doc.content_generation, doc.reload_generation);
 +        let chat_epoch = doc.project_chat_epoch;
          let password = doc.editor.as_ref().and_then(|e| e.keys.reopen.clone()).or_else(|| doc.password.clone());
          let new_id = self.open(name, path, bytes, password.as_deref())?;
@@ -291,17 +267,17 @@ diff --git a/crates/engine/src/session/save.rs b/crates/engine/src/session/save.
          let signed = Arc::new(pdfcraft_sign::sign_with_timestamp(&cos, id, &opts, tsa)?);
          // Checked like a save before anyone writes it (#2166).
          self.check_save(doc, &signed)?;
-@@ -395,6 +409,7 @@
-         let editor = d.editor.as_ref().ok_or_else(|| EditError::ReadOnly(d.read_only_reason.clone().unwrap_or_default()))?;
+@@ -427,6 +441,7 @@
+         shows_what_is_signed(d, &editor.cos)?;
          let date = if date.is_empty() { self.signing_date() } else { date };
          let cos = writable(&editor.cos)?;
 +        let cos = d.project_chat_cos(&cos)?;
          let stamped = Arc::new(pdfcraft_sign::timestamp_document(&cos, tsa, &date)?);
          self.check_save(doc, &stamped)?;
          Ok(stamped)
-@@ -406,6 +421,7 @@
-         let d = self.get(doc).ok_or(EditError::NoDocument)?;
-         let editor = d.editor.as_ref().ok_or_else(|| EditError::ReadOnly(d.read_only_reason.clone().unwrap_or_default()))?;
+@@ -440,6 +455,7 @@
+         // It writes the rebuilt graph too, so it is held to what the page shows, as signing is.
+         shows_what_is_signed(d, &editor.cos)?;
          let cos = writable(&editor.cos)?;
 +        let cos = d.project_chat_cos(&cos)?;
          let embedded = Arc::new(pdfcraft_sign::dss::embed(&cos, evidence)?);
@@ -382,11 +358,11 @@ diff --git a/crates/redact/src/sanitize.rs b/crates/redact/src/sanitize.rs
 +    }
  }
  
- /// Removes `/A` from every field dictionary, direct ones included: the spec lets a field be
+ /// Widget and Screen annotations that hold an action (`/A`) and that a full save keeps, but that
 diff --git a/crates/redact/src/tests.rs b/crates/redact/src/tests.rs
 --- a/crates/redact/src/tests.rs
 +++ b/crates/redact/src/tests.rs
-@@ -7341,8 +7341,7 @@
+@@ -8058,8 +8058,7 @@
      for r in [6, 7] {
          assert!(!doc.get(ObjRef::new(r, 0)).as_dict().unwrap().contains(b"A"), "object {r} keeps its action");
      }
@@ -395,7 +371,7 @@ diff --git a/crates/redact/src/tests.rs b/crates/redact/src/tests.rs
 +    assert_no_secret(&doc, b"SCRIPT_PAYLOAD");
  }
  
- /// A field written in place in `/Fields` has no object to update: its `/A` is cleared where it
+ /// A Movie annotation's `/A` says whether its movie plays, not what to do: the actions scan doesn't
 @@ -7364,8 +7363,7 @@
      let fields = doc.resolve(cat.get(b"AcroForm").unwrap()).as_dict().unwrap().get(b"Fields").unwrap().clone();
      let field = doc.resolve(doc.resolve(&fields).as_array().unwrap().first().unwrap()).as_dict().unwrap().clone();
@@ -431,13 +407,13 @@ diff --git a/crates/render/src/text/layout.rs b/crates/render/src/text/layout.rs
 diff --git a/crates/sign/src/pdf/listing.rs b/crates/sign/src/pdf/listing.rs
 --- a/crates/sign/src/pdf/listing.rs
 +++ b/crates/sign/src/pdf/listing.rs
-@@ -436,8 +436,6 @@
+@@ -441,8 +441,6 @@
                  break;
              };
              names_left = left;
 -            // A field with a `/Rect` is its own widget and its kids are not read.
 -            let widget_ff = if d.contains(b"Rect") { 0 } else { widget_ff };
-             out.push(Field { name: name.to_string(), r: o.as_ref(), dict: d, widgets: ws, read_only: (ff | widget_ff) & 1 != 0 });
+             out.push(Field { name: name.to_string(), r: o.as_ref(), dict: d, widgets: ws, read_only: (ff | widget_ff) & 1 != 0, kids_truncated });
          }
      }
 @@ -773,18 +771,21 @@
@@ -473,9 +449,9 @@ diff --git a/crates/sign/src/pdf/listing.rs b/crates/sign/src/pdf/listing.rs
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
 --- a/crates/ui-egui/src/app.rs
 +++ b/crates/ui-egui/src/app.rs
-@@ -385,6 +385,11 @@
-             reload_changed_files: true,
+@@ -392,6 +392,11 @@
              update_check_at_start: true,
+             last_update_prompt_day: None,
              at_exit: None,
 +            show_wingman: false,
 +            wingman: Default::default(),
@@ -488,14 +464,14 @@ diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
 diff --git a/crates/ui-egui/src/app/prefs.rs b/crates/ui-egui/src/app/prefs.rs
 --- a/crates/ui-egui/src/app/prefs.rs
 +++ b/crates/ui-egui/src/app/prefs.rs
-@@ -140,6 +140,7 @@
-             system_title_bar: Some(self.title_bar_choice == TitleBarPref::System),
+@@ -148,6 +148,7 @@
              reload_changed_files: Some(self.reload_changed_files),
              update_check_at_start: Some(self.update_check_at_start),
+             last_update_prompt_day: self.last_update_prompt_day,
 +            show_wingman: Some(self.show_wingman),
              show_secured_notice: Some(self.show_secured_notice),
+             show_signature_badges: Some(self.show_signature_badges),
              text_links: Some(self.text_links),
-             pinned_folders: json_text(&self.pinned.folders),
 @@ -355,6 +356,9 @@
          if let Some(on) = s.update_check_at_start {
              self.update_check_at_start = on;
@@ -509,14 +485,14 @@ diff --git a/crates/ui-egui/src/app/prefs.rs b/crates/ui-egui/src/app/prefs.rs
 diff --git a/crates/ui-egui/src/app/settings.rs b/crates/ui-egui/src/app/settings.rs
 --- a/crates/ui-egui/src/app/settings.rs
 +++ b/crates/ui-egui/src/app/settings.rs
-@@ -23,6 +23,7 @@
-     pub system_title_bar: Option<bool>,
+@@ -25,6 +25,7 @@
      pub reload_changed_files: Option<bool>,
      pub update_check_at_start: Option<bool>,
+     pub last_update_prompt_day: Option<(i64, u32, u32)>,
 +    pub show_wingman: Option<bool>,
      pub show_secured_notice: Option<bool>,
+     pub show_signature_badges: Option<bool>,
      pub text_links: Option<bool>,
-     /// JSON text: the pinned folders.
 @@ -338,6 +339,9 @@
  pub fn open() -> Store {
      #[cfg(not(target_arch = "wasm32"))]
@@ -527,14 +503,14 @@ diff --git a/crates/ui-egui/src/app/settings.rs b/crates/ui-egui/src/app/setting
          let location = match &resolution().dir {
              Some(dir) => craft::settings::Location::Dir(dir.clone()),
              None => craft::settings::Location::Memory,
-@@ -616,6 +620,7 @@
-             system_title_bar: r.bool("system_title_bar"),
+@@ -634,6 +638,7 @@
              reload_changed_files: r.bool("reload_changed_files"),
              update_check_at_start: r.bool("update_check_at_start"),
+             last_update_prompt_day: None, // Older releases did not record when the prompt appeared.
 +            show_wingman: r.bool("show_wingman"),
              show_secured_notice: r.bool("show_secured_notice"),
+             show_signature_badges: r.bool("show_signature_badges"),
              text_links: r.bool("text_links"),
-             pinned_folders: r.text("pinned_folders"),
 diff --git a/crates/ui-egui/src/chrome.rs b/crates/ui-egui/src/chrome.rs
 --- a/crates/ui-egui/src/chrome.rs
 +++ b/crates/ui-egui/src/chrome.rs
@@ -592,62 +568,62 @@ diff --git a/crates/ui-egui/src/chrome/mode_bar.rs b/crates/ui-egui/src/chrome/m
 diff --git a/crates/ui-egui/src/dialogs/preferences.rs b/crates/ui-egui/src/dialogs/preferences.rs
 --- a/crates/ui-egui/src/dialogs/preferences.rs
 +++ b/crates/ui-egui/src/dialogs/preferences.rs
-@@ -132,6 +132,7 @@
+@@ -237,6 +237,7 @@
      restore_last_view: bool,
      reload_changed_files: bool,
      update_check_at_start: bool,
 +    show_wingman: bool,
      show_secured_notice: bool,
+     show_signature_badges: bool,
      recent_limit: usize,
-     system_title_bar: bool,
-@@ -173,6 +174,7 @@
+@@ -280,6 +281,7 @@
              restore_last_view: app.restore_last_view,
              reload_changed_files: app.reload_changed_files,
              update_check_at_start: app.update_check_at_start,
 +            show_wingman: app.show_wingman,
              show_secured_notice: app.show_secured_notice,
+             show_signature_badges: app.show_signature_badges,
              recent_limit: app.recent_limit,
-             system_title_bar: app.title_bar_choice == TitleBarPref::System,
-@@ -218,6 +220,7 @@
+@@ -327,6 +329,7 @@
              restore_last_view: true,
              reload_changed_files: true,
              update_check_at_start: true,
 +            show_wingman: false,
              show_secured_notice: true,
+             show_signature_badges: true,
              recent_limit: crate::RECENT_FILES_DEFAULT,
-             system_title_bar: false,
-@@ -566,6 +569,7 @@
+@@ -677,6 +680,7 @@
              ("general.restore_view", PrefValue::Bool(v)) => d.restore_last_view = v,
              ("general.reload", PrefValue::Bool(v)) => d.reload_changed_files = v,
              ("general.updates", PrefValue::Bool(v)) => d.update_check_at_start = v,
 +            ("general.wingman", PrefValue::Bool(v)) => d.show_wingman = v,
              ("general.secured_notice", PrefValue::Bool(v)) => d.show_secured_notice = v,
+             ("general.signature_badges", PrefValue::Bool(v)) => d.show_signature_badges = v,
              ("general.recent", PrefValue::Int(v)) => d.recent_limit = usize::try_from(v).unwrap_or(0).min(crate::RECENT_FILES_MAX),
-             ("general.title_bar", PrefValue::Bool(v)) => d.system_title_bar = v,
-@@ -705,6 +709,7 @@
+@@ -818,6 +822,7 @@
                  d.restore_last_view = fresh.restore_last_view;
                  d.reload_changed_files = fresh.reload_changed_files;
                  d.update_check_at_start = fresh.update_check_at_start;
 +                d.show_wingman = fresh.show_wingman;
                  d.show_secured_notice = fresh.show_secured_notice;
+                 d.show_signature_badges = fresh.show_signature_badges;
                  d.recent_limit = fresh.recent_limit;
-                 d.system_title_bar = fresh.system_title_bar;
-@@ -807,6 +812,7 @@
+@@ -922,6 +927,7 @@
          self.app.restore_last_view = d.restore_last_view;
          self.app.reload_changed_files = d.reload_changed_files;
          self.app.update_check_at_start = d.update_check_at_start;
 +        self.app.show_wingman = d.show_wingman;
          self.app.show_secured_notice = d.show_secured_notice;
+         self.app.show_signature_badges = d.show_signature_badges;
          self.app.recent_limit = d.recent_limit;
-         self.app.recent.truncate(d.recent_limit);
-@@ -904,6 +910,7 @@
+@@ -1022,6 +1028,7 @@
              rows.push(RowSpec::new("general.reload", tl!("Reload documents when their files change on disk"), RowKind::Bool(d.reload_changed_files)));
              rows.push(RowSpec::new("general.updates", tl!("Check for updates when PdfCraft starts"), RowKind::Bool(d.update_check_at_start)));
          }
 +        rows.push(RowSpec::new("general.wingman", tl!("Show Wingman pane"), RowKind::Bool(d.show_wingman)));
          rows.push(RowSpec::new("general.secured_notice", tl!("Show a notice when a document is secured"), RowKind::Bool(d.show_secured_notice)));
-         #[cfg(not(target_arch = "wasm32"))]
-         rows.push(
+         // Viewer chrome only: validation and the Signatures panel are the same either way (#4221).
+         rows.push(RowSpec::new(
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
@@ -670,14 +646,14 @@ diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
      /// The app's services: jobs, files, settings sections, commands. Every queue is built from it.
      pub(crate) host: std::sync::Arc<craft::host::Host>,
      host_date_language: Option<String>,
-@@ -484,6 +489,7 @@
+@@ -500,6 +505,7 @@
+     pub startup_time: Option<std::time::Instant>,
+     #[cfg(target_os = "macos")]
      metal_fullscreen: app::MetalFullscreen,
++    pub show_wingman: bool,
      /// Preferences: tell the user, above the pages, that a document is secured (its security
      /// settings restrict changes). Off only hides that notice (#4035); kept in the settings.
-+    pub show_wingman: bool,
      pub show_secured_notice: bool,
-     /// Preferences: web and email addresses written as plain page text open on a click, like
-     /// links (#4207).
 diff --git a/crates/ui-egui/tests/it/signing.rs b/crates/ui-egui/tests/it/signing.rs
 --- a/crates/ui-egui/tests/it/signing.rs
 +++ b/crates/ui-egui/tests/it/signing.rs

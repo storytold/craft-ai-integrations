@@ -28,13 +28,7 @@ fn ribbon_opens_a_writable_composer_and_sends_without_editing_the_document() {
     app.ui.show_wingman = true;
     app.wingman = craft_ai_agents::wingman::Wingman::offline_test_fixture();
     let before = app.target();
-    let mut h = crate::test_harness::builder().with_size(egui::vec2(1024.0, 768.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            app.logic(ui.ctx());
-            app.ui(ui);
-        },
-        app,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1024.0, 768.0)).build_eframe(move |_| app);
     h.run_steps(4);
     h.get_by_label("Wingman").click();
     h.run_steps(3);

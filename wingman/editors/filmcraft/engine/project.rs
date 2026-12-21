@@ -11,12 +11,8 @@ pub(crate) struct Data {
 
 impl Session {
     pub fn project_content_revision(&self) -> u64 {
-        self.project_chats
-            .as_ref()
-            .filter(|d| d.instance.ptr_eq(&Arc::downgrade(&self.project_instance)))
-            .and_then(|d| d.revision)
-            .filter(|(native, _)| *native == self.revision)
-            .map_or(self.revision, |(_, content)| content)
+        let meta = self.project_chats.as_ref().filter(|d| d.instance.ptr_eq(&Arc::downgrade(&self.project_instance))).and_then(|d| d.revision);
+        project::content_revision(self.revision, meta)
     }
     pub fn project_conversation_key(&self) -> String {
         format!("{}:{:p}", self.document_epoch, Arc::as_ptr(&self.project_instance))

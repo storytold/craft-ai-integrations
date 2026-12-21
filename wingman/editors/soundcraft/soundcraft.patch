@@ -157,7 +157,7 @@ diff --git a/apps/soundcraft/src/main.rs b/apps/soundcraft/src/main.rs
          // Saved now rather than at exit: the recent list matters most after a crash.
          if self.0.take_recent_changed() {
              save_prefs(&self.2, &self.0.ui);
-@@ -427,10 +426,12 @@
+@@ -466,11 +465,13 @@
              // Nightly is updated by ArtCraft Launcher only, never from inside the app.
              app.set_startup_update_check(!launch_profile::current().is_nightly());
              app.set_system_fonts(env.system_fonts());
@@ -167,6 +167,7 @@ diff --git a/apps/soundcraft/src/main.rs b/apps/soundcraft/src/main.rs
              app.autosave_dir = env.config_dir.as_ref().map(|d| d.join("Autosave"));
              app.leftovers = app.autosave_dir.as_deref().map(soundcraft_engine::autosave::leftovers).unwrap_or_default();
              app.preset_dir = env.config_dir.as_ref().map(|d| d.join("Presets"));
+             app.dialogs.template_dir = env.config_dir.as_ref().map(|d| d.join("Templates"));
 -            app.extra.ui_scale = prefs.ui_scale;
              app.ui = prefs;
              // The Nightly window has no control server: no inherited port, no stable token file.
@@ -296,7 +297,7 @@ diff --git a/crates/engine/src/autosave.rs b/crates/engine/src/autosave.rs
 diff --git a/crates/engine/src/cmd.rs b/crates/engine/src/cmd.rs
 --- a/crates/engine/src/cmd.rs
 +++ b/crates/engine/src/cmd.rs
-@@ -22,8 +22,11 @@
+@@ -24,8 +24,11 @@
  mod health;
  mod instrument;
  mod midi;
@@ -307,15 +308,15 @@ diff --git a/crates/engine/src/cmd.rs b/crates/engine/src/cmd.rs
 +pub use muz::MAX_MUZ_SOURCE_BYTES;
  mod options;
  mod plugin_state;
- mod query;
-@@ -151,6 +154,7 @@
+ mod plugins;
+@@ -167,6 +170,7 @@
          v.extend(audiosuite::specs());
          v.extend(audio_midi::specs());
          v.extend(midi::specs());
 +        v.extend(muz::specs());
          v.extend(view_more::specs());
          v.extend(track_more::specs());
-         v.extend(clip_more::specs());
+         v.extend(track_paths::specs());
 diff --git a/crates/engine/src/cmd/audiosuite.rs b/crates/engine/src/cmd/audiosuite.rs
 --- a/crates/engine/src/cmd/audiosuite.rs
 +++ b/crates/engine/src/cmd/audiosuite.rs
@@ -451,18 +452,18 @@ diff --git a/crates/engine/src/cmd/midi.rs b/crates/engine/src/cmd/midi.rs
  
  fn note_add(e: &mut Engine, p: &Value) -> Result<Value> {
      let id = clip_id(p, "midi.note_add")?;
-@@ -174,6 +185,7 @@
+@@ -434,6 +445,7 @@
          assert!(e.execute("midi.note_edit", &json!({"clip": clip, "index": 99})).is_err());
      }
  
 +    craft_ai_agents::wingman::bind!(soundcraft_midi_phrase_test);
      #[test]
-     fn notes_move_left_past_zero_keeps_spacing() {
+     fn notes_velocity_changes_only_the_named_notes() {
          let mut e = Engine::default();
 diff --git a/crates/engine/src/cmd/plugin_state.rs b/crates/engine/src/cmd/plugin_state.rs
 --- a/crates/engine/src/cmd/plugin_state.rs
 +++ b/crates/engine/src/cmd/plugin_state.rs
-@@ -65,7 +65,8 @@
+@@ -80,9 +80,10 @@
      }
      .ok_or_else(|| bad(CMD, "empty slot"))?;
      match state {
@@ -471,7 +472,9 @@ diff --git a/crates/engine/src/cmd/plugin_state.rs b/crates/engine/src/cmd/plugi
 +        Some(_) => (),
          None => ins.state = None,
      }
-     Ok(json!({"bytes": n}))
+     if echo.is_none() {
+         e.replace_plugin_state(key.0, key.1);
+     }
 diff --git a/crates/engine/src/io.rs b/crates/engine/src/io.rs
 --- a/crates/engine/src/io.rs
 +++ b/crates/engine/src/io.rs
@@ -589,15 +592,15 @@ diff --git a/crates/engine/src/io/session.rs b/crates/engine/src/io/session.rs
 diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
 --- a/crates/engine/src/lib.rs
 +++ b/crates/engine/src/lib.rs
-@@ -19,6 +19,7 @@
+@@ -22,6 +22,7 @@
  #[cfg(any(unix, windows))]
  pub use io::managed;
  pub mod no_input;
 +craft_ai_agents::wingman::bind!(soundcraft_engine_project_data);
+ pub mod plugin_catalog;
  pub mod score;
- 
- use serde_json::{Value, json};
-@@ -199,6 +200,9 @@
+ mod selection_repeat;
+@@ -250,6 +251,9 @@
      #[cfg(any(unix, windows))]
      pub defer_catalog: bool,
      doc: Arc<Session>,
@@ -606,10 +609,10 @@ diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
 +    project_data_revision: u64,
      undo: Vec<HistoryEntry>,
      redo: Vec<HistoryEntry>,
-     pub history_limit: usize,
-@@ -241,6 +245,10 @@
-         install_panic_hook();
-         no_input::upgrade_legacy_inputs(&mut session);
+     /// See [`Engine::state_generations`].
+@@ -406,6 +410,10 @@
+         open_with_zoom_toggle_off(&mut session);
+         open_with_armed_input_monitoring_off(&mut session);
          let doc = Arc::new(session);
 +        let project_data = Arc::new(project_data::ProjectData::default());
          Engine {
@@ -679,15 +682,17 @@ diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
      }
  
      pub fn can_undo(&self) -> bool {
-@@ -484,6 +525,13 @@
+@@ -878,6 +919,15 @@
                  return Err(EngineError::Internal(id.to_string(), panic_message(&*p)));
              }
          };
 +        if !Arc::ptr_eq(&before, &self.doc) && let Err(err) = self.doc.ensure_ids(0) {
 +            self.doc = before;
++            self.state_gens = gens;
 +            self.revision = rev.wrapping_add(1);
 +            self.dirty = dirty;
 +            (self.clipboard, self.messages, self.transport_requests, self.last_selection) = side_effects;
++            self.messages_total = messages_total;
 +            return Err(EngineError::Disabled(id.to_owned(), err.to_string()));
 +        }
          if !Arc::ptr_eq(&before, &self.doc) {
@@ -793,8 +798,8 @@ diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
          let _language = crate::localization::enter(self.ui.language);
          self.ui.undo_levels = self.ui.undo_levels.clamp(1, 64);
          self.engine.set_history_limit(self.ui.undo_levels);
-@@ -386,7 +389,15 @@
-         // With the Mix window in its own native window, the main window keeps Edit.
+@@ -438,7 +441,15 @@
+         }
          match if self.ui.mix_separate { MainWindow::Edit } else { self.ui.window } {
              MainWindow::Edit => edit_window::show(self, ui),
 -            MainWindow::Mix => mix_window::show(self, ui),
@@ -808,8 +813,8 @@ diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
 +                mix_window::show(self, ui);
 +            }
          }
+         status_live_region(ui, &self.ui, false);
          if self.ui.mix_separate {
-             mix_window::show_separate(self, &ctx);
 diff --git a/crates/ui-egui/src/app/files.rs b/crates/ui-egui/src/app/files.rs
 --- a/crates/ui-egui/src/app/files.rs
 +++ b/crates/ui-egui/src/app/files.rs
@@ -818,9 +823,9 @@ diff --git a/crates/ui-egui/src/app/files.rs b/crates/ui-egui/src/app/files.rs
      pub(crate) fn document_replaced(&mut self) {
          self.doc_epoch = self.doc_epoch.wrapping_add(1);
 +        self.wingman.document_replaced();
+         self.pending_send_pre_fader.clear();
          // Note indices and gestures belong to the old session's clips (#443); every document
          // replacement (run, Recover, a session the browser read) goes through here.
-         self.midi = midi_editor::MidiEditorState::default();
 @@ -40,10 +41,10 @@
          if let Some(e) = self.autosaver.as_ref().and_then(soundcraft_engine::autosave::Autosaver::failure) {
              self.ui.status = crate::localized_format!("Autosave failed: {e}", e = e);
@@ -876,7 +881,7 @@ diff --git a/crates/ui-egui/src/dialogs.rs b/crates/ui-egui/src/dialogs.rs
          if let Some(pick) = &app.services.pick_save
              && ui.button(crate::localization::text("Browse…")).clicked()
              && let Some(p) = pick("file.bounce_mix", std::path::Path::new(path.as_str()))
-@@ -584,21 +590,35 @@
+@@ -1131,22 +1137,36 @@
                  }
                  Dialog::Bounce { path, format, bit_depth, normalize, dither } => {
                      bounce_file_row(app, ui, path, format);
@@ -914,14 +919,15 @@ diff --git a/crates/ui-egui/src/dialogs.rs b/crates/ui-egui/src/dialogs.rs
 +                        }
                      });
                      crate::widgets::checkbox(ui, normalize, crate::localization::text("Normalize to -0.1 dBFS"));
-                     // 32-bit float keeps every sample as it is: there is nothing to dither.
--                    ui.add_enabled_ui(bit_depth.as_str() != "32f", |ui| {
+                     // 32-bit float keeps every sample as it is: there is nothing to dither. Disabled in place, not in a
+                     // scope of its own, so a drag from Normalize still reaches it.
+-                    crate::widgets::checkbox_enabled(ui, bit_depth.as_str() != "32f", dither, crate::localization::text("Dither (TPDF)"))
 +                    let pcm = !matches!(format, EncodeFormat::Mp3 | EncodeFormat::Aac);
-+                    ui.add_enabled_ui(pcm && bit_depth.as_str() != "32f", |ui| {
-                         crate::widgets::checkbox(ui, dither, crate::localization::text("Dither (TPDF)"))
-                             .on_hover_text(crate::localization::text("Adds ±1 LSB triangular dither when writing 16- or 24-bit files. Leave it off when the master chain already dithers."));
-                     });
-@@ -609,9 +629,12 @@
++                    crate::widgets::checkbox_enabled(ui, pcm && bit_depth.as_str() != "32f", dither, crate::localization::text("Dither (TPDF)"))
+                         .on_hover_text(crate::localization::text("Adds ±1 LSB triangular dither when writing 16- or 24-bit files. Leave it off when the master chain already dithers."));
+                     ui.label(
+                         egui::RichText::new(crate::localization::text("Bounces the edit selection, or the whole session when nothing is selected."))
+@@ -1155,9 +1175,12 @@
                      );
                      if buttons(ui, "Bounce", enter) {
                          let p = bounce_path(path, *format);
@@ -936,11 +942,11 @@ diff --git a/crates/ui-egui/src/dialogs.rs b/crates/ui-egui/src/dialogs.rs
 +                        bounce_params = Some(params);
                      }
                  }
-                 Dialog::RenameTrack { id, name } => {
+                 Dialog::ClipGain { .. } => {} // Drawn as its own modal above.
 diff --git a/crates/ui-egui/src/edit_window.rs b/crates/ui-egui/src/edit_window.rs
 --- a/crates/ui-egui/src/edit_window.rs
 +++ b/crates/ui-egui/src/edit_window.rs
-@@ -67,7 +67,16 @@
+@@ -73,7 +73,16 @@
  pub fn show(app: &mut SoundApp, ui: &mut Ui) {
      let t = Tokens::current();
      drive_drag(app, ui.ctx());
@@ -955,7 +961,7 @@ diff --git a/crates/ui-egui/src/edit_window.rs b/crates/ui-egui/src/edit_window.
 +        toolbar::show(app, ui);
 +    });
 +    crate::wingman::show(app, ui);
-     egui::Panel::bottom("edit_status").exact_size(22.0).frame(egui::Frame::NONE.fill(t.toolbar_bg)).show(ui, |ui| status_bar(app, ui));
+     status_bar(app, ui);
      egui::Panel::bottom("lower_dock_tabs").exact_size(22.0).frame(egui::Frame::NONE.fill(t.panel_bg2)).show(ui, |ui| dock_tabs(app, ui));
      if app.ui.show_universe {
 diff --git a/crates/ui-egui/src/edit_window/tests.rs b/crates/ui-egui/src/edit_window/tests.rs
@@ -1067,14 +1073,14 @@ diff --git a/crates/ui-egui/src/menus.rs b/crates/ui-egui/src/menus.rs
 diff --git a/crates/ui-egui/src/mix_window.rs b/crates/ui-egui/src/mix_window.rs
 --- a/crates/ui-egui/src/mix_window.rs
 +++ b/crates/ui-egui/src/mix_window.rs
-@@ -44,6 +44,7 @@
+@@ -73,6 +73,7 @@
          if std::mem::take(&mut app.focus_mix) {
              ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
          }
 +        crate::wingman::separate_launcher(app, ui);
          show(app, ui);
-         if ui.ctx().input(|i| i.viewport().close_requested()) {
-             separate_closed(app);
+         // Embedded Mix shares the root pass and its floating controls. Only a native Mix
+         // viewport has its own accessibility tree and needs to flush here.
 diff --git a/crates/ui-egui/src/panels/extra_windows.rs b/crates/ui-egui/src/panels/extra_windows.rs
 --- a/crates/ui-egui/src/panels/extra_windows.rs
 +++ b/crates/ui-egui/src/panels/extra_windows.rs
@@ -1324,3 +1330,15 @@ diff --git a/crates/ui-egui/tests/it/appearance.rs b/crates/ui-egui/tests/it/app
 +    assert_eq!(h.state().ui.ui_scale, 3.0);
 +    assert_eq!(h.ctx.zoom_factor(), 3.0);
  }
+diff --git a/crates/ui-egui/tests/it/mix_comments.rs b/crates/ui-egui/tests/it/mix_comments.rs
+--- a/crates/ui-egui/tests/it/mix_comments.rs
++++ b/crates/ui-egui/tests/it/mix_comments.rs
+@@ -357,7 +357,7 @@
+     for scale in [0.75_f32, 0.8, 0.9, 1.1, 1.25, 1.5] {
+         // Tall enough that the strip's foot stays on screen when the interface is scaled up.
+         let mut h = mix_sized(Views::Comments, 900.0 * scale.max(1.0));
+-        h.state_mut().extra.ui_scale = scale;
++        h.state_mut().ui.ui_scale = scale;
+         h.run_steps(8);
+         let keys = h.state().engine.session().tracks.iter().find(|t| t.name == "Keys").map(|t| t.id.0).unwrap();
+         let long: String = (1..=7).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");

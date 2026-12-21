@@ -1,10 +1,10 @@
 diff --git a/apps/designcraft/src/main.rs b/apps/designcraft/src/main.rs
 --- a/apps/designcraft/src/main.rs
 +++ b/apps/designcraft/src/main.rs
-@@ -655,6 +655,11 @@
-                 session.recovery_dir = profile::recovery_dir();
+@@ -726,6 +726,11 @@
                  let recovered = session.execute("file.recovery.open", &serde_json::json!({})).ok();
-                 let mut app = DesignApp::new(session, services());
+                 let opener_failures = OpenerFailures::default();
+                 let mut app = DesignApp::new(session, services(&cc.egui_ctx, &opener_failures));
 +                if !no_prefs()
 +                    && let Some(dir) = profile::config_dir()
 +                {
@@ -36,25 +36,44 @@ diff --git a/crates/doc/src/lib.rs b/crates/doc/src/lib.rs
      pub title: String,
      /// File › File Info.
      #[serde(default, skip_serializing_if = "FileInfo::is_empty")]
-diff --git a/crates/engine/src/cmd/edit.rs b/crates/engine/src/cmd/edit.rs
---- a/crates/engine/src/cmd/edit.rs
-+++ b/crates/engine/src/cmd/edit.rs
-@@ -286,6 +286,7 @@
-                 st.history.redo.push(HistoryEntry { label: label.clone(), doc: prev_doc.clone(), selection: st.selection.clone() });
-                 st.doc = doc;
-                 st.record_removed_pages(&prev_doc);
-+                st.preserve_project_chats();
-                 st.selection = e.selection.clone();
-                 st.bump_revision();
-                 (st.uid, label, e)
-@@ -310,6 +311,7 @@
-                 st.history.undo.push(HistoryEntry { label: label.clone(), doc: prev_doc.clone(), selection: st.selection.clone() });
-                 st.doc = doc;
-                 st.record_removed_pages(&prev_doc);
-+                st.preserve_project_chats();
-                 st.selection = e.selection.clone();
-                 st.bump_revision();
-                 (st.uid, label, e)
+diff --git a/crates/engine/src/cmd/history.rs b/crates/engine/src/cmd/history.rs
+--- a/crates/engine/src/cmd/history.rs
++++ b/crates/engine/src/cmd/history.rs
+@@ -71,11 +71,12 @@
+         st.history.redo.push(HistoryEntry {
+             label: label.clone(),
+             doc: prev_doc.clone(),
+             selection: st.selection.clone(),
+             pasteboard_bounds: st.pasteboard_bounds.clone(),
+         });
+         st.doc = doc;
+         st.record_removed_pages(&prev_doc);
++        st.preserve_project_chats();
+         st.selection = e.selection.clone();
+         st.remap_pasteboards(&prev_doc);
+         st.restore_pasteboards(&e.pasteboard_bounds);
+@@ -109,11 +110,12 @@
+         st.history.undo.push(HistoryEntry {
+             label: label.clone(),
+             doc: prev_doc.clone(),
+             selection: st.selection.clone(),
+             pasteboard_bounds: st.pasteboard_bounds.clone(),
+         });
+         st.doc = doc;
+         st.record_removed_pages(&prev_doc);
++        st.preserve_project_chats();
+         st.selection = e.selection.clone();
+         st.remap_pasteboards(&prev_doc);
+         st.restore_pasteboards(&e.pasteboard_bounds);
+@@ -197,6 +199,8 @@
+     };
+     s.untitled += 1;
+     let mut inner = (*doc).clone();
++    // A new document must not inherit chats from an older history snapshot.
++    inner.extensions.remove(craft_ai_agents::wingman::project_data::KEY);
+     inner.title = format!("Untitled-{}", s.untitled);
+     let mut state = DocState::new(inner, None);
+     state.selection = selection;
 diff --git a/crates/engine/src/cmd/file/bytes.rs b/crates/engine/src/cmd/file/bytes.rs
 --- a/crates/engine/src/cmd/file/bytes.rs
 +++ b/crates/engine/src/cmd/file/bytes.rs
@@ -244,9 +263,9 @@ diff --git a/crates/render/src/blendspace.rs b/crates/render/src/blendspace.rs
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
 --- a/crates/ui-egui/src/app.rs
 +++ b/crates/ui-egui/src/app.rs
-@@ -70,6 +70,9 @@
-         #[cfg(not(target_arch = "wasm32"))]
-         let dialog_wake = std::sync::Arc::new(std::sync::OnceLock::new());
+@@ -103,6 +103,9 @@
+             panels
+         };
          DesignApp {
 +            wingman: Default::default(),
 +            wingman_open: false,
@@ -281,17 +300,15 @@ diff --git a/crates/ui-egui/src/chrome/app_bar.rs b/crates/ui-egui/src/chrome/ap
          let resp = egui::Panel::top("app_bar").frame(egui::Frame::NONE).resizable(false).show(ui, |ui| {
              let out = TitleBar::new().title_when_native().show_titled(
                  ui,
-@@ -360,6 +361,9 @@
+@@ -437,6 +438,7 @@
                      }
                  },
                  |ui, _| {
-+                    {
-+                        launcher = crate::wingman::launcher(app_ref, ui);
-+                    }
-                     // Always one click away: the ArtCraft community Discord.
-                     if crate::about::discord_framework(ui, "Discord".to_owned(), "app_bar_discord") {
-                         asks.borrow_mut().push(Ask::Run("help.discord", json!({})));
-@@ -377,6 +381,15 @@
++                    launcher = crate::wingman::launcher(app_ref, ui);
+                     let share = {
+                         IconButton::new(IconSpec::svg(crate::icons::id("share")))
+                             .id_salt("app_bar_share")
+@@ -453,6 +455,15 @@
              );
              close = out.close_requested;
          });
@@ -310,10 +327,10 @@ diff --git a/crates/ui-egui/src/chrome/app_bar.rs b/crates/ui-egui/src/chrome/ap
 diff --git a/crates/ui-egui/src/dialogs.rs b/crates/ui-egui/src/dialogs.rs
 --- a/crates/ui-egui/src/dialogs.rs
 +++ b/crates/ui-egui/src/dialogs.rs
-@@ -2582,6 +2582,9 @@
-             if let Some(b) = d.fields.get("brightness").and_then(Value::as_str).filter(|b| *b != app.ui.brightness.id()) {
-                 app.run("window.brightness", json!({"brightness": b}))?;
-             }
+@@ -4968,6 +4968,9 @@
+             // Interface: the theme (already showing; one suite write for what changed) and the Tools panel.
+             app.appearance.commit_draft(&mut app.ui.theme);
+             app.restyle = true;
 +            if let Some(on) = d.fields.get("showWingmanPane").and_then(Value::as_bool) {
 +                app.ui.show_wingman_pane = on;
 +            }
@@ -323,9 +340,9 @@ diff --git a/crates/ui-egui/src/dialogs.rs b/crates/ui-egui/src/dialogs.rs
 diff --git a/crates/ui-egui/src/dialogs/preferences.rs b/crates/ui-egui/src/dialogs/preferences.rs
 --- a/crates/ui-egui/src/dialogs/preferences.rs
 +++ b/crates/ui-egui/src/dialogs/preferences.rs
-@@ -417,6 +417,10 @@
-         }
-     });
+@@ -419,6 +419,10 @@
+     let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
+     group(ui, &tr("Appearance"), |ui| appearance(app, ui, d, &lang));
      group(ui, &tr("Panels"), |ui| {
 +        {
 +            d.fields.entry("showWingmanPane".to_owned()).or_insert(json!(app.ui.show_wingman_pane));
@@ -333,7 +350,7 @@ diff --git a/crates/ui-egui/src/dialogs/preferences.rs b/crates/ui-egui/src/dial
 +        }
          let columns = d.s("toolsColumns");
          choose_text(ui, d, "toolsColumns", &tr("Tools Panel:"), &columns, &[("single", "Single Column"), ("double", "Double Column")], &lang);
-     });
+         let control_dock = d.s("controlBarDock");
 diff --git a/crates/ui-egui/src/dialogs/simple_forms.rs b/crates/ui-egui/src/dialogs/simple_forms.rs
 --- a/crates/ui-egui/src/dialogs/simple_forms.rs
 +++ b/crates/ui-egui/src/dialogs/simple_forms.rs
@@ -396,14 +413,14 @@ diff --git a/crates/ui-egui/src/menus/run.rs b/crates/ui-egui/src/menus/run.rs
 diff --git a/crates/ui-egui/src/state.rs b/crates/ui-egui/src/state.rs
 --- a/crates/ui-egui/src/state.rs
 +++ b/crates/ui-egui/src/state.rs
-@@ -208,6 +208,7 @@
+@@ -417,6 +417,7 @@
  #[derive(Clone, Debug, Serialize, Deserialize)]
  #[serde(default, rename_all = "camelCase")]
  pub struct UiState {
 +    pub show_wingman_pane: bool,
+     /// The old interface level nearest to what shows: earlier versions read it, the level swatches and menu checks
+     /// show it. [`Self::theme`] is the choice.
      pub brightness: theme::Brightness,
-     pub screen_mode: ScreenMode,
-     /// The screen mode leaving Presentation returns to: the one it was entered from.
 @@ -460,6 +461,7 @@
              tagged_frames: false,
              hidden_menu_items: Vec::new(),
