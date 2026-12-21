@@ -58,7 +58,7 @@ Type `@` for this editor’s context choices or `/help` for references. Use the 
 ## Updating Wingman and the session format
 
 The native SoundCraft tools, example and profile live together in
-[`integrations/wingman/editors/soundcraft`](../). Only the enabled build uses
+[`wingman/editors/soundcraft`](../). Only the enabled build uses
 the adjacent [Muz-aware session format](../session-format).
 When updating it, retain the optional `Clip::muz_source` field, its validation
 in `clip.rs`, and the `MuzSource` export in `lib.rs`. Cleared source is written as

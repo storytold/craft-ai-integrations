@@ -20,7 +20,7 @@ panel = [
 ]
 
 [dependencies]
-craft-ai-transcript = { path = "../../../../crates/app/ai-transcript", optional = true }
+craft-ai-transcript = { path = "../../../crates/app/ai-transcript", optional = true }
 craft-wingman-hosts.workspace = true
 craft-wingman-source.workspace = true
 pulldown-cmark = { optional = true, version = "0.13", default-features = false }
