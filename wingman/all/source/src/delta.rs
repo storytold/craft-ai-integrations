@@ -4,7 +4,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
-fn patch(app: &str) -> Result<&'static str, String> {
+pub(super) fn patch(app: &str) -> Result<&'static str, String> {
     craft_wingman_hosts::integration_patch(app).ok_or_else(|| format!("no source overlay for {app}"))
 }
 
@@ -14,18 +14,28 @@ pub(super) fn apply(app: &str, workspace: &Path, package: &Path, target: &Path) 
     apply_sections(app, workspace, package, target, patch(app)?)
 }
 
-fn apply_sections(app: &str, workspace: &Path, package: &Path, target: &Path, patch: &str) -> Result<BTreeMap<PathBuf, Vec<u8>>, String> {
-    let workspace = fs::canonicalize(workspace).map_err(|e| format!("{}: {e}", workspace.display()))?;
-    let mut files = BTreeMap::new();
-    let build_script = package.join("build.rs");
+type Section<'a> = Result<(&'a str, &'a str), String>;
+
+pub(super) fn sections<'a>(app: &'a str, patch: &'a str) -> Result<impl Iterator<Item = Section<'a>>, String> {
     let input = patch.strip_prefix("diff --git ").ok_or("invalid source patch")?;
-    for section in input.split("\ndiff --git ") {
+    Ok(input.split("\ndiff --git ").map(move |section| {
         let (header, body) = section.split_once('\n').ok_or("missing source patch header")?;
         let (left, right) = header.split_once(" b/").ok_or("invalid source patch path")?;
         let rel = Path::new(right);
         if left.strip_prefix("a/") != Some(right) || rel.components().any(|seg| !matches!(seg, Component::Normal(_))) || right.contains(['\\', ':']) {
             return Err(format!("{app}: unsupported source patch path {header}"));
         }
+        Ok((right, body))
+    }))
+}
+
+fn apply_sections(app: &str, workspace: &Path, package: &Path, target: &Path, patch: &str) -> Result<BTreeMap<PathBuf, Vec<u8>>, String> {
+    let workspace = fs::canonicalize(workspace).map_err(|e| format!("{}: {e}", workspace.display()))?;
+    let mut files = BTreeMap::new();
+    let build_script = package.join("build.rs");
+    for section in sections(app, patch)? {
+        let (right, body) = section?;
+        let rel = Path::new(right);
         // Keep all source, test modules and relative resources in the target's
         // package together. The build script is a separate Cargo compilation.
         if !rel.starts_with(package) || (target == build_script) != (rel == build_script) {

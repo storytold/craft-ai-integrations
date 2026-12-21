@@ -90,11 +90,34 @@ def verify_session_format(soundcraft):
                 raise ValueError(f"soundcraft: align session-format {name} with {host['git']} at {host['rev']}")
 
 
+def verify_bridge(repo):
+    # Cargo quietly skips a stale optional include. A patch can still project
+    # perfectly in that state, but an ordinary editor build would be stock.
+    config = repo / ".cargo/config.toml"
+    with config.open("rb") as source:
+        includes = tomllib.load(source).get("include", [])
+    optional = {(config.parent / item["path"]).resolve() for item in includes
+                if isinstance(item, dict) and item.get("optional") is True}
+    selectors = ["editor.toml"]
+    if repo.name == "soundcraft":
+        selectors.append("soundcraft.toml")
+    for name in selectors:
+        selector = ROOT.parent / "bridge" / name
+        if selector not in optional or not selector.is_file():
+            raise ValueError(f"{config}: missing optional include for {selector}")
+    manifest = repo / "apps" / repo.name / "Cargo.toml"
+    with manifest.open("rb") as source:
+        features = tomllib.load(source)["features"]
+    if "wingman" not in features.get("default", []) or f"{repo.name}-ui-egui/wingman" not in features.get("wingman", []):
+        raise ValueError(f"{manifest}: expected a default wingman feature forwarding to the UI")
+
+
 def run(apps_dir):
     verify_session_format(apps_dir / "soundcraft")
     metadata = json.loads(INDEX.read_text(encoding="utf-8"))
     for app, record in metadata["apps"].items():
         repo = apps_dir / app
+        verify_bridge(repo)
         base, feature = record["base"], record["feature"]
         git(repo, "merge-base", "--is-ancestor", base, feature)
         changed = nulpaths(git(repo, "diff", "--name-only", "--no-renames", "-z", base, feature))

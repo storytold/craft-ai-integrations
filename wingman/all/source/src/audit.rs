@@ -29,5 +29,25 @@ pub(super) fn inputs(editor: &str, workspace: &Path) -> Result<Inputs, Box<dyn s
     if inputs.is_empty() {
         return Err(format!("{editor}: no tracked host bridges").into());
     }
+    check_coverage(editor, crate::delta::patch(editor)?, &inputs)?;
     Ok(inputs)
+}
+
+fn check_coverage(editor: &str, patch: &str, inputs: &Inputs) -> Result<(), String> {
+    for section in crate::delta::sections(editor, patch)? {
+        let (name, _) = section?;
+        if !inputs.contains_key(Path::new(name)) {
+            return Err(format!("{editor}: no tracked host bridge projects {name}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_partial_application_is_not_a_successful_audit() {
+    let patch = "diff --git a/engine/lib.rs b/engine/lib.rs\n\ndiff --git a/ui/lib.rs b/ui/lib.rs\n";
+    let mut inputs = Inputs::from([(PathBuf::from("engine/lib.rs"), Vec::new())]);
+    assert!(check_coverage("example", patch, &inputs).is_err_and(|e| e.contains("ui/lib.rs")));
+    inputs.insert(PathBuf::from("ui/lib.rs"), Vec::new());
+    assert!(check_coverage("example", patch, &inputs).is_ok());
 }
