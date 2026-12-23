@@ -1,0 +1,21 @@
+[package]
+name = "craft-ai-artcraft-account"
+description = "ArtCraft account for Craft AI: browser sign-in, session check, credit balance and sign-out"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+craft-ai-core.workspace = true
+craft-ai-http.workspace = true
+craft-ai-native = { path = "../../foundation/ai-native", package = "craft-ai-native" }
+log = "0.4"
+serde_json.workspace = true
+time = { workspace = true, features = ["parsing"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[lints]
+workspace = true

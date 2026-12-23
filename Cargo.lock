@@ -2017,6 +2017,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-ai-artcraft-account"
+version = "0.1.0"
+dependencies = [
+ "craft-ai-core",
+ "craft-ai-http",
+ "craft-ai-native",
+ "log",
+ "serde_json",
+ "time",
+ "ureq 3.5.1",
+]
+
+[[package]]
 name = "craft-ai-bfl"
 version = "0.1.0"
 dependencies = [
