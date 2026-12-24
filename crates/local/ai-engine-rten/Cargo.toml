@@ -1,6 +1,6 @@
 [package]
 name = "craft-ai-engine-rten"
-description = "Built-in rten runners for Craft AI, reading the published ONNX files as they are: SAM 2.1 for image.segment and BEN2 + ViTMatte for image.matte. Native only."
+description = "Built-in rten runners for Craft AI, reading the published ONNX files as they are: SAM 2.1 for image.segment and BEN2 + ViTMatte for image.matte. Also enlarges a small picture 4 times. Native only."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,6 +15,10 @@ serde_json.workspace = true
 # Pure Rust, no C or C++. ONNX only: the contrib operators these models do not use stay out.
 rten = { version = "=0.28.0", default-features = false, features = ["onnx_format"] }
 rten-tensor = "=0.28.0"
+# The threads rten runs on; only their number is read here.
+rayon = "1"
+# Checks the enlarging model's bytes against the catalogue's checksum.
+sha2 = "0.11"
 png = "0.18"
 # JPEG only: the decoder (zune-jpeg) and the EXIF turn come through this crate.
 image = { version = "0.25", default-features = false, features = ["jpeg"] }

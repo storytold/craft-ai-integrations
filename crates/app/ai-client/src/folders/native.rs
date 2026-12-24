@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use craft_ai_comfy_env::{
     Basis, Downloader, KnownFile, Progress, ScanError, scan_model_folder, verify_file,
 };
-use craft_ai_core::model_folders::FolderOrigin;
 use craft_ai_core::{AiError, ErrorKind, SecretString};
 use craft_ai_features::{Feature, InstalledFile, Inventory, NativeRoute};
 
@@ -34,7 +33,26 @@ impl FolderDesk {
     /// files in the same directory count together; other routes' checkpoints cannot substitute.
     /// The inventory checks names and sizes, not hashes. Verify before loading or reusing files.
     pub fn native_files(&self, feature: &Feature, provider: &str) -> Result<NativeFiles, AiError> {
-        let route = native_route(feature, provider)?;
+        let candidates = self.candidates(native_route(feature, provider)?)?;
+        let best = candidates.into_iter().max_by_key(|(_, files)| files.len());
+        let (directory, files) = match best {
+            Some((directory, files)) => (Some(directory), files),
+            None => (None, Vec::new()),
+        };
+        Ok(NativeFiles {
+            directory,
+            inventory: Inventory {
+                files,
+                ..Inventory::default()
+            },
+        })
+    }
+
+    /// Every directory that holds files of `route`, by name and size, with those files.
+    pub(super) fn candidates(
+        &self,
+        route: &NativeRoute,
+    ) -> Result<BTreeMap<PathBuf, Vec<InstalledFile>>, AiError> {
         let known: Vec<KnownFile<'_>> = route
             .models
             .iter()
@@ -76,18 +94,7 @@ impl FolderDesk {
                 }
             }
         }
-        let best = candidates.into_iter().max_by_key(|(_, files)| files.len());
-        let (directory, files) = match best {
-            Some((directory, files)) => (Some(directory), files),
-            None => (None, Vec::new()),
-        };
-        Ok(NativeFiles {
-            directory,
-            inventory: Inventory {
-                files,
-                ..Inventory::default()
-            },
-        })
+        Ok(candidates)
     }
 
     /// Checks all of an existing runner's files before its weights are enabled. Returns the
@@ -115,22 +122,9 @@ impl FolderDesk {
         feature: &Feature,
         provider: &str,
     ) -> Result<PathBuf, AiError> {
-        let route = native_route(feature, provider)?;
-        let folder = &route.models[0].folder;
-        if folder.is_empty()
-            || folder == "."
-            || folder == ".."
-            || folder.contains(['/', '\\', ':'])
-            || route.models.iter().any(|m| m.folder != *folder)
-        {
-            return Err(AiError::invalid(
-                "the model files have no safe common folder",
-            ));
-        }
+        let folder = common_folder(native_route(feature, provider)?)?;
         let default = self
-            .list()?
-            .into_iter()
-            .find(|f| f.default && f.origin == FolderOrigin::Chosen)
+            .chosen_default()?
             .ok_or_else(|| AiError::invalid("choose a model folder for downloads first"))?;
         Ok(Path::new(&default.path).join(folder))
     }
@@ -149,6 +143,22 @@ impl FolderDesk {
         install_into(route, &destination, request)?;
         Ok(destination)
     }
+}
+
+/// The one folder all of `route`'s files go in, when it is a plain name.
+pub(super) fn common_folder(route: &NativeRoute) -> Result<&str, AiError> {
+    let folder = route.models.first().map_or("", |m| m.folder.as_str());
+    if folder.is_empty()
+        || folder == "."
+        || folder == ".."
+        || folder.contains(['/', '\\', ':'])
+        || route.models.iter().any(|m| m.folder != folder)
+    {
+        return Err(AiError::invalid(
+            "the model files have no safe common folder",
+        ));
+    }
+    Ok(folder)
 }
 
 /// Hashes every file of `route` in `directory` against its declared size and SHA-256, reporting
@@ -219,6 +229,12 @@ pub(super) fn native_route<'a>(
                 .find(|route| route.provider == provider && !route.models.is_empty())
         })
         .ok_or_else(|| AiError::invalid("that tool has no built-in model with those files"))?;
+    plain_names(route)?;
+    Ok(route)
+}
+
+/// Refuses a route with a file name that is not a plain name.
+pub(super) fn plain_names(route: &NativeRoute) -> Result<(), AiError> {
     if route.models.iter().any(|file| {
         file.filename.is_empty()
             || file.filename.len() > 255
@@ -227,5 +243,5 @@ pub(super) fn native_route<'a>(
     }) {
         return Err(AiError::invalid("the model file name is not a plain name"));
     }
-    Ok(route)
+    Ok(())
 }

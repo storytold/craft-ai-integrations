@@ -24,6 +24,7 @@ pub struct FolderDesk {
 }
 
 mod native;
+mod ready;
 mod setup;
 pub use native::{NativeFiles, NativeInstall};
 pub use setup::{CheckedNative, NativeSetupPlan};
@@ -131,17 +132,54 @@ impl FolderDesk {
         let suggested = suggested.ok_or_else(|| {
             AiError::invalid("this computer gives no place for app files; choose a model folder")
         })?;
-        Ok(self.add_new(&suggested, Some("ArtCraft models"))?.folder)
+        self.add_suggested(&suggested)
     }
 
     /// [`ensure_default`](Self::ensure_default) with the suggested folder given. Returns the
     /// folder a person already made the default as it is. Otherwise `suggested` is made and
-    /// registered. Linked folders are never promoted automatically.
+    /// registered, or made the default when it is in the list already. No other linked folder is
+    /// ever promoted.
     pub fn ensure_default_at(&self, suggested: &Path) -> Result<ModelFolder, AiError> {
         if let Some(folder) = self.chosen_default()? {
             return Ok(folder);
         }
-        Ok(self.add_new(suggested, Some("ArtCraft models"))?.folder)
+        self.add_suggested(suggested)
+    }
+
+    /// Makes `path` the default. When another app chose a default first, returns that folder.
+    fn add_suggested(&self, path: &Path) -> Result<ModelFolder, AiError> {
+        match self.add_new(path, Some("ArtCraft models")) {
+            Ok(added) if added.folder.default => Ok(added.folder),
+            // Another app chose a default while this folder was read.
+            Ok(_) => self.choose_listed(
+                path,
+                AiError::new(ErrorKind::Internal, "no model folder could be chosen"),
+            ),
+            Err(error) if path.is_dir() => self.choose_listed(path, error),
+            Err(error) => self.chosen_default()?.ok_or(error),
+        }
+    }
+
+    /// The default folder, or the listed folder at `path` made the default when there is none.
+    /// `otherwise` is the error when `path` is not in the list, or is another program's folder.
+    fn choose_listed(&self, path: &Path, otherwise: AiError) -> Result<ModelFolder, AiError> {
+        let place = same_place_key(path);
+        self.shared.try_update(|store| {
+            let chosen = |f: &&ModelFolder| f.origin == FolderOrigin::Chosen;
+            let mut folders = store.model_folders.iter().filter(chosen);
+            if let Some(folder) = folders.clone().find(|f| f.default) {
+                return Ok(folder.clone());
+            }
+            let mut folder = folders
+                .find(|f| same_place_key(Path::new(&f.path)) == place)
+                .cloned()
+                .ok_or(otherwise)?;
+            for f in &mut store.model_folders {
+                f.default = f.id == folder.id;
+            }
+            folder.default = true;
+            Ok(folder)
+        })?
     }
 
     /// Returns only an explicitly selected default, never a merely linked folder.
@@ -319,6 +357,18 @@ mod tests {
         let found = desk.ensure_default_suggesting(None).unwrap();
         assert_eq!(found.id, chosen.id);
         assert!(found.default, "the only chosen folder becomes the default");
+    }
+
+    /// When another app chose a default while the suggested folder was being added, that default is
+    /// the folder returned, not the suggested one.
+    #[test]
+    fn a_default_chosen_meanwhile_is_the_folder_returned() {
+        let dir = tempfile::tempdir().unwrap();
+        let desk = FolderDesk::new(SharedStore::new(dir.path().join("connections.json")));
+        let chosen = desk.add_new(&dir.path().join("chosen"), None).unwrap();
+        let folder = desk.add_suggested(&dir.path().join("suggested")).unwrap();
+        assert_eq!(folder.id, chosen.folder.id);
+        assert_eq!(desk.list().unwrap().len(), 2);
     }
 
     #[test]

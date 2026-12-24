@@ -77,6 +77,10 @@ pub use craft_ai_comfy_env::{
 pub use craft_ai_engine::{
     EngineRegistry, FreeMemory, LoadedModel, LoadedModelInfo, ModelRunner, RunContext, Unloaded,
 };
+/// Enlarging a small picture on this computer. Its model comes from
+/// [`FolderDesk::ready_native`] with `craft_ai_features::enlarge_picture`.
+#[cfg(feature = "rten")]
+pub use craft_ai_engine_rten::enlarge;
 pub use engines::LoadedEngineModel;
 pub use factory::{BuildFn, ProviderFactory};
 pub use folders::{

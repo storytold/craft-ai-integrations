@@ -58,6 +58,21 @@ fn files_that_are_not_weights_give_none() {
     assert!(route(&[]).weights().is_none());
 }
 
+/// The enlarging model is one pinned file for rten that needs no agreement, and its texts carry no
+/// long dash. It is not in the launcher's list, whose checks do not see it.
+#[test]
+fn the_enlarging_model_is_one_pinned_file() {
+    let route = craft_ai_features::enlarge_picture();
+    assert_eq!((route.provider.as_str(), route.models.len()), ("rten", 1));
+    let m = route.weights().unwrap();
+    assert!(matches!(&m.source, Source::HuggingFace { revision: Some(r), .. } if r.len() == 40));
+    let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    assert!(m.sha256.len() == 64 && m.sha256.bytes().all(hex));
+    assert!(m.size_bytes > 1_000_000 && !route.needs_agreement());
+    let json = serde_json::to_string(&route).unwrap();
+    assert!(!json.contains(['\u{2014}', '\u{2013}']));
+}
+
 /// The SAM 2.1 recipe gives rten the encoder and decoder, each pinned by revision, size and
 /// SHA-256, with no licence gate.
 #[test]
