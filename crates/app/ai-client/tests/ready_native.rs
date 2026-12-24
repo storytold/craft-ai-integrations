@@ -261,6 +261,33 @@ fn cancel_stops_the_download() {
     assert!(!target(&models).exists());
 }
 
+/// With the default removed and the suggested folder still in the list, taking the suggestion makes
+/// that folder the default. Another linked folder stays as it is.
+#[test]
+fn a_suggested_folder_already_in_the_list_becomes_the_default() {
+    let (dir, desk, models) = world();
+    let [other, linked] = ["other", "linked"].map(|name| {
+        let path = dir.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        desk.add(&path, None).unwrap().folder
+    });
+    desk.set_default(&other.id).unwrap();
+    desk.remove(&other.id).unwrap();
+    assert!(desk.list().unwrap().iter().all(|f| !f.default));
+
+    let folder = desk.ensure_default_at(&models).unwrap();
+    assert!(folder.default);
+    assert_eq!(Path::new(&folder.path), models);
+    let folders = desk.list().unwrap();
+    assert_eq!(folders.len(), 2);
+    assert!(folders.iter().all(|f| f.default == (f.id != linked.id)));
+    let server = serving(model());
+    assert_eq!(
+        plainly(&desk, &route(&server.url)).unwrap(),
+        target(&models)
+    );
+}
+
 /// Apps that make the suggested download folder at the same time all get the one folder.
 #[test]
 fn a_download_folder_made_by_two_apps_at_once_is_one_folder() {

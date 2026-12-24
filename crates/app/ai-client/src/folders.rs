@@ -137,7 +137,8 @@ impl FolderDesk {
 
     /// [`ensure_default`](Self::ensure_default) with the suggested folder given. Returns the
     /// folder a person already made the default as it is. Otherwise `suggested` is made and
-    /// registered. Linked folders are never promoted automatically.
+    /// registered, or made the default when it is in the list already. No other linked folder is
+    /// ever promoted.
     pub fn ensure_default_at(&self, suggested: &Path) -> Result<ModelFolder, AiError> {
         if let Some(folder) = self.chosen_default()? {
             return Ok(folder);
@@ -145,12 +146,35 @@ impl FolderDesk {
         self.add_suggested(suggested)
     }
 
-    /// Makes `path` the default. When another app did so first, returns that folder.
+    /// Makes `path` the default. When another app chose a default first, returns that folder.
     fn add_suggested(&self, path: &Path) -> Result<ModelFolder, AiError> {
         match self.add_new(path, Some("ArtCraft models")) {
             Ok(added) => Ok(added.folder),
+            Err(error) if path.is_dir() => self.choose_listed(path, error),
             Err(error) => self.chosen_default()?.ok_or(error),
         }
+    }
+
+    /// The default folder, or the listed folder at `path` made the default when there is none.
+    /// `otherwise` is the error when `path` is not in the list, or is another program's folder.
+    fn choose_listed(&self, path: &Path, otherwise: AiError) -> Result<ModelFolder, AiError> {
+        let place = same_place_key(path);
+        self.shared.try_update(|store| {
+            let chosen = |f: &&ModelFolder| f.origin == FolderOrigin::Chosen;
+            let mut folders = store.model_folders.iter().filter(chosen);
+            if let Some(folder) = folders.clone().find(|f| f.default) {
+                return Ok(folder.clone());
+            }
+            let mut folder = folders
+                .find(|f| same_place_key(Path::new(&f.path)) == place)
+                .cloned()
+                .ok_or(otherwise)?;
+            for f in &mut store.model_folders {
+                f.default = f.id == folder.id;
+            }
+            folder.default = true;
+            Ok(folder)
+        })?
     }
 
     /// Returns only an explicitly selected default, never a merely linked folder.
