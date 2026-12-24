@@ -25,6 +25,10 @@ why, one file each. `docs/STATUS.md` says what is tested and what is open. `docs
 the run records of real runs. The deliberate-bug scripts are in `tools/mutation/`; everything a
 script saves goes through `tools/mutation/scrub.py`.
 
+`crates/app/ai-mcp/skills/` holds portable `SKILL.md` operational guides (`MIT OR Apache-2.0`)
+for `craft-ai-mcp --stdio` and the permissive Craft app CLIs, checked by
+`tools/intake/test_mcp_skills.py`.
+
 ## Not in this repository
 
 | What | Where it goes |
