@@ -1,0 +1,27 @@
+[package]
+name = "craft-ai-agents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+links = "craft_wingman_editor"
+
+[features]
+default = ["panel"]
+panel = ["craft-wingman/panel", "dep:image", "dep:regex"]
+
+[dependencies]
+craft-wingman = { path = "../../all/runtime", default-features = false }
+image = { version = "0.25", optional = true, default-features = false, features = ["png"] }
+regex = { version = "1", optional = true, default-features = false, features = ["std", "unicode", "perf"] }
+dirs = "7"
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
