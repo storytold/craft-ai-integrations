@@ -7,7 +7,7 @@ Format: (name, file, old, new, package, test target, test filter).
 NS = [
     ('native-option-without-engine-is-actionable', 'crates/app/ai-client/src/picker_groups.rs', 'if client.has_adapter(provider) {', 'if true {', 'craft-ai-client', 'picker_native', 'the_builtin_model_only_offers_setup'),
     ('native-files-mixed-across-directories', 'crates/app/ai-client/src/folders/native.rs', 'candidates.entry(dir.to_owned())', 'candidates.entry(root.to_owned())', 'craft-ai-client', 'folders', 'native_files_in_separate_directories'),
-    ('native-default-allows-linked-folder', 'crates/app/ai-client/src/folders/native.rs', '.find(|f| f.default && f.origin == FolderOrigin::Chosen)', '.find(|f| f.default)', 'craft-ai-client', 'folders', 'native_downloads_go_only'),
+    ('native-default-allows-linked-folder', 'crates/app/ai-client/src/folders.rs', '.find(|f| f.origin == FolderOrigin::Chosen && f.default)', '.find(|f| f.default)', 'craft-ai-client', 'folders', 'native_downloads_go_only'),
     ('native-unusable-recipe-allowed', 'crates/app/ai-client/src/folders/native.rs', '.engine_recipe(provider)\n        .and_then(|recipe| {', '.locals\n        .first()\n        .and_then(|recipe| {', 'craft-ai-client', 'native_install', 'an_unusable'),
     ('native-discovery-fails-on-a-gone-folder', 'crates/app/ai-client/src/folders/native.rs', 'Err(ScanError::NotAFolder) => continue,', 'Err(ScanError::NotAFolder) => return Err(AiError::invalid("gone")),', 'craft-ai-client', 'folders', 'has_gone'),
     ('native-cancel-before-start-ignored', 'crates/app/ai-client/src/folders/native.rs', 'if request.cancel.load(Ordering::Relaxed) {', 'if false {', 'craft-ai-client', 'native_install', 'cancelled_before_start'),
