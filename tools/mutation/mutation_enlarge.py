@@ -43,6 +43,11 @@ EN = [
     ('download-folder-race-is-an-error', FOLDERS, 'if let Some(folder) = folders.clone().find(|f| f.default) {\n                return Ok(folder.clone());', 'if folders.clone().any(|f| f.default) {\n                return Err(otherwise);', CL, T, 'made_by_two_apps_at_once'),
     ('listed-suggested-folder-refused', FOLDERS, 'Err(error) if path.is_dir() => self.choose_listed(path, error),', 'Err(error) if path.is_dir() => self.choose_listed(Path::new("/no/such/folder"), error),', CL, T, 'already_in_the_list'),
     ('another-linked-folder-promoted', FOLDERS, '.find(|f| same_place_key(Path::new(&f.path)) == place)', '.filter(|f| !place.is_empty() && !f.path.is_empty())\n                .last()', CL, T, 'already_in_the_list'),
+    ('enlarge-model-bytes-unchecked', MAIN, 'if !digest(&bytes).eq_ignore_ascii_case(sha256) {', 'if false && !digest(&bytes).eq_ignore_ascii_case(sha256) {', R, 'lib', 'a_file_that_is_not_a_model'),
+    ('enlarge-clear-picture-tells-nothing', MAIN, '        pace.start()?;\n        if !visible {\n            return Ok(out);\n        }', '        if !visible {\n            return Ok(out);\n        }\n        pace.start()?;', R, 'lib', 'a_fully_clear_picture'),
+    ('download-folder-chosen-meanwhile-ignored', FOLDERS, 'Ok(added) if added.folder.default => Ok(added.folder),', 'Ok(added) if added.folder.default || true => Ok(added.folder),', CL, 'lib', 'a_default_chosen_meanwhile'),
+    # Caught where the file system tells letter case apart (Linux).
+    ('model-copy-in-other-letters-ignored', READY, 'name.eq_ignore_ascii_case(&file.filename)', 'name == file.filename', CL, T, 'named_in_other_letters'),
 ]
 
 # These two would wait for ever with the rule broken; the wait is cut short here.
