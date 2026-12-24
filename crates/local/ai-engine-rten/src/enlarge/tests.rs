@@ -241,7 +241,7 @@ fn the_engine_runs_on_a_few_threads() {
     }
 }
 
-/// A picture with nothing visible comes back clear, and the model is not run.
+/// A picture with nothing visible comes back clear, with one step told, and the model is not run.
 #[test]
 fn a_fully_clear_picture_stays_clear() {
     let (network, enlarger) = mean(0, Tiling::STANDARD);
@@ -251,7 +251,11 @@ fn a_fully_clear_picture_stays_clear() {
         channels: 2,
         samples: Samples::Eight([90, 0].repeat(6)),
     };
-    let out = run(&enlarger, &picture).unwrap();
+    let mut seen = Vec::new();
+    let out = enlarger
+        .enlarge(&picture, &AtomicBool::new(false), &mut |s| seen.push(s))
+        .unwrap();
+    assert_eq!(seen, [Step { done: 0, total: 0 }]);
     assert!(eight(&out).as_chunks::<2>().0.iter().all(|p| p[1] == 0));
     assert_eq!(network.runs.load(Ordering::Relaxed), 0);
 }

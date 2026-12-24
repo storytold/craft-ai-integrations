@@ -167,7 +167,8 @@ impl Enlarger {
     /// The picture [`SCALE`] times larger, with the same channels and depth.
     ///
     /// `cancel` is read before each tile, so Cancel takes effect after the tile that is running.
-    /// `progress` is called on this thread, first with nothing done and then after each tile.
+    /// `progress` is called on this thread, first with nothing done and then after each tile. A
+    /// picture with nothing visible has no tiles, so its only step is 0 of 0.
     pub fn enlarge(
         &self,
         picture: &Picture,
@@ -196,12 +197,12 @@ impl Enlarger {
             channels,
             samples: samples.blank(samples.len() * SCALE * SCALE),
         };
-        if !visible {
-            return Ok(out);
-        }
-
         let (columns, rows) = (self.tiling.spans(width), self.tiling.spans(height));
-        let passes = if has_alpha { 2 } else { 1 };
+        let passes = match (visible, has_alpha) {
+            (false, _) => 0,
+            (true, false) => 1,
+            (true, true) => 2,
+        };
         let mut pace = Pace {
             cancel,
             progress,
@@ -211,6 +212,9 @@ impl Enlarger {
             },
         };
         pace.start()?;
+        if !visible {
+            return Ok(out);
+        }
 
         let color = clear::colors(picture, colors, alpha.as_deref());
         for (y, x) in pairs(&rows, &columns) {
