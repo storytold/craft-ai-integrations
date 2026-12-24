@@ -17,6 +17,11 @@ EN = [
     ('enlarge-size-unchecked', MAIN, '        check_size(width, height)?;\n        if !(1..=4)', '        if !(1..=4)', R, 'lib', 'refused_before_anything_is_allocated'),
     ('enlarge-pixel-count-unchecked', MAIN, '|| samples.len() != width * height * channels', '|| false', R, 'lib', 'refused_before_anything_is_allocated'),
     ('enlarge-cancel-ignored', MAIN, '        if self.cancel.load(Ordering::Relaxed) {', '        if false {', R, 'lib', 'cancel_stops_between_tiles'),
+    ('enlarge-cancel-ignored-in-the-last-tile', MAIN, '        self.step.done += 1;\n        self.start()', '        self.step.done += 1;\n        self.start().or_else(|e| if self.step.done == self.step.total { Ok(()) } else { Err(e) })', R, 'lib', 'cancel_stops_between_tiles'),
+    ('enlarge-threads-uncapped', MAIN, 'cores.clamp(1, MAX_THREADS)', 'cores.max(1)', R, 'lib', 'the_engine_runs_on_a_few_threads'),
+    ('enlarge-own-threads-unused', MAIN, '.with_thread_pool(Some(Arc::new(pool)))', '.with_thread_pool(Some(Arc::new(pool)).filter(|_| false))', R, 'lib', 'the_engine_runs_on_a_few_threads'),
+    ('enlarge-alpha-edge-beside-a-tile-missed', CLEAR, '    (y.keep.start.saturating_sub(1)..(y.keep.end + 1).min(h))', '    (y.keep.start..y.keep.end.min(h))', R, 'lib', 'an_alpha_edge_between_tiles'),
+    ('enlarge-alpha-edge-beside-a-column-missed', CLEAR, '(x.keep.start.saturating_sub(1)..(x.keep.end + 1).min(w))', '(x.keep.start..x.keep.end.min(w))', R, 'lib', 'an_alpha_edge_between_tiles'),
     ('enlarge-progress-stands-still', MAIN, '        self.step.done += 1;\n', '', R, 'lib', 'progress_counts_every_tile'),
     ('enlarge-answer-size-unchecked', MAIN, 'if values.len() != 3 * width * height {', 'if false {', R, 'lib', 'an_answer_of_the_wrong_size'),
     ('enlarge-crash-ends-the-worker', MAIN, 'guarded(|| self.network.run(w, h, planes))?', 'self.network.run(w, h, planes)?', R, 'lib', 'a_crash_in_the_model'),
@@ -35,7 +40,9 @@ EN = [
     ('model-wait-cannot-be-cancelled', READY, '        if cancel.load(Ordering::Relaxed) {\n            return Err(AiError::cancelled());\n        }\n        match lock', '        if cancel.load(Ordering::Relaxed) && false {\n            return Err(AiError::cancelled());\n        }\n        match lock', CL, T, 'a_waiting_caller'),
     ('model-wait-shows-nothing', READY, '                waiting();\n', '', CL, T, 'a_waiting_caller'),
     ('gone-download-folder-made-again', READY, 'std::fs::create_dir(destination)', 'std::fs::create_dir_all(destination)', CL, T, 'a_download_folder_that_has_gone'),
-    ('download-folder-race-is-an-error', FOLDERS, 'Err(error) => self.chosen_default()?.ok_or(error),', 'Err(error) => Err(error),', CL, T, 'made_by_two_apps_at_once'),
+    ('download-folder-race-is-an-error', FOLDERS, 'if let Some(folder) = folders.clone().find(|f| f.default) {\n                return Ok(folder.clone());', 'if folders.clone().any(|f| f.default) {\n                return Err(otherwise);', CL, T, 'made_by_two_apps_at_once'),
+    ('listed-suggested-folder-refused', FOLDERS, 'Err(error) if path.is_dir() => self.choose_listed(path, error),', 'Err(error) if path.is_dir() => self.choose_listed(Path::new("/no/such/folder"), error),', CL, T, 'already_in_the_list'),
+    ('another-linked-folder-promoted', FOLDERS, '.find(|f| same_place_key(Path::new(&f.path)) == place)', '.filter(|f| !place.is_empty() && !f.path.is_empty())\n                .last()', CL, T, 'already_in_the_list'),
 ]
 
 # These two would wait for ever with the rule broken; the wait is cut short here.
