@@ -1,5 +1,6 @@
 //! A built-in model's files on first use: found, or downloaded once however many callers ask.
 
+use std::borrow::Cow;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +25,10 @@ impl FolderDesk {
     /// [`ensure_default`](Self::ensure_default). A second caller, in this app or another, waits
     /// for that download and uses its files; meanwhile its `progress` follows the first one's, and
     /// it may cancel. A copy in the download folder that fails its checksum is downloaded again.
+    ///
+    /// Only callers of this function wait for each other. [`install_native`](Self::install_native)
+    /// and [`NativeSetupPlan::download`](super::NativeSetupPlan::download) do not, so do not run
+    /// one of them for the same model at the same time.
     pub fn ready_native(
         &self,
         route: &NativeRoute,
@@ -46,15 +51,16 @@ impl FolderDesk {
         let chosen = self
             .chosen_default()?
             .map(|f| Path::new(&f.path).join(folder));
-        if let Some(directory) = chosen.as_ref().filter(|d| all_there(route, d))
-            && let Some(found) = checked(route, directory, cancel, progress)?
+        if let Some(directory) = &chosen
+            && let Some(route) = as_found(route, directory)
+            && let Some(found) = checked(&route, directory, cancel, progress)?
         {
             return Ok(found);
         }
         for directory in self.candidates(route)?.into_keys() {
             if chosen.as_ref() != Some(&directory)
-                && all_there(route, &directory)
-                && let Some(found) = checked(route, &directory, cancel, progress)?
+                && let Some(route) = as_found(route, &directory)
+                && let Some(found) = checked(&route, &directory, cancel, progress)?
             {
                 return Ok(found);
             }
@@ -129,6 +135,25 @@ fn all_there(route: &NativeRoute, directory: &Path) -> bool {
         .models
         .iter()
         .all(|file| has_size(&directory.join(&file.filename), file))
+}
+
+/// `route` with its files named as they are in `directory`, `None` when one is not there. A file
+/// under another letter case counts only for a model of one file: the engines open a model of
+/// several by the catalogue's names.
+fn as_found<'a>(route: &'a NativeRoute, directory: &Path) -> Option<Cow<'a, NativeRoute>> {
+    if all_there(route, directory) {
+        return Some(Cow::Borrowed(route));
+    }
+    let [file] = route.models.as_slice() else {
+        return None;
+    };
+    let name = std::fs::read_dir(directory).ok()?.flatten().find_map(|e| {
+        let name = e.file_name().into_string().ok()?;
+        (name.eq_ignore_ascii_case(&file.filename) && has_size(&e.path(), file)).then_some(name)
+    })?;
+    let mut route = route.clone();
+    route.models.first_mut()?.filename = name;
+    Some(Cow::Owned(route))
 }
 
 /// The weights file when every file in `directory` passes its checksum, `None` when one does not

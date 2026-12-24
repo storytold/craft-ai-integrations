@@ -188,6 +188,22 @@ fn a_copy_in_a_linked_folder_is_used_in_place() {
     assert_eq!(found, target(&good));
 }
 
+/// A linked copy whose name differs in letter case is used under the name it has.
+#[test]
+fn a_copy_named_in_other_letters_is_used_in_place() {
+    let (dir, desk, _) = world();
+    let root = dir.path().join("linked");
+    let usual = target(&root);
+    let name = usual.file_name().unwrap().to_str().unwrap();
+    let copy = usual.with_file_name(name.to_uppercase());
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::write(&copy, model()).unwrap();
+    desk.add(&root, None).unwrap();
+    let found = plainly(&desk, &route(&Server::dead_url())).unwrap();
+    assert_eq!(found.parent(), copy.parent());
+    assert_eq!(std::fs::read(found).unwrap(), model());
+}
+
 /// A download folder that has gone is reported, not made again somewhere under its old name.
 #[test]
 fn a_download_folder_that_has_gone_is_reported() {
