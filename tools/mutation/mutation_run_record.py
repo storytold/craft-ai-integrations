@@ -8,7 +8,8 @@ R = 'crates/app/ai-client/src/run_record.rs'
 CL = 'craft-ai-client'
 T = 'run_record'
 P = 'crates/app/ai-client/examples/live_openai/output_paths.rs'
-PT = 'live_output_paths'
+# The output-path tests are unit tests inside the live_openai example, not an integration test file.
+PT = 'example:live_openai'
 
 RR = [
     # Run-record and image destinations cannot corrupt the real shared store, even through aliases.
@@ -25,7 +26,7 @@ RR = [
     ('unended-job-reads-as-cancelled', R, 'JobState::Queued | JobState::Running { .. } => (RunOutcome::Unfinished, None),', 'JobState::Queued | JobState::Running { .. } => (RunOutcome::Cancelled, None),', CL, T, 'a_job_not_yet_ended'),
     ('notices-dropped', R, 'Event::Notice { message } => notices.push(lead_only(&clean(message)).0),', 'Event::Notice { .. } => {}', CL, T, 'a_job_not_yet_ended'),
     ('streamed-text-dropped', R, 'Event::TextDelta { text } => streamed.push_str(text),', 'Event::TextDelta { .. } => {}', CL, T, 'never_a_link'),
-    ('start-time-to-the-second', R, 'SecondsFormat::Millis, true', 'SecondsFormat::Secs, true', CL, T, 'recorded_without_its_words'),
+    ('start-time-to-the-second', R, '{:02}.{:03}Z",\n        at.year(),\n        u8::from(at.month()),\n        at.day(),\n        at.hour(),\n        at.minute(),\n        at.second(),\n        at.millisecond()\n', '{:02}Z",\n        at.year(),\n        u8::from(at.month()),\n        at.day(),\n        at.hour(),\n        at.minute(),\n        at.second()\n', CL, T, 'recorded_without_its_words'),
     ('key-check-escaped-form-skipped', R, ' || line.contains(&json_escaped(s))', '', CL, T, 'refused_even_when_escaped'),
     ('key-kept-in-messages', R, '.map(|s| (*s, Removed::Key))', '.filter(|_| false).map(|s| (*s, Removed::Key))', CL, T, 'without_the_key_the_prompt_or_a_link'),
     ('prompt-kept-in-messages', R, '.chain(prompts.iter().map(|p| (*p, Removed::RequestText)))', '.chain(prompts.iter().filter(|_| false).map(|p| (*p, Removed::RequestText)))', CL, T, 'without_the_key_the_prompt_or_a_link'),
