@@ -243,12 +243,15 @@ fn lock_path(shared: &Path, destination: &Path) -> PathBuf {
 /// Holds the lock on `path` until the returned file is dropped. The system lets go of it when a
 /// program ends, so a crash leaves nobody waiting. The empty file stays: removing it could give
 /// two callers a lock each. `waiting` runs at every look while another has the lock; its error ends
-/// the wait.
+/// the wait. A caller that has already canceled touches no file.
 fn wait_for(
     path: &Path,
     cancel: &AtomicBool,
     waiting: &mut dyn FnMut() -> Result<(), AiError>,
 ) -> Result<File, AiError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(AiError::cancelled());
+    }
     let failed = |_| {
         AiError::new(
             ErrorKind::Internal,
@@ -263,14 +266,14 @@ fn wait_for(
         .open(path)
         .map_err(failed)?;
     loop {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(AiError::cancelled());
-        }
         match lock.try_lock() {
             Ok(()) => return Ok(lock),
             Err(TryLockError::WouldBlock) => {
                 waiting()?;
                 std::thread::sleep(LOOK_AGAIN);
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(AiError::cancelled());
+                }
             }
             Err(TryLockError::Error(e)) => return Err(failed(e)),
         }
@@ -309,5 +312,20 @@ mod tests {
                 assert_eq!(lock, lock_path(&shared, way), "{way:?} with {made:?}");
             }
         }
+    }
+
+    /// A caller that has already canceled gets its cancel, also where the lock cannot be made.
+    #[test]
+    fn a_cancel_comes_before_a_lock_that_cannot_be_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("gone").join("connections.json");
+        let folder = dir.path().join("sam3");
+        let answer = |canceled| {
+            first_writer(&shared, &folder, &AtomicBool::new(canceled))
+                .unwrap_err()
+                .kind
+        };
+        assert_eq!(answer(false), ErrorKind::Internal);
+        assert_eq!(answer(true), ErrorKind::Cancelled);
     }
 }

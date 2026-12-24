@@ -6,6 +6,8 @@ use craft_ai_comfy_env::{DownloadConfig, Downloader, Phase, Progress, verify_fil
 use craft_ai_core::{ErrorKind, SecretString};
 use craft_ai_features::{Licence, ModelFile, Source};
 use sha2::{Digest, Sha256};
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -337,6 +339,91 @@ fn a_slow_download_that_keeps_moving_reaches_its_end() {
     assert!(start.elapsed() > stall);
     assert_eq!(std::fs::read(path).unwrap(), data);
     assert_eq!(server.count(), 1);
+}
+
+/// A source that sends 2000 bytes of the file in one chunk and then trailers, which are not part of
+/// the file, until the other side hangs up or [`SILENT_MS`] have gone by. After a few trailers it
+/// calls `among_trailers`. Its thread tells whether the other side hung up.
+fn trailing_source(
+    among_trailers: impl FnOnce() + Send + 'static,
+) -> (String, std::thread::JoinHandle<bool>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/m", listener.local_addr().unwrap());
+    let source = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            stream.read_exact(&mut byte).unwrap();
+            request.push(byte[0]);
+        }
+        let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n7d0\r\n";
+        let start = format!("{head}{}\r\n0\r\n", "x".repeat(2000));
+        stream.write_all(start.as_bytes()).unwrap();
+        let mut among_trailers = Some(among_trailers);
+        for sent in 0..SILENT_MS / 20 {
+            if stream.write_all(b"X-More: 1\r\n").is_err() {
+                return true;
+            }
+            if sent == 10 {
+                among_trailers.take().unwrap()();
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    });
+    (url, source)
+}
+
+/// Bytes that are not part of the file do not keep a download going: a source that sends only those
+/// ends it like a silent one, though later.
+#[test]
+fn a_source_that_sends_everything_but_the_file_is_given_up_on() {
+    let data = vec![b'x'; 5000];
+    let (url, source) = trailing_source(|| {});
+    let dir = tempfile::tempdir().unwrap();
+    let d = impatient(Duration::from_secs(1));
+    let never = AtomicBool::new(false);
+    let err = run(&d, &model(&data, &url), dir.path(), None, &never)
+        .0
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Network);
+    assert!(err.message.contains("stopped moving"), "{}", err.message);
+    assert!(source.join().unwrap());
+    let part = dir.path().join("m.safetensors.part");
+    assert_eq!(std::fs::read(part).unwrap(), data[..2000]);
+}
+
+/// A cancel does not wait for a source that keeps the connection busy, nor for `stall_timeout`.
+#[test]
+fn cancel_ends_a_read_that_is_waiting_for_the_source() {
+    let data = vec![b'x'; 5000];
+    let cancel = Arc::new(AtomicBool::new(false));
+    let during = Arc::clone(&cancel);
+    let (url, source) = trailing_source(move || during.store(true, Ordering::Relaxed));
+    let dir = tempfile::tempdir().unwrap();
+    let patient = impatient(Duration::from_secs(600));
+    let err = run(&patient, &model(&data, &url), dir.path(), None, &cancel)
+        .0
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Cancelled);
+    assert!(source.join().unwrap());
+}
+
+/// A reply read into memory ends with an error too when its source goes silent, long before the
+/// limit on its whole time.
+#[test]
+fn a_reply_read_into_memory_that_stops_moving_ends() {
+    let server = Server::start(|_| Reply::Sse(vec![Step::Send("x".into()), Step::Wait(SILENT_MS)]));
+    let d = Downloader::new(DownloadConfig {
+        allow_loopback: true,
+        stall_timeout: Duration::from_secs(1),
+        ..DownloadConfig::default()
+    });
+    let err = d
+        .get_bytes(&format!("{}/m", origin(&server)), 100, None)
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Network);
 }
 
 /// Cancel while the source is silent is reported as a cancel, not as a network failure.

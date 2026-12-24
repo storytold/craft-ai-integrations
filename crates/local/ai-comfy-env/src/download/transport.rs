@@ -21,7 +21,8 @@ impl Downloader {
     /// and token rules apply as for a download. A server that states no length is refused.
     pub fn probe_size(&self, url: &str, token: Option<&SecretString>) -> Result<u64, AiError> {
         let whole = Some(self.config.body_timeout);
-        let response = self.open(url, Some("bytes=0-0".to_owned()), token, whole)?;
+        let range = Some("bytes=0-0".to_owned());
+        let response = self.open(&self.agent, url, range, token, whole)?;
         let header = |name: &str| {
             response
                 .headers()
@@ -71,7 +72,8 @@ impl Downloader {
         max_bytes: u64,
         token: Option<&SecretString>,
     ) -> Result<Vec<u8>, AiError> {
-        let response = self.open(url, None, token, Some(self.config.body_timeout))?;
+        let whole = Some(self.config.body_timeout);
+        let response = self.open(&self.agent, url, None, token, whole)?;
         match response.status().as_u16() {
             200 => {}
             401 | 403 => {
@@ -119,6 +121,7 @@ impl Downloader {
     /// `whole_body` is the longest the whole body may take, or `None` for no such limit.
     pub(super) fn open(
         &self,
+        agent: &ureq::Agent,
         first: &str,
         range: Option<String>,
         token: Option<&SecretString>,
@@ -142,8 +145,7 @@ impl Downloader {
             // The agent itself carries no proxy, so a hop this machine allowed never leaves it;
             // any other hop may use the environment's proxy. The loopback test is the same rule
             // that gated the hop above, so the two can never disagree about a host.
-            let mut config = self
-                .agent
+            let mut config = agent
                 .get(url.as_str())
                 .config()
                 .timeout_recv_body(whole_body);
