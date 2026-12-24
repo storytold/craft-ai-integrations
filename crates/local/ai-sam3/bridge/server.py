@@ -19,13 +19,24 @@ import base64
 import binascii
 import io
 import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 MAX_REQUEST = 24 * 1024 * 1024
 MAX_IMAGE = 16 * 1024 * 1024
 MAX_PIXELS = 36_000_000
 PIL_FORMATS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP"}
+# A client that stalls is dropped: each read waits at most IDLE_SECONDS, and the whole body must
+# arrive within BODY_SECONDS. At most MAX_CONNECTIONS are served at once; more are closed, except
+# that a health check is read on one of MAX_PROBES extra slots so a busy bridge still answers it.
+IDLE_SECONDS = 15
+BODY_SECONDS = 60
+# The request line and headers together must arrive within HEADER_SECONDS (a byte at a time does not help).
+HEADER_SECONDS = 30
+MAX_CONNECTIONS = 8
+MAX_PROBES = 4
 
 
 class ImageRejected(ValueError):
@@ -130,8 +141,95 @@ def _is_json(values):
     return values[0].split(";", 1)[0].strip().lower() == "application/json"
 
 
+class BridgeServer(ThreadingHTTPServer):
+    """Bound the normal and health-only workers independently."""
+
+    daemon_threads = True
+
+    def __init__(self, address, handler):
+        super().__init__(address, handler)
+        self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self.probes = threading.BoundedSemaphore(MAX_PROBES)
+        self.worker = threading.local()
+
+    def process_request(self, request, address):
+        probe = not self.slots.acquire(blocking=False)
+        capacity = self.probes if probe else self.slots
+        if probe and not capacity.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            threading.Thread(target=self.serve_connection, args=(request, address, capacity, probe),
+                             daemon=True).start()
+        except RuntimeError:
+            capacity.release()
+            self.shutdown_request(request)
+
+    def serve_connection(self, request, address, capacity, probe):
+        self.worker.health_only = probe
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            capacity.release()
+
+
+class HeadReader(io.RawIOBase):
+    """Socket reader that stops once the request line and headers have taken too long overall."""
+
+    def __init__(self, sock):
+        self.sock = sock
+        self.deadline = time.monotonic() + HEADER_SECONDS
+
+    def readable(self):
+        return True
+
+    def readinto(self, buf):
+        if self.deadline is not None:
+            remaining = self.deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("request head too slow")
+            self.sock.settimeout(min(IDLE_SECONDS, remaining))
+        return self.sock.recv_into(buf)
+
+
+def read_body(rfile, size, deadline, sock):
+    """Exactly `size` bytes, or None if the client stops sending or runs past `deadline`."""
+    chunks, have = [], 0
+    while have < size:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        try:
+            # Each blocking read waits for at most what the body has left, so a read that starts
+            # just before the deadline cannot run IDLE_SECONDS past it.
+            sock.settimeout(min(IDLE_SECONDS, remaining))
+            chunk = rfile.read1(min(size - have, 1 << 20))
+        except OSError:
+            return None
+        if not chunk:
+            return None
+        chunks.append(chunk)
+        have += len(chunk)
+    return b"".join(chunks)
+
+
 def handler_for(predict):
+    # The model is not thread-safe. Health replies do not require this lock.
+    predicting = threading.Lock()
+
     class Handler(BaseHTTPRequestHandler):
+        timeout = IDLE_SECONDS
+
+        def setup(self):
+            super().setup()
+            self.rfile.close()
+            self.rfile = io.BufferedReader(HeadReader(self.connection))
+
+        def parse_request(self):
+            ok = super().parse_request()
+            self.rfile.raw.deadline = None
+            return ok
+
         def log_message(self, *_args):
             # Do not log prompts, image contents, or arbitrary request paths.
             pass
@@ -164,6 +262,10 @@ def handler_for(predict):
         def do_POST(self):
             if not self.caller_allowed():
                 return
+            if self.server.worker.health_only:
+                self.close_connection = True
+                self.reply(503, {"error": "bridge busy"})
+                return
             if self.path != "/v1/detect":
                 self.reply(404, {"error": "not found"})
                 return
@@ -177,7 +279,12 @@ def handler_for(predict):
                     self.close_connection = True
                     self.reply(413, {"error": "request too large"})
                     return
-                body = json.loads(self.rfile.read(size))
+                received = read_body(self.rfile, size, time.monotonic() + BODY_SECONDS, self.connection)
+                if received is None:
+                    self.close_connection = True
+                    self.reply(408, {"error": "incomplete detection request"})
+                    return
+                body = json.loads(received)
                 prompt = body["prompt"]
                 image = body["image"]
                 mime_type = image["mime_type"]
@@ -192,7 +299,9 @@ def handler_for(predict):
                 self.reply(400, {"error": "invalid detection request"})
                 return
             try:
-                self.reply(200, predict(raw, prompt, mime_type))
+                with predicting:
+                    result = predict(raw, prompt, mime_type)
+                self.reply(200, result)
             except ImageRejected:
                 self.reply(400, {"error": "invalid detection request"})
             except Exception:
@@ -204,7 +313,7 @@ def handler_for(predict):
 
 def make_server(port, handler):
     """Loopback only."""
-    return HTTPServer(("127.0.0.1", port), handler)
+    return BridgeServer(("127.0.0.1", port), handler)
 
 
 def main():
