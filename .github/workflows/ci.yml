@@ -59,6 +59,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          # Linux runs the suite with the rten engine built into the client; Windows and macOS run
+          # it with the default features.
+          - os: ubuntu-latest
+            features: --features craft-ai-client/rten
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
@@ -82,7 +87,7 @@ jobs:
           # Save from main only; pull requests restore main's cache. Each pull request saved its own
           # 0.6-1.3 GB copy per job, which only that pull request can restore.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked ${{ matrix.features }}
 
   deny:
     name: advisories, licences, sources
