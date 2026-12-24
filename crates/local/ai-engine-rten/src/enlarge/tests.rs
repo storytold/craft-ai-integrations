@@ -355,12 +355,17 @@ fn an_answer_of_the_wrong_size_is_refused() {
     assert_eq!(error.kind, ErrorKind::Unsupported);
 }
 
-/// A file that is not a model, or is not there, is an error.
+/// A file that is not a model, or is not there, is an error. One with another checksum is refused
+/// before the engine reads it.
 #[test]
 fn a_file_that_is_not_a_model_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("model.onnx");
-    assert!(Enlarger::load(&path).is_err());
+    let load = |sha256: &str| Enlarger::load(&path, sha256).err().unwrap().kind;
+    let checked = digest(b"not a model");
+    assert_eq!(load(&checked), ErrorKind::Provider);
     std::fs::write(&path, b"not a model").unwrap();
-    assert!(Enlarger::load(&path).is_err());
+    assert_eq!(load(&checked), ErrorKind::Provider);
+    std::fs::write(&path, b"changed since").unwrap();
+    assert_eq!(load(&checked), ErrorKind::Unsupported);
 }

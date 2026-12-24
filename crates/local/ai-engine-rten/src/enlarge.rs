@@ -21,6 +21,7 @@ use craft_ai_core::{AiError, ErrorKind};
 use rten::{Model, RunOptions, ThreadPool};
 use rten_tensor::NdTensor;
 use rten_tensor::prelude::*;
+use sha2::{Digest, Sha256};
 
 use crate::sam21::read_bounded;
 
@@ -139,13 +140,17 @@ pub struct Enlarger {
 }
 
 impl Enlarger {
-    /// Reads the model file. Check it against the catalogue first
-    /// (`FolderDesk::ready_native` in `craft-ai-client` does).
-    pub fn load(weights: &Path) -> Result<Self, AiError> {
+    /// Reads the model file, which `FolderDesk::ready_native` in `craft-ai-client` finds or
+    /// downloads. `sha256` is the checksum the catalogue names for it, in hex. The bytes the model
+    /// is made from are checked here, so a file that changed after an earlier check is refused.
+    pub fn load(weights: &Path, sha256: &str) -> Result<Self, AiError> {
         let bytes = read_bounded(weights, MAX_FILE_BYTES).map_err(|e| match e {
             Some(e) => failed("could not be read", e),
             None => not_this_model(),
         })?;
+        if !digest(&bytes).eq_ignore_ascii_case(sha256) {
+            return Err(not_this_model());
+        }
         let network = guarded(|| {
             // Loading does a little work on rten's shared threads, which are not capped.
             let model = Model::load(bytes).map_err(|e| failed("could not be loaded", e))?;
@@ -307,6 +312,12 @@ impl Answer {
             }
         }
     }
+}
+
+/// The SHA-256 of `bytes` in lower-case hex.
+fn digest(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Every row with every column.

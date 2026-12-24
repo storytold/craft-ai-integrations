@@ -17,6 +17,8 @@ rten = { version = "=0.28.0", default-features = false, features = ["onnx_format
 rten-tensor = "=0.28.0"
 # The threads rten runs on; only their number is read here.
 rayon = "1"
+# Checks the enlarging model's bytes against the catalogue's checksum.
+sha2 = "0.11"
 png = "0.18"
 # JPEG only: the decoder (zune-jpeg) and the EXIF turn come through this crate.
 image = { version = "0.25", default-features = false, features = ["jpeg"] }

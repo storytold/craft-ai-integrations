@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use super::tests::{drawing, eight, with_channels};
 use super::tiles::Tiling;
-use super::{Enlarger, Picture, SCALE, Samples};
+use super::{Enlarger, Picture, SCALE, Samples, digest};
 
 /// Takes a picture of any allowed size in one piece.
 const WHOLE: Tiling = Tiling {
@@ -37,7 +37,9 @@ fn model() -> Option<Enlarger> {
         eprintln!("skipped: CRAFT_TEST_ENLARGE_ONNX is not set");
         return None;
     };
-    Some(Enlarger::load(&PathBuf::from(path)).unwrap())
+    let path = PathBuf::from(path);
+    let sha256 = digest(&std::fs::read(&path).unwrap());
+    Some(Enlarger::load(&path, &sha256).unwrap())
 }
 
 /// The pictures to run on: the given one, or a drawing of each side.

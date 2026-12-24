@@ -17,9 +17,10 @@ fn the_first_use_downloads_the_model_and_enlarges() {
     let desk = FolderDesk::new(SharedStore::new(dir.path().join("connections.json")));
     desk.ensure_default_at(&dir.path().join("models")).unwrap();
     let cancel = AtomicBool::new(false);
+    let route = enlarge_picture();
     let weights = desk
         .ready_native(
-            &enlarge_picture(),
+            &route,
             NativeInstall {
                 downloader: &ModelDownloader::new(ModelDownloadConfig::default()),
                 token: None,
@@ -35,7 +36,7 @@ fn the_first_use_downloads_the_model_and_enlarges() {
         channels: 3,
         samples: Samples::Eight([200, 40, 40].repeat(60 * 30)),
     };
-    let large = Enlarger::load(&weights)
+    let large = Enlarger::load(&weights, &route.models[0].sha256)
         .unwrap()
         .enlarge(&picture, &cancel, &mut |_| {})
         .unwrap();
