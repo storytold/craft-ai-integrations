@@ -205,6 +205,42 @@ fn colors_under_clear_pixels_do_not_show() {
     }
 }
 
+/// An alpha edge that lies exactly between two tiles comes out as in one piece: the solid tile
+/// beside the clear one does not skip the model.
+#[test]
+fn an_alpha_edge_between_tiles_looks_as_in_one_piece() {
+    let small = Tiling { side: 2, margin: 1 };
+    let edge = small.spans(150)[0].keep.end;
+    for (width, height) in [(150, 20), (20, 150)] {
+        let bytes = (0..width * height).flat_map(|i| {
+            let along = if width > height { i % width } else { i / width };
+            [90, if along < edge { 255 } else { 0 }]
+        });
+        let picture = Picture {
+            width,
+            height,
+            channels: 2,
+            samples: Samples::Eight(bytes.collect()),
+        };
+        let (_, whole) = mean(24, Tiling { side: 9, margin: 0 });
+        let (_, tiled) = mean(24, small);
+        assert_eq!(
+            run(&whole, &picture).unwrap(),
+            run(&tiled, &picture).unwrap()
+        );
+    }
+}
+
+/// The engine's threads are capped, whatever the computer has: how deep its stacks grow depends on
+/// how many there are, and a stack that overflows ends the app.
+#[test]
+fn the_engine_runs_on_a_few_threads() {
+    for (cores, most) in [(1, 1), (4, 4), (96, MAX_THREADS)] {
+        let pool = options(cores).unwrap().thread_pool.unwrap();
+        assert_eq!(pool.run(rayon::current_num_threads), most);
+    }
+}
+
 /// A picture with nothing visible comes back clear, and the model is not run.
 #[test]
 fn a_fully_clear_picture_stays_clear() {
@@ -237,24 +273,20 @@ fn progress_counts_every_tile() {
     assert!(seen.iter().all(|s| s.total == total));
 }
 
-/// Cancel stops before the next tile, and also when it comes during the last one.
+/// Cancel that comes during a tile takes effect after it, also when it is the last one.
 #[test]
 fn cancel_stops_between_tiles() {
-    for at in [0, 1, 4] {
+    for during in 1..=3 {
         let (network, enlarger) = mean(0, Tiling { side: 2, margin: 1 });
         let cancel = AtomicBool::new(false);
-        let error = enlarger
-            .enlarge(&drawing(180, 40), &cancel, &mut |s| {
-                if s.done == at {
-                    cancel.store(true, Ordering::Relaxed);
-                }
-            })
-            .map(|_| ());
-        let runs = network.runs.load(Ordering::Relaxed);
-        if at < 4 {
-            assert_eq!(error.unwrap_err().kind, ErrorKind::Cancelled);
-            assert_eq!(runs, at + 1);
-        }
+        let error = enlarger.enlarge(&drawing(180, 40), &cancel, &mut |s| {
+            assert_eq!(s.total, 3);
+            if s.done + 1 == during {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        });
+        assert_eq!(error.unwrap_err().kind, ErrorKind::Cancelled);
+        assert_eq!(network.runs.load(Ordering::Relaxed), during);
     }
     let (network, enlarger) = mean(0, Tiling::STANDARD);
     let error = enlarger.enlarge(&drawing(9, 9), &AtomicBool::new(true), &mut |_| {});

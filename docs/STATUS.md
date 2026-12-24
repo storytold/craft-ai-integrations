@@ -44,8 +44,10 @@ run. Middle one of three runs of a drawn square picture, in tiles and in one pie
 
 At 512 and 1024 px and on four photographs of 451 to 640 px, no value differed by more than 1 of 255
 between the two. Within 16 pixels of a seam the mean difference was at most 0.0014 of 255, and elsewhere
-0.00004. The tests that need the file are ignored by default; see
-`crates/local/ai-engine-rten/src/enlarge/live.rs`.
+0.00004. Two 512 px pictures at the same time took 2.4 GiB. The model runs on at most 8 threads: on all 96
+cores of this machine a stack of the usual 2 MiB overflowed once, which ends the app. On 8 threads, stacks
+of 256 KiB were enough for three 1024 px pictures in turn and for eight 512 px pictures at the same time.
+The tests that need the file are ignored by default; see `crates/local/ai-engine-rten/src/enlarge/live.rs`.
 
 Of the local servers, only the SAM 3 clients (`Sam3Point`, `Sam3Session`): point, box, text, candidate masks, grounding
 instances and prepared hover sessions, through a headless ComfyUI on one Windows machine. The live-test

@@ -2203,6 +2203,7 @@ dependencies = [
  "image",
  "jpeg-encoder",
  "png",
+ "rayon",
  "rten",
  "rten-tensor",
  "serde_json",

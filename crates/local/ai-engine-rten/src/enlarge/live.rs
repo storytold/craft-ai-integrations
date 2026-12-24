@@ -1,9 +1,10 @@
 //! The real enlarging model. Skipped unless `CRAFT_TEST_ENLARGE_ONNX` names the catalogue's file.
 //!
 //! `CRAFT_TEST_ENLARGE_SIDES` is a list of picture sides such as `256,512`,
-//! `CRAFT_TEST_ENLARGE_PICTURE` a PNG or JPEG to use instead of the drawn one, and
+//! `CRAFT_TEST_ENLARGE_PICTURE` a PNG or JPEG to use instead of the drawn one,
 //! `CRAFT_TEST_ENLARGE_TILES` a [`Tiling`]'s side and margin (`100,0` takes the picture in one
-//! piece). Peak memory is the process's highest so far, so measure one side in one run.
+//! piece), and `CRAFT_TEST_ENLARGE_AT_ONCE` how many enlargements run together. Peak memory is the
+//! process's highest so far, so measure one side in one run.
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -137,18 +138,25 @@ fn tiles_match_the_whole_picture() {
     }
 }
 
-/// Prints the time and the peak memory of one enlargement.
+/// Prints the time and the peak memory of one enlargement, or of several at once. With a small
+/// `RUST_MIN_STACK` it also shows how much room the engine's stacks have left.
 #[test]
 #[ignore = "needs the real enlarging model; see the module docs"]
 fn time_and_memory() {
     let Some(mut model) = model() else { return };
     model.tiling = tiling();
+    let at_once: usize =
+        std::env::var("CRAFT_TEST_ENLARGE_AT_ONCE").map_or(1, |n| n.parse().unwrap());
     for picture in pictures("256") {
         let loaded = peak_mib();
         let started = Instant::now();
-        run(&model, &picture);
+        std::thread::scope(|s| {
+            for _ in 0..at_once {
+                s.spawn(|| run(&model, &picture));
+            }
+        });
         println!(
-            "COST {}x{} {:?} {:.2} s, peak {} MiB ({loaded} MiB with the model loaded)",
+            "COST {at_once} of {}x{} {:?} {:.2} s, peak {} MiB ({loaded} MiB with the model loaded)",
             picture.width,
             picture.height,
             model.tiling,

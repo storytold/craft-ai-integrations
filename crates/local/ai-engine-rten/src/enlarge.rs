@@ -14,10 +14,11 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use craft_ai_core::{AiError, ErrorKind};
-use rten::Model;
+use rten::{Model, RunOptions, ThreadPool};
 use rten_tensor::NdTensor;
 use rten_tensor::prelude::*;
 
@@ -39,6 +40,9 @@ pub const MAX_SIDE: usize = 4096;
 const BORDER: usize = 8;
 /// The largest model file read; the catalogue's file is 19 MB.
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// The most threads the model runs on. The engine's stacks grow with their number, and with 96 they
+/// have overflowed. More than 8 are hardly faster.
+const MAX_THREADS: usize = 8;
 
 /// A picture as pixels, row by row, without padding.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,7 +132,7 @@ trait Network: Send + Sync {
 }
 
 /// The enlarging model in memory. Loading is the slow part, so keep it between pictures. Several
-/// threads may use one at the same time.
+/// callers may use one at the same time: they share its threads, and each needs its own memory.
 pub struct Enlarger {
     network: Box<dyn Network>,
     tiling: Tiling,
@@ -142,9 +146,15 @@ impl Enlarger {
             Some(e) => failed("could not be read", e),
             None => not_this_model(),
         })?;
-        let model = guarded(|| Model::load(bytes).map_err(|e| failed("could not be loaded", e)))?;
+        let network = guarded(|| {
+            // Loading does a little work on rten's shared threads, which are not capped.
+            let model = Model::load(bytes).map_err(|e| failed("could not be loaded", e))?;
+            // As many as rten would use: one for each fast physical core.
+            let options = options(rten::thread_pool().run(rayon::current_num_threads))?;
+            Ok(Rten { model, options })
+        })?;
         Ok(Self {
-            network: Box::new(Rten(model)),
+            network: Box::new(network),
             tiling: Tiling::STANDARD,
         })
     }
@@ -327,15 +337,29 @@ impl Pace<'_> {
     }
 }
 
-/// The real model on rten. It runs on the processor.
-struct Rten(Model);
+/// The real model on rten. It runs on the processor, on threads of its own.
+struct Rten {
+    model: Model,
+    options: RunOptions,
+}
+
+/// Runs on `cores` threads, at most [`MAX_THREADS`].
+fn options(cores: usize) -> Result<RunOptions, AiError> {
+    let threads = cores.clamp(1, MAX_THREADS);
+    let pool = ThreadPool::with_num_threads(threads);
+    // A pool whose threads could not start would run the model on every core instead.
+    if pool.run(rayon::current_num_threads) != threads {
+        return Err(failed("could not be loaded", "no threads for it"));
+    }
+    Ok(RunOptions::default().with_thread_pool(Some(Arc::new(pool))))
+}
 
 impl Network for Rten {
     fn run(&self, width: usize, height: usize, planes: Vec<f32>) -> Result<Vec<f32>, AiError> {
         let x = NdTensor::from_data([1, 3, height, width], planes);
         let out = self
-            .0
-            .run_one(x.view().into(), None)
+            .model
+            .run_one(x.view().into(), Some(self.options.clone()))
             .map_err(|e| failed("failed", e))?;
         let t: NdTensor<f32, 4> = out.try_into().map_err(|_| not_this_model())?;
         let expected = [
@@ -351,7 +375,8 @@ impl Network for Rten {
     }
 }
 
-/// Runs `f`, turning a panic in the engine into an error.
+/// Runs `f`, turning a panic in the engine into an error. A stack overflow is not a panic: it ends
+/// the app, which is why [`MAX_THREADS`] exists.
 fn guarded<T>(f: impl FnOnce() -> Result<T, AiError>) -> Result<T, AiError> {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| {
         Err(AiError::new(
