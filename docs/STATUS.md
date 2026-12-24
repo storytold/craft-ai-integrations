@@ -29,7 +29,25 @@ No real hosted service, download host or repository was contacted by these tests
 
 ## Run for real
 
-Only the local SAM 3 clients (`Sam3Point`, `Sam3Session`): point, box, text, candidate masks, grounding
+Enlarging a picture 4 times on this computer (`craft-ai-engine-rten`, `enlarge`), on 23/12/2026 on one
+Linux machine (AMD EPYC 9R14, 8 threads, release build, other work running at the same time). The
+waifu2x model file (19 MB) was downloaded from the catalogue's address into a temporary folder by
+`FolderDesk::ready_native`, checked and run. An app has not used it yet, and there was no macOS or Windows
+run. Middle one of three runs of a drawn square picture, in tiles and in one piece:
+
+| Side | Tiles: time, peak memory | One piece: time, peak memory |
+|---|---|---|
+| 128 px | 0.5 s, 259 MiB | the same: one tile |
+| 256 px | 1.9 s, 882 MiB | the same: one tile |
+| 512 px | 9.5 s, 1,212 MiB | 5.5 s, 2,843 MiB |
+| 1024 px | 56.7 s, 1,238 MiB | 20.6 s, 11,210 MiB |
+
+At 512 and 1024 px and on four photographs of 451 to 640 px, no value differed by more than 1 of 255
+between the two. Within 16 pixels of a seam the mean difference was at most 0.0014 of 255, and elsewhere
+0.00004. The tests that need the file are ignored by default; see
+`crates/local/ai-engine-rten/src/enlarge/live.rs`.
+
+Of the local servers, only the SAM 3 clients (`Sam3Point`, `Sam3Session`): point, box, text, candidate masks, grounding
 instances and prepared hover sessions, through a headless ComfyUI on one Windows machine. The live-test
 evidence is not kept in this repository. This does not make the generic ComfyUI image or video workflows
 live-tested.
