@@ -24,6 +24,7 @@ pub struct FolderDesk {
 }
 
 mod native;
+mod ready;
 mod setup;
 pub use native::{NativeFiles, NativeInstall};
 pub use setup::{CheckedNative, NativeSetupPlan};
@@ -131,7 +132,7 @@ impl FolderDesk {
         let suggested = suggested.ok_or_else(|| {
             AiError::invalid("this computer gives no place for app files; choose a model folder")
         })?;
-        Ok(self.add_new(&suggested, Some("ArtCraft models"))?.folder)
+        self.add_suggested(&suggested)
     }
 
     /// [`ensure_default`](Self::ensure_default) with the suggested folder given. Returns the
@@ -141,7 +142,15 @@ impl FolderDesk {
         if let Some(folder) = self.chosen_default()? {
             return Ok(folder);
         }
-        Ok(self.add_new(suggested, Some("ArtCraft models"))?.folder)
+        self.add_suggested(suggested)
+    }
+
+    /// Makes `path` the default. When another app did so first, returns that folder.
+    fn add_suggested(&self, path: &Path) -> Result<ModelFolder, AiError> {
+        match self.add_new(path, Some("ArtCraft models")) {
+            Ok(added) => Ok(added.folder),
+            Err(error) => self.chosen_default()?.ok_or(error),
+        }
     }
 
     /// Returns only an explicitly selected default, never a merely linked folder.
