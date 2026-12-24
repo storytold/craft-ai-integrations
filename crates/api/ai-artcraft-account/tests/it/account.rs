@@ -1,9 +1,10 @@
 use crate::fake::{CHECK, CREDITS, Fake, LOGOUT, SESSION, cut_off, json, key, status};
-use crate::support::{Reply, Server};
-use craft_ai_artcraft_account::{AccountConfig, ArtCraftAccount, Session, SessionCheck};
+use crate::support::{Reply, Server, Step};
+use craft_ai_artcraft_account::{AccountConfig, ArtCraftAccount, Session, SessionCheck, WebPage};
 use craft_ai_core::{AiError, ErrorKind, SecretRef, SecretString};
 use craft_ai_native::secrets::{MemoryStore, SecretStore};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Password storage that holds a session and does not remove it.
 struct KeepingStore {
@@ -171,6 +172,54 @@ fn a_session_goes_to_the_service_and_nowhere_else() {
     });
     assert!(fake.account.check_session(&session()).is_err());
     assert_eq!(elsewhere.count(), 0);
+}
+
+#[test]
+fn the_service_and_the_website_are_the_real_ones() {
+    let config = AccountConfig::default();
+    assert_eq!(config.base, "https://api.storyteller.ai");
+    assert!(ArtCraftAccount::new(config).is_ok());
+    for (page, address) in [
+        (
+            WebPage::BuyCredits,
+            "https://app.getartcraft.com/pricing#credits",
+        ),
+        (WebPage::AboutCredits, "https://app.getartcraft.com/pricing"),
+        (WebPage::Account, "https://app.getartcraft.com/"),
+        (WebPage::CreateAccount, "https://app.getartcraft.com/signup"),
+        (WebPage::Library, "https://app.getartcraft.com/library"),
+        (WebPage::Help, "https://getartcraft.com/support"),
+    ] {
+        assert_eq!(page.address(), address);
+    }
+}
+
+#[test]
+fn an_answer_that_never_finishes_is_given_up() {
+    let hurried = |config: &mut AccountConfig| config.request_timeout = Duration::from_millis(500);
+    let fake = Fake::with(hurried).then(CHECK, || {
+        // Whole in the end, so only the time limit can refuse it.
+        Reply::Sse(vec![
+            Step::Send(r#"{"success":true,"#.into()),
+            Step::Wait(5_000),
+            Step::Send(r#""logged_in":false}"#.into()),
+        ])
+    });
+    let error = fake.account.check_session(&session()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Network);
+}
+
+#[test]
+fn an_answer_that_is_too_large_is_refused_before_it_ends() {
+    let patient = |config: &mut AccountConfig| config.request_timeout = Duration::from_secs(4);
+    let fake = Fake::with(patient).then(CHECK, || {
+        // Readable wherever it is cut, so only the size can refuse it. Reading on runs out of time.
+        let start = r#"{"success":true,"logged_in":false}"#;
+        let body = format!("{start}{}", " ".repeat(300 * 1024));
+        Reply::Sse(vec![Step::Send(body), Step::Wait(8_000)])
+    });
+    let error = fake.account.check_session(&session()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Provider);
 }
 
 #[test]

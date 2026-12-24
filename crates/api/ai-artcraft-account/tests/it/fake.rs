@@ -57,23 +57,32 @@ pub struct Fake {
     pub account: ArtCraftAccount,
     script: Arc<Script>,
     open: Arc<AtomicBool>,
+    ended: Arc<Mutex<Vec<String>>>,
 }
 
 impl Fake {
     pub fn new() -> Self {
+        Self::with(|_| {})
+    }
+
+    /// With settings of its own.
+    pub fn with(change: impl FnOnce(&mut AccountConfig)) -> Self {
         let script = Arc::new(Script::default());
         let open = Arc::new(AtomicBool::new(false));
-        let (answers, is_open) = (Arc::clone(&script), Arc::clone(&open));
-        let server = Server::start(move |request| answer(request, &answers, &is_open));
+        let ended = Arc::new(Mutex::new(Vec::new()));
+        let (answers, is_open, log) = (Arc::clone(&script), Arc::clone(&open), Arc::clone(&ended));
+        let server = Server::start(move |request| answer(request, &answers, &is_open, &log));
         let clock = Arc::new(TestClock::default());
         let mut config = AccountConfig::new(server.url.trim_end_matches("/v1"));
         config.clock = clock.clone();
+        change(&mut config);
         Self {
             account: ArtCraftAccount::new(config).unwrap(),
             server,
             clock,
             script,
             open,
+            ended,
         }
     }
 
@@ -114,6 +123,11 @@ impl Fake {
         self.open.load(Ordering::SeqCst)
     }
 
+    /// The sessions that were signed out, in order.
+    pub fn ended(&self) -> Vec<String> {
+        self.ended.lock().unwrap().clone()
+    }
+
     pub fn sign_in(&self) -> Result<UnconfirmedSignIn, SignInEnded> {
         self.sign_in_with(&CancelToken::new(), &mut |_| {})
     }
@@ -128,7 +142,12 @@ impl Fake {
     }
 }
 
-fn answer(request: &Recorded, script: &Script, open: &AtomicBool) -> Reply {
+fn answer(
+    request: &Recorded,
+    script: &Script,
+    open: &AtomicBool,
+    ended: &Mutex<Vec<String>>,
+) -> Reply {
     let holds_session = request.header("session") == Some(SESSION);
     let reply = match script.next(&request.path) {
         Some(answer) => answer(),
@@ -147,8 +166,12 @@ fn answer(request: &Recorded, script: &Script, open: &AtomicBool) -> Reply {
         if request.path == POLL && body.contains(SESSION) {
             open.store(true, Ordering::SeqCst);
         }
-        if request.path == LOGOUT && holds_session {
-            open.store(false, Ordering::SeqCst);
+        if request.path == LOGOUT {
+            let session = request.header("session").unwrap_or_default();
+            ended.lock().unwrap().push(session.to_owned());
+            if holds_session {
+                open.store(false, Ordering::SeqCst);
+            }
         }
     }
     reply

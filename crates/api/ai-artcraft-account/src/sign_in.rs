@@ -1,13 +1,13 @@
-//! Signing in through the browser: one request, a wait, a question to the person, then a save.
+//! Signing in through the browser: one request, then a wait until the person approves it.
 use crate::{
-    account::{Account, SessionCheck},
+    account::SessionCheck,
     clock::CancelToken,
+    confirm::UnconfirmedSignIn,
     http::{Fail, Reply},
     service::Core,
     session::{Session, StillOpen, Unsaved},
 };
-use craft_ai_core::{AiError, ErrorKind, SecretRef, SecretString};
-use craft_ai_native::secrets::SecretStore;
+use craft_ai_core::{AiError, ErrorKind, SecretString};
 use serde_json::{Value, json};
 use std::{fmt, sync::Arc, time::Duration};
 use time::{
@@ -25,10 +25,12 @@ const CODE_LEN: usize = 8;
 const CODE_LETTERS: &str = "BCDFGHJKLMNPQRSTVWXZ";
 /// The longest a request is waited for, and the length used when the end time makes no sense.
 const LONGEST: Duration = Duration::from_secs(20 * 60);
-/// The shortest pause between questions, and the longest this crate chooses. The server may ask
-/// for a longer one.
+/// The shortest pause between questions, and the longest this crate chooses.
 const MIN_PAUSE: Duration = Duration::from_secs(5);
 const MAX_PAUSE: Duration = Duration::from_secs(30);
+/// The longest pause the server can ask for. A longer one could outlast the request, and an
+/// approval would be missed.
+const MAX_ASKED_PAUSE: Duration = Duration::from_secs(120);
 /// How long before the end the last question is sent. After the end the server gives no session.
 const LAST_QUESTION: Duration = Duration::from_secs(2);
 /// How long to keep asking whose session it is.
@@ -81,14 +83,6 @@ impl From<EndReason> for SignInEnded {
     }
 }
 
-/// The session could not be saved, so the person is not signed in.
-#[derive(Debug)]
-pub struct SaveFailed {
-    pub error: AiError,
-    /// The session could not be ended either.
-    pub still_open: Option<StillOpen>,
-}
-
 /// A sign-in waiting for the browser. Dropping it forgets the request; no session exists yet.
 pub struct PendingSignIn {
     core: Arc<Core>,
@@ -131,7 +125,7 @@ impl PendingSignIn {
             .get("poll_interval_seconds")
             .and_then(Value::as_u64)
             .map_or(MIN_PAUSE, Duration::from_secs)
-            .max(MIN_PAUSE);
+            .clamp(MIN_PAUSE, MAX_ASKED_PAUSE);
         Ok(Self {
             device_token: SecretString::new(device_token),
             link: SecretString::new(link),
@@ -164,6 +158,11 @@ impl PendingSignIn {
     /// answer already on its way brings a session, that session is ended. When the last answer was
     /// lost, it may have held a session. The server repeats it until the request ends, so a cancel
     /// then asks up to three more times to end it.
+    ///
+    /// After a cancel this can take up to 4 minutes 20 seconds with the default time limits: the
+    /// question on its way, three more, and three attempts to end the session. Close the dialog at
+    /// once, let this finish in the background, and speak up only when
+    /// [`SignInEnded::still_open`] or [`SignInEnded::maybe_open`] is set.
     ///
     /// # Errors
     /// Every end other than an approved account.
@@ -288,60 +287,6 @@ impl PendingSignIn {
     }
 }
 
-/// An approved sign-in that is not saved yet. Show the account and ask whether it is theirs.
-///
-/// Dropping it ends the session with one attempt, which can block for as long as one request.
-#[must_use = "dropping it signs the account out again"]
-pub struct UnconfirmedSignIn {
-    unsaved: Unsaved,
-    account: Account,
-}
-
-impl fmt::Debug for UnconfirmedSignIn {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("UnconfirmedSignIn")
-            .field("account", &self.account)
-            .finish_non_exhaustive()
-    }
-}
-
-impl UnconfirmedSignIn {
-    pub fn account(&self) -> &Account {
-        &self.account
-    }
-
-    /// The person said yes: saves the session under `key`. A session saved there before is
-    /// replaced and not ended, so sign it out first.
-    ///
-    /// # Errors
-    /// The store refused, or gives back another sign-in than the one just saved. The new session
-    /// is ended on the server.
-    pub fn confirm(self, store: &dyn SecretStore, key: &SecretRef) -> Result<Account, SaveFailed> {
-        let saved = match self.unsaved.session() {
-            Some(session) => session.save(store, key),
-            None => Err(AiError::new(ErrorKind::Internal, "no session to save")),
-        };
-        match saved {
-            Ok(()) => {
-                self.unsaved.keep();
-                Ok(self.account)
-            }
-            Err(error) => Err(SaveFailed {
-                error,
-                still_open: self.unsaved.end().err(),
-            }),
-        }
-    }
-
-    /// The person said no, or closed the question: ends the session on the server.
-    ///
-    /// # Errors
-    /// The session, when it could not be ended.
-    pub fn reject(self) -> Result<(), StillOpen> {
-        self.unsaved.end()
-    }
-}
-
 fn end(unsaved: Unsaved, reason: EndReason) -> SignInEnded {
     SignInEnded {
         reason,
@@ -412,9 +357,10 @@ impl<'a> Pace<'a> {
         self.show(WaitState::Waiting);
     }
 
-    /// Doubles the pause, or takes the server's own when it is longer.
+    /// Doubles the pause, or takes the server's own, up to [`MAX_ASKED_PAUSE`], when it is longer.
     fn interrupted(&mut self, fail: &Fail) {
         let asked = Duration::from_secs(fail.error.retry_after_secs.unwrap_or(0));
+        let asked = asked.min(MAX_ASKED_PAUSE);
         let doubled = self.pause.saturating_mul(2).min(MAX_PAUSE);
         self.pause = doubled.max(self.usual).max(asked);
         self.show(WaitState::Interrupted);

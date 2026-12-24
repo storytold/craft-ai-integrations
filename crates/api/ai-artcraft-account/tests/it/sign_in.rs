@@ -244,9 +244,47 @@ fn an_approval_in_the_last_seconds_is_still_collected() {
 }
 
 #[test]
-fn a_pause_the_server_asks_for_is_kept() {
-    let busy = || Reply::JsonWith(429, vec![("Retry-After", "120".into())], "{}".into());
-    let fake = Fake::new().poll(busy);
+fn a_pause_the_server_asks_for_is_kept_up_to_two_minutes() {
+    for (asked, kept) in [("40", 40), ("120", 120), ("3600", 120)] {
+        let busy = move || Reply::JsonWith(429, vec![("Retry-After", asked.into())], "{}".into());
+        let fake = Fake::new().poll(busy);
+        fake.sign_in().unwrap().reject().unwrap();
+        assert_eq!(fake.clock.now(), Duration::from_secs(5 + kept), "{asked}");
+    }
+}
+
+#[test]
+fn a_very_long_interval_does_not_skip_the_approval() {
+    let body = created_body(&link(APPROVAL)).replace(":5}", ":86400}");
+    assert!(body.contains("86400"));
+    let fake = Fake::new().create(move || {
+        Reply::JsonWith(
+            200,
+            vec![("Date", "Wed, 23 Dec 2026 10:00:00 GMT".to_owned())],
+            body,
+        )
+    });
     fake.sign_in().unwrap().reject().unwrap();
-    assert_eq!(fake.clock.now(), Duration::from_secs(5 + 120));
+    assert_eq!(fake.clock.now(), Duration::from_secs(120));
+}
+
+#[test]
+fn a_device_token_or_code_of_another_form_is_refused() {
+    let wrong = [
+        (DEVICE, "needle-short".to_owned()),
+        (DEVICE, DEVICE.replace('-', "%")),
+        ("BCDFGHJK", "BCDFGHJ".to_owned()),
+        ("BCDFGHJK", "BCDFGHJKL".to_owned()),
+        ("BCDFGHJK", "bcdfghjk".to_owned()),
+        ("BCDFGHJK", "BCDFGHJ0".to_owned()),
+        // Eight bytes, with a letter across the middle.
+        ("BCDFGHJK", "BCD\u{e9}GHJ".to_owned()),
+    ];
+    for (good, bad) in wrong {
+        let body = created_body(&link(APPROVAL)).replace(good, &bad);
+        let fake = Fake::new().create(move || json(&body));
+        let error = fake.account.start_sign_in().unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Provider, "{bad}");
+        assert!(!error.message.contains("needle"));
+    }
 }

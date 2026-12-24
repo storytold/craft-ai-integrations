@@ -11,8 +11,9 @@ impl CancelToken {
         Self::default()
     }
 
-    /// Stops the sign-in. A pause ends at once; a request already sent is waited for, so a
-    /// session it brings back can be ended.
+    /// Stops the sign-in and returns at once. A pause between questions ends too. A request
+    /// already sent is waited for, so a session it brings back can be ended.
+    /// [`crate::PendingSignIn::wait`] says how long that can take.
     pub fn cancel(&self) {
         *self.0.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
         self.0.1.notify_all();

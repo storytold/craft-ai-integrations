@@ -109,6 +109,8 @@ impl ArtCraftAccount {
     /// Asks the server for a link to approve in the browser. Sends one request and never repeats
     /// it, so a lost answer is an error and the person decides whether to start again.
     ///
+    /// Call [`Session::load`] first. When the store cannot be read, the sign-in cannot be saved.
+    ///
     /// # Errors
     /// No connection, too many attempts from this network, a server fault, or a link that does
     /// not lead to the ArtCraft approval page.

@@ -154,11 +154,10 @@ fn log_is_safe() -> Result<(), Fail> {
     Ok(())
 }
 
-/// Whether a failed call may have reached the server. Failing to look up the host or to connect
-/// did not. The client reports most of those as an I/O error, so only the kinds that an open
-/// connection gives count.
+/// Whether a failed call may have reached the server. Only a failure that certainly came before a
+/// connection counts as not sent. A wrong "maybe" costs a few more questions and a warning about a
+/// session that may be open; a wrong "no" leaves one open that nobody hears about.
 fn may_have_arrived(error: &ureq::Error) -> bool {
-    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, UnexpectedEof};
     match error {
         ureq::Error::HostNotFound
         | ureq::Error::ConnectionFailed
@@ -166,11 +165,23 @@ fn may_have_arrived(error: &ureq::Error) -> bool {
         | ureq::Error::Tls(_)
         | ureq::Error::Rustls(_)
         | ureq::Error::Timeout(Timeout::Resolve | Timeout::Connect) => false,
-        ureq::Error::Io(e) => matches!(
-            e.kind(),
-            BrokenPipe | ConnectionAborted | ConnectionReset | UnexpectedEof
-        ),
+        ureq::Error::Io(e) => {
+            e.kind() != std::io::ErrorKind::ConnectionRefused && !is_failed_look_up(e)
+        }
         _ => true,
+    }
+}
+
+/// Whether the host's address was not found. The standard library has no stable error kind for it:
+/// Windows gives its own codes, and other systems this message.
+fn is_failed_look_up(error: &std::io::Error) -> bool {
+    /// `WSAHOST_NOT_FOUND` to `WSANO_DATA`.
+    const WINDOWS_CODES: std::ops::RangeInclusive<i32> = 11001..=11004;
+    match error.raw_os_error() {
+        Some(code) => cfg!(windows) && WINDOWS_CODES.contains(&code),
+        None => error
+            .to_string()
+            .starts_with("failed to lookup address information"),
     }
 }
 
@@ -209,19 +220,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_call_from_an_offline_computer_did_not_arrive() {
+    fn only_a_call_that_never_connected_counts_as_not_sent() {
         use std::io::{Error, ErrorKind};
-        // A failed look-up of the host has no kind of its own.
-        let offline = [
-            Error::other("failed to look up address information"),
-            Error::from(ErrorKind::NetworkUnreachable),
-            Error::from(ErrorKind::ConnectionRefused),
-        ];
-        for error in offline {
+        use std::net::ToSocketAddrs;
+        // The system refuses a name this long without asking the network.
+        let too_long = "a".repeat(300);
+        let not_found = (too_long.as_str(), 443).to_socket_addrs().unwrap_err();
+        for error in [not_found, Error::from(ErrorKind::ConnectionRefused)] {
             assert!(!may_have_arrived(&ureq::Error::Io(error)));
         }
-        let reset = Error::from(ErrorKind::ConnectionReset);
-        assert!(may_have_arrived(&ureq::Error::Io(reset)));
+        // An open connection can give each of these too.
+        for kind in [
+            ErrorKind::ConnectionReset,
+            ErrorKind::NetworkDown,
+            ErrorKind::NetworkUnreachable,
+            ErrorKind::HostUnreachable,
+            ErrorKind::InvalidData,
+            ErrorKind::Other,
+        ] {
+            let error = ureq::Error::Io(Error::from(kind));
+            assert!(may_have_arrived(&error), "{kind:?}");
+        }
         assert!(may_have_arrived(&ureq::Error::Timeout(Timeout::Global)));
+        assert!(!may_have_arrived(&ureq::Error::Timeout(Timeout::Connect)));
     }
 }

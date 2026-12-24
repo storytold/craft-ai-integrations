@@ -1,6 +1,6 @@
 //! The session: the secret itself, and the guard that ends one nobody saved.
 use crate::service::Core;
-use craft_ai_core::{AiError, ErrorKind, SecretRef, SecretString};
+use craft_ai_core::{AiError, SecretRef, SecretString};
 use craft_ai_native::secrets::SecretStore;
 use std::{fmt, sync::Arc};
 
@@ -16,7 +16,7 @@ impl Session {
     /// The session saved under `key`, or `None` when nobody is signed in.
     ///
     /// # Errors
-    /// [`ErrorKind::InvalidRequest`] when the saved value cannot be a session, so it can be
+    /// [`craft_ai_core::ErrorKind::InvalidRequest`] when the saved value cannot be a session, so it can be
     /// removed. Any other error is the store's own, such as a locked password storage. That says
     /// nothing about the session, so keep it.
     pub fn load(store: &dyn SecretStore, key: &SecretRef) -> Result<Option<Self>, AiError> {
@@ -39,16 +39,12 @@ impl Session {
         self.0.expose()
     }
 
-    pub(crate) fn save(&self, store: &dyn SecretStore, key: &SecretRef) -> Result<(), AiError> {
-        store.set(key, &self.0).map_err(|e| self.hide(&e))?;
-        // A store made of several can save in one and read from another.
-        if self.is_saved(store, key)? {
-            return Ok(());
-        }
-        Err(AiError::new(
-            ErrorKind::Internal,
-            "another saved ArtCraft sign-in is in the way",
-        ))
+    pub(crate) fn secret(&self) -> &SecretString {
+        &self.0
+    }
+
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        self.expose() == other.expose()
     }
 
     /// Whether the store gives back this session.
@@ -86,6 +82,10 @@ impl Unsaved {
         self.session.as_ref()
     }
 
+    pub fn core(&self) -> Arc<Core> {
+        Arc::clone(&self.core)
+    }
+
     /// The session has been saved, so it stays open.
     pub fn keep(mut self) {
         self.session = None;
@@ -108,18 +108,15 @@ impl Drop for Unsaved {
     }
 }
 
-fn end(core: Arc<Core>, session: Session) -> Result<(), StillOpen> {
+/// Ends a session on the server, or gives it back.
+pub(crate) fn end(core: Arc<Core>, session: Session) -> Result<(), StillOpen> {
     match core.end(&session) {
         Ok(()) => Ok(()),
-        Err(error) => Err(StillOpen(Box::new(Open {
-            core,
-            session,
-            error,
-        }))),
+        Err(error) => Err(StillOpen::new(core, session, error)),
     }
 }
 
-/// A session that could not be ended. ArtCraft accepts it until it expires, so tell the person.
+/// A session that is still open. ArtCraft accepts it until it expires, so tell the person.
 #[must_use = "the session is still open on the server"]
 pub struct StillOpen(Box<Open>);
 
@@ -130,12 +127,21 @@ struct Open {
 }
 
 impl StillOpen {
-    /// Why it could not be ended.
+    pub(crate) fn new(core: Arc<Core>, session: Session, error: AiError) -> Self {
+        Self(Box::new(Open {
+            core,
+            session,
+            error,
+        }))
+    }
+
+    /// Why it is still open.
     pub fn error(&self) -> &AiError {
         &self.0.error
     }
 
-    /// Tries again.
+    /// Tries to end it, up to three times. Blocks for up to two and a half minutes with the
+    /// default time limits.
     ///
     /// # Errors
     /// Gives the session back when it still could not be ended.
