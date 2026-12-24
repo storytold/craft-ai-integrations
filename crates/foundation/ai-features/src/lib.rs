@@ -21,7 +21,7 @@ mod recipe;
 mod sample;
 mod setup;
 
-pub use catalogue::{FLORENCE2_LARGE_DIR, builtin};
+pub use catalogue::{FLORENCE2_LARGE_DIR, builtin, enlarge_picture};
 pub use engine::{
     EngineAdvice, EngineOffer, Gpu, GpuVendor, Os, Pace, SystemProfile, advise, gpu_route,
 };
