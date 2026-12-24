@@ -149,7 +149,12 @@ impl FolderDesk {
     /// Makes `path` the default. When another app chose a default first, returns that folder.
     fn add_suggested(&self, path: &Path) -> Result<ModelFolder, AiError> {
         match self.add_new(path, Some("ArtCraft models")) {
-            Ok(added) => Ok(added.folder),
+            Ok(added) if added.folder.default => Ok(added.folder),
+            // Another app chose a default while this folder was read.
+            Ok(_) => self.choose_listed(
+                path,
+                AiError::new(ErrorKind::Internal, "no model folder could be chosen"),
+            ),
             Err(error) if path.is_dir() => self.choose_listed(path, error),
             Err(error) => self.chosen_default()?.ok_or(error),
         }
@@ -352,6 +357,18 @@ mod tests {
         let found = desk.ensure_default_suggesting(None).unwrap();
         assert_eq!(found.id, chosen.id);
         assert!(found.default, "the only chosen folder becomes the default");
+    }
+
+    /// When another app chose a default while the suggested folder was being added, that default is
+    /// the folder returned, not the suggested one.
+    #[test]
+    fn a_default_chosen_meanwhile_is_the_folder_returned() {
+        let dir = tempfile::tempdir().unwrap();
+        let desk = FolderDesk::new(SharedStore::new(dir.path().join("connections.json")));
+        let chosen = desk.add_new(&dir.path().join("chosen"), None).unwrap();
+        let folder = desk.add_suggested(&dir.path().join("suggested")).unwrap();
+        assert_eq!(folder.id, chosen.folder.id);
+        assert_eq!(desk.list().unwrap().len(), 2);
     }
 
     #[test]
