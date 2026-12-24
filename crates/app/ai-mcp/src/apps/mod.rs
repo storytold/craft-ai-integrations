@@ -36,7 +36,8 @@ type Connector = dyn Fn(&AppEntry) -> Result<Conn, String> + Send + Sync;
 type Switch = dyn Fn() -> bool + Send + Sync;
 
 /// What an agent is told while the launcher's switch is off.
-pub const SWITCHED_OFF: &str = "AI agents are turned off for the Craft apps. Turn on ArtCraft Launcher › Settings › AI agents › Let AI agents use Craft apps, then try again.";
+pub const SWITCHED_OFF: &str = "AI agents are turned off for the Craft apps. If the AI agents settings are available in your ArtCraft Launcher, turn on “Let AI agents use Craft apps” there. If the settings are absent, this launcher configuration does not offer agent access.";
+const NO_APPS: &str = "No Craft app is available to agents. If you installed or updated an app, or just enabled access, restart the gateway. Otherwise, check whether an installed Craft app includes its command-line tool.";
 /// One app's tools, or why they could not be read.
 type ToolList = Result<Arc<Vec<Value>>, String>;
 
@@ -173,7 +174,7 @@ impl Hub {
         self.apps.iter().position(|a| a.id == id).ok_or_else(|| {
             let known: Vec<&str> = self.apps.iter().map(|a| a.id.as_str()).collect();
             if known.is_empty() {
-                format!("no Craft app is available to agents (asked for `{app}`); turn agents on in the ArtCraft Launcher")
+                format!("{NO_APPS} Requested app: `{app}`.")
             } else {
                 format!("no app `{app}`; available: {}", known.join(", "))
             }
@@ -279,7 +280,12 @@ impl Hub {
             })
             .collect();
         let mut out = json!({ "apps": apps });
-        if !self.notes.is_empty() {
+        if self.apps.is_empty() {
+            let notes: Vec<_> = std::iter::once(NO_APPS)
+                .chain(self.notes.iter().map(String::as_str))
+                .collect();
+            out["notes"] = json!(notes);
+        } else if !self.notes.is_empty() {
             out["notes"] = json!(self.notes);
         }
         out

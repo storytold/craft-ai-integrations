@@ -14,9 +14,15 @@ pub fn discover() -> Found {
     let Some(dir) = mcp_dir() else {
         return (Vec::new(), vec!["no per-user configuration folder".into()]);
     };
-    match load(&dir) {
+    discover_in(&dir)
+}
+
+pub(super) fn discover_in(dir: &std::path::Path) -> Found {
+    match load(dir) {
         Ok(Some(found)) => found,
-        Ok(None) => (Vec::new(), vec![super::SWITCHED_OFF.into()]),
+        // The live switch reports missing consent at dispatch time; don't cache
+        // that message in a gateway that may outlive the change in settings.
+        Ok(None) => (Vec::new(), Vec::new()),
         Err(e) => (Vec::new(), vec![e]),
     }
 }
