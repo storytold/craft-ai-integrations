@@ -9,7 +9,8 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use support::{Reply, Server, http_bytes};
+use std::time::{Duration, Instant};
+use support::{Reply, Server, Step, http_bytes};
 
 fn body() -> Vec<u8> {
     (0..2_621_440u32)
@@ -252,6 +253,108 @@ fn a_connection_that_never_delivers_gives_up_and_keeps_nothing_misleading() {
     .unwrap_err();
     assert_eq!(err.kind, ErrorKind::Network);
     assert!(!dir.path().join("m.safetensors").exists());
+}
+
+/// A downloader that gives up on a source silent for `stall`, without trying again.
+fn impatient(stall: Duration) -> Downloader {
+    Downloader::new(DownloadConfig {
+        allow_loopback: true,
+        stall_timeout: stall,
+        body_timeout: stall,
+        max_resumes: 0,
+        ..DownloadConfig::default()
+    })
+}
+
+/// How long a silent stand-in source keeps its connection open: far longer than any limit here.
+const SILENT_MS: u64 = 20_000;
+
+/// A source that stops sending in the middle ends the download with an error that says so. What
+/// arrived is kept, and the next try goes on from there.
+#[test]
+fn a_download_that_stops_moving_ends_and_can_go_on_later() {
+    let data = vec![b'x'; 5000];
+    let server =
+        Server::start(|_| Reply::Sse(vec![Step::Send("x".repeat(2000)), Step::Wait(SILENT_MS)]));
+    let dir = tempfile::tempdir().unwrap();
+    let file = model(&data, &format!("{}/m", origin(&server)));
+    let never = AtomicBool::new(false);
+    let slow = impatient(Duration::from_secs(1));
+    let err = run(&slow, &file, dir.path(), None, &never).0.unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Network);
+    assert!(err.message.contains("stopped moving"), "{}", err.message);
+    assert_eq!(names(dir.path()), ["m.safetensors.part"]);
+
+    let server = range_server(data.clone(), true);
+    let file = model(&data, &format!("{}/m", origin(&server)));
+    let path = run(&slow, &file, dir.path(), None, &never).0.unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), data);
+    assert_eq!(server.recorded()[0].header("range"), Some("bytes=2000-"));
+}
+
+/// A source that takes the request and never answers ends the download too.
+#[test]
+fn a_source_that_never_answers_is_given_up_on() {
+    let data = vec![b'x'; 5000];
+    let answer = data.clone();
+    let server = Server::start(move |_| {
+        std::thread::sleep(Duration::from_millis(SILENT_MS));
+        http_bytes(200, &[], &answer)
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let file = model(&data, &format!("{}/m", origin(&server)));
+    let d = impatient(Duration::from_secs(1));
+    let err = run(&d, &file, dir.path(), None, &AtomicBool::new(false))
+        .0
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Network);
+    assert!(err.message.contains("did not answer"), "{}", err.message);
+}
+
+/// A slow download that keeps moving is never cut off, however long the whole takes: here longer
+/// than the longest silence and than the limit on a reply read into memory.
+#[test]
+fn a_slow_download_that_keeps_moving_reaches_its_end() {
+    let stall = Duration::from_secs(3);
+    let pieces = 12;
+    let server = Server::start(move |_| {
+        let piece = || [Step::Wait(300), Step::Send("x".repeat(100))];
+        Reply::Sse((0..pieces).flat_map(|_| piece()).collect())
+    });
+    let data = vec![b'x'; 100 * pieces];
+    let dir = tempfile::tempdir().unwrap();
+    let file = model(&data, &format!("{}/m", origin(&server)));
+    let start = Instant::now();
+    let path = run(
+        &impatient(stall),
+        &file,
+        dir.path(),
+        None,
+        &AtomicBool::new(false),
+    )
+    .0
+    .unwrap();
+    assert!(start.elapsed() > stall);
+    assert_eq!(std::fs::read(path).unwrap(), data);
+    assert_eq!(server.count(), 1);
+}
+
+/// Cancel while the source is silent is reported as a cancel, not as a network failure.
+#[test]
+fn cancel_while_the_source_is_silent_is_a_cancel() {
+    let data = vec![b'x'; 5000];
+    let cancel = Arc::new(AtomicBool::new(false));
+    let during = Arc::clone(&cancel);
+    let server = Server::start(move |_| {
+        during.store(true, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(SILENT_MS));
+        Reply::Raw(Vec::new())
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let file = model(&data, &format!("{}/m", origin(&server)));
+    let d = impatient(Duration::from_secs(1));
+    let err = run(&d, &file, dir.path(), None, &cancel).0.unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Cancelled);
 }
 
 #[test]

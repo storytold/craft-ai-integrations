@@ -1,7 +1,7 @@
 //! Immutable, reviewable built-in model setup. No secret is stored in the plan.
 use crate::{AiClient, FolderDesk, NativeInstall};
 use craft_ai_core::AiError;
-use craft_ai_features::{Feature, NativeRoute};
+use craft_ai_features::{Feature, ModelFile, NativeRoute};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +15,8 @@ pub struct NativeSetupPlan {
     existing: Option<PathBuf>,
     download_bytes: u64,
     available: bool,
+    /// The shared store's path. Downloads into one folder take turns through a lock beside it.
+    shared: PathBuf,
 }
 
 /// Constructed only after all of the selected model's files pass their checks.
@@ -63,20 +65,16 @@ impl NativeSetupPlan {
     }
 
     /// Download only into a newly made directory. The directory creation is atomic and refuses
-    /// an existing directory, so recovery never reuses or replaces a rejected model copy.
+    /// an existing directory, so recovery never reuses or replaces a rejected model copy. While
+    /// another caller downloads into that directory, it is refused at once and makes nothing.
     pub fn download_fresh(&self, request: NativeInstall<'_>) -> Result<CheckedNative, AiError> {
         if !self.available {
             return Err(AiError::unsupported("this app cannot use this option yet"));
         }
-        if self.route.weights().is_none() {
-            return Err(AiError::invalid("that model has no main file to open"));
-        }
-        if request.cancel.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err(AiError::new(
-                craft_ai_core::ErrorKind::Cancelled,
-                "download cancelled",
-            ));
-        }
+        let weights = self
+            .route
+            .weights()
+            .ok_or_else(|| AiError::invalid("that model has no main file to open"))?;
         if self.needs_agreement() && !request.licences_accepted {
             return Err(AiError::invalid(
                 "accept the model licence before downloading",
@@ -85,6 +83,7 @@ impl NativeSetupPlan {
         let destination = self
             .destination()
             .ok_or_else(|| AiError::invalid("choose a new model folder first"))?;
+        let _held = super::ready::first_writer(&self.shared, destination, request.cancel)?;
         std::fs::create_dir(destination).map_err(|error| match error.kind() {
             std::io::ErrorKind::AlreadyExists => {
                 AiError::invalid("choose a new model folder: this model directory already exists")
@@ -97,7 +96,17 @@ impl NativeSetupPlan {
             }
             _ => AiError::invalid(format!("could not create the model folder: {error}")),
         })?;
-        self.download(request)
+        super::native::install_into(&self.route, destination, request)?;
+        Ok(self.checked_in(destination, weights))
+    }
+
+    /// The checked result for files that passed in `directory`.
+    fn checked_in(&self, directory: &Path, weights: &ModelFile) -> CheckedNative {
+        CheckedNative {
+            feature: self.feature.clone(),
+            provider: self.route.provider.clone(),
+            weights: directory.join(&weights.filename),
+        }
     }
 
     /// The tool this plan is for.
@@ -139,6 +148,8 @@ impl NativeSetupPlan {
             && self.available == other.available
     }
     /// On a worker, download into the exact destination shown in this plan. No binding is written.
+    /// While another caller downloads into that folder, in this app or another, this one waits:
+    /// its `progress` follows the other one's, and it may cancel.
     pub fn download(&self, request: NativeInstall<'_>) -> Result<CheckedNative, AiError> {
         if !self.available {
             return Err(AiError::unsupported("this app cannot use this option yet"));
@@ -151,12 +162,8 @@ impl NativeSetupPlan {
             .route
             .weights()
             .ok_or_else(|| AiError::invalid("that model has no main file to open"))?;
-        super::native::install_into(&self.route, directory, request)?;
-        Ok(CheckedNative {
-            feature: self.feature.clone(),
-            provider: self.route.provider.clone(),
-            weights: directory.join(&weights.filename),
-        })
+        super::native::install_alone(&self.shared, &self.route, directory, request)?;
+        Ok(self.checked_in(directory, weights))
     }
 }
 impl FolderDesk {
@@ -192,6 +199,7 @@ impl FolderDesk {
             existing,
             download_bytes,
             available: client.has_adapter(provider),
+            shared: self.shared.path().to_owned(),
         })
     }
 }

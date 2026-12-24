@@ -1,13 +1,18 @@
 //! Downloads through the real native installer against scripted localhost responses only.
+mod download_lock;
 mod native_setup_support;
 #[path = "../../../api/ai-openai/tests/support/mod.rs"]
 mod support;
 
-use craft_ai_client::NativeInstall;
-use craft_ai_comfy_env::{DownloadConfig, Downloader};
+use craft_ai_client::{AiClient, NativeInstall, ProviderFactory};
+use craft_ai_comfy_env::{DownloadConfig, Downloader, Progress};
+use craft_ai_core::{AiError, AppId, ErrorKind};
 use craft_ai_features::{Feature, Source, State, plan_native};
+use craft_ai_native::{secrets::MemoryStore, shared::SharedStore};
+use download_lock::hold_download_lock;
 use native_setup_support::{candle, candle_mut, feature, world};
-use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use support::{Reply, Server};
 
 /// A raw HTTP 200 reply carrying `body`.
@@ -74,6 +79,83 @@ fn declining_a_licence_never_contacts_even_the_scripted_source() {
     );
     assert_eq!(server.count(), 0);
     assert!(!destination.exists());
+}
+
+/// While another caller downloads into the model's folder, an install and a setup plan's download
+/// wait. They leave its unfinished file alone, show how far it is, and can be canceled. A fresh
+/// download, which needs the folder for itself, is refused at once and makes nothing.
+#[test]
+fn every_install_waits_for_another_download_into_the_same_folder() {
+    let server = serving(false);
+    let mut feature = from_server(&server);
+    candle_mut(&mut feature).models[0].size_bytes = 5;
+    let (dir, desk, _) = world();
+    let mut factory = ProviderFactory::standard();
+    factory.register("candle", |_, _| Err(AiError::unsupported("not inference")));
+    let client = AiClient::new(
+        AppId::new("test-app").unwrap(),
+        SharedStore::new(dir.path().join("connections.json")),
+        Arc::new(MemoryStore::new()),
+    )
+    .with_factory(factory);
+    let plan = desk
+        .prepare_native_setup(&feature, "candle", &client)
+        .unwrap();
+    let downloader = downloader();
+    fn asking<'a>(
+        downloader: &'a Downloader,
+        licences_accepted: bool,
+        cancel: &'a AtomicBool,
+        progress: &'a mut dyn FnMut(usize, Progress),
+    ) -> NativeInstall<'a> {
+        NativeInstall {
+            downloader,
+            token: None,
+            licences_accepted,
+            cancel,
+            progress,
+        }
+    }
+    // The first-use download takes the lock before the license stops it, so its lock file is there.
+    let cancel = AtomicBool::new(false);
+    let mut unseen = |_: usize, _: Progress| {};
+    let request = asking(&downloader, false, &cancel, &mut unseen);
+    desk.ready_native(candle(&feature), request).unwrap_err();
+    let _held = hold_download_lock(dir.path());
+
+    let destination = plan.destination().unwrap();
+    let part = destination.join("model.safetensors.part");
+    std::fs::write(&part, b"xx").unwrap();
+    for planned in [false, true] {
+        let cancel = AtomicBool::new(false);
+        let mut seen = Vec::new();
+        let mut progress = |index: usize, p: Progress| {
+            seen.push((index, p.done, p.total));
+            cancel.store(true, Ordering::Relaxed);
+        };
+        let request = asking(&downloader, true, &cancel, &mut progress);
+        let error = if planned {
+            plan.download(request).unwrap_err()
+        } else {
+            desk.install_native(&feature, "candle", request)
+                .unwrap_err()
+        };
+        assert_eq!(error.kind, ErrorKind::Cancelled);
+        assert_eq!(seen, [(0, 2, 5)]);
+    }
+    assert_eq!(std::fs::read(part).unwrap(), b"xx");
+
+    std::fs::remove_dir_all(destination).unwrap();
+    let request = asking(&downloader, true, &cancel, &mut unseen);
+    let error = plan.download_fresh(request).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::InvalidRequest);
+    assert!(
+        error.message.contains("already being downloaded"),
+        "{}",
+        error.message
+    );
+    assert!(!destination.exists());
+    assert_eq!(server.count(), 0);
 }
 
 /// Every declared file downloads and verifies, and a second install reuses them without another request.

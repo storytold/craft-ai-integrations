@@ -11,6 +11,8 @@
 //! - The agent carries no proxy; a hop that is not loopback may use the environment's proxy,
 //!   so an allowed loopback source never sends its requests (token included) to a proxy host.
 //! - The transfer never writes more than the recipe's size.
+//! - A source that sends nothing for `stall_timeout` ends the attempt. A file has no limit on its
+//!   whole time, so a slow download that keeps moving goes on to its end.
 //!
 //! The link handling (redirects, host rules, token scoping) is in `transport`; this file holds the
 //! resumable `.part` handling and the size and checksum checks.
@@ -45,7 +47,11 @@ pub struct Progress {
 #[derive(Clone, Debug)]
 pub struct DownloadConfig {
     pub connect_timeout: Duration,
-    /// Longest one connection may take to deliver its body before it is treated as interrupted.
+    /// Longest a source may take to answer a request, and longest it may then send nothing before
+    /// the transfer counts as interrupted. Cancel is noticed within this time.
+    pub stall_timeout: Duration,
+    /// Longest a reply read whole into memory ([`Downloader::get_bytes`]) may take. A file
+    /// download has no such limit.
     pub body_timeout: Duration,
     pub max_redirects: u8,
     /// Extra connections tried, continuing from the `.part`, after an interruption that made progress.
@@ -65,6 +71,7 @@ impl Default for DownloadConfig {
     fn default() -> Self {
         Self {
             connect_timeout: Duration::from_secs(15),
+            stall_timeout: Duration::from_secs(60),
             body_timeout: Duration::from_secs(30 * 60),
             max_redirects: 5,
             max_resumes: 5,
@@ -145,9 +152,11 @@ enum Check {
 
 enum Attempt {
     Done,
-    /// The connection ended early; `moved` is whether any bytes arrived this time.
+    /// The connection ended early; `moved` is whether any bytes arrived this time, `stalled`
+    /// whether it ended because the source sent nothing more.
     Interrupted {
         moved: bool,
+        stalled: bool,
     },
 }
 
@@ -161,7 +170,8 @@ impl Downloader {
                 .max_redirects(0)
                 .max_redirects_will_error(false)
                 .timeout_connect(Some(config.connect_timeout))
-                .timeout_recv_body(Some(config.body_timeout))
+                .timeout_recv_response(Some(config.stall_timeout))
+                .timeout_per_read(Some(config.stall_timeout))
                 .build(),
             ureq::unversioned::transport::DefaultConnector::new(),
             craft_ai_media::links::GuardedResolver::new(config.allow_loopback),
@@ -228,15 +238,25 @@ impl Downloader {
             if cancel.load(Ordering::Relaxed) {
                 return Err(AiError::new(ErrorKind::Cancelled, "download cancelled"));
             }
-            match self.attempt(file, &part, token, cancel, progress)? {
+            let outcome = self.attempt(file, &part, token, cancel, progress);
+            // Canceled while the source was silent: the person's cancel is the answer, not the
+            // failure it ended in.
+            if cancel.load(Ordering::Relaxed) && !matches!(outcome, Ok(Attempt::Done)) {
+                return Err(AiError::new(ErrorKind::Cancelled, "download cancelled"));
+            }
+            match outcome? {
                 Attempt::Done => break,
-                Attempt::Interrupted { moved } => {
+                Attempt::Interrupted { moved, stalled } => {
                     // The budget is checked before it is spent, so the count never passes
                     // `max_resumes` and cannot wrap, even at 255.
                     if !moved || resumes >= self.config.max_resumes {
                         return Err(AiError::new(
                             ErrorKind::Network,
-                            "the download was interrupted; run it again to continue",
+                            if stalled {
+                                "the download stopped moving; run it again to continue"
+                            } else {
+                                "the download was interrupted; run it again to continue"
+                            },
                         ));
                     }
                     resumes += 1;
@@ -320,7 +340,7 @@ impl Downloader {
             return Ok(Attempt::Done);
         }
         let from = (have > 0).then(|| format!("bytes={have}-"));
-        let response = self.open(&file.source.url(), from, token)?;
+        let response = self.open(&file.source.url(), from, token, None)?;
         let status = response.status().as_u16();
         let append = match status {
             206 => {
@@ -342,7 +362,10 @@ impl Downloader {
             200 => false,
             416 => {
                 let _ = std::fs::remove_file(part);
-                return Ok(Attempt::Interrupted { moved: true });
+                return Ok(Attempt::Interrupted {
+                    moved: true,
+                    stalled: false,
+                });
             }
             401 | 403 => {
                 return Err(AiError::new(
@@ -406,7 +429,10 @@ impl Downloader {
             }
             let n = match body.read(&mut buffer) {
                 Ok(n) => n,
-                Err(_) => return Ok(Attempt::Interrupted { moved }),
+                Err(error) => {
+                    let stalled = matches!(ureq::Error::from(error), ureq::Error::Timeout(_));
+                    return Ok(Attempt::Interrupted { moved, stalled });
+                }
             };
             if n == 0 {
                 break;
@@ -441,7 +467,10 @@ impl Downloader {
         Ok(if done == total {
             Attempt::Done
         } else {
-            Attempt::Interrupted { moved }
+            Attempt::Interrupted {
+                moved,
+                stalled: false,
+            }
         })
     }
 }

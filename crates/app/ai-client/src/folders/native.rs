@@ -2,15 +2,16 @@
 //! Discovery is read only; downloads require explicit approval and go to the chosen default.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use craft_ai_comfy_env::{
     Basis, Downloader, KnownFile, Progress, ScanError, scan_model_folder, verify_file,
 };
-use craft_ai_core::{AiError, ErrorKind, SecretString};
+use craft_ai_core::{AiError, SecretString};
 use craft_ai_features::{Feature, InstalledFile, Inventory, NativeRoute};
 
 use super::FolderDesk;
+use super::ready::only_writer;
 
 /// One native model's files, confined to a single directory.
 #[derive(Debug)]
@@ -131,7 +132,9 @@ impl FolderDesk {
 
     /// Installs all of a runner's declared files into the chosen default folder. The caller
     /// obtains any gated token and explicit licence approval first. The downloader resumes
-    /// partial transfers; even a reused same-size file is hashed before it can be used.
+    /// partial transfers; even a reused same-size file is hashed before it can be used. While
+    /// another caller downloads into that folder, in this app or another, this one waits: its
+    /// `progress` follows the other one's, and it may cancel.
     pub fn install_native(
         &self,
         feature: &Feature,
@@ -140,7 +143,7 @@ impl FolderDesk {
     ) -> Result<PathBuf, AiError> {
         let route = native_route(feature, provider)?;
         let destination = self.native_download_dir(feature, provider)?;
-        install_into(route, &destination, request)?;
+        install_alone(self.shared.path(), route, &destination, request)?;
         Ok(destination)
     }
 }
@@ -180,15 +183,21 @@ pub(super) fn verify_directory(
     Ok(directory.join(&weights.filename))
 }
 
-/// The destination was already shown and approved. Never look up a new default mid-transfer.
-pub(super) fn install_into(
+/// [`install_into`], once no other caller downloads into `destination`. `shared` is the shared
+/// store's path. The license comes first, so nobody waits to be told about it.
+pub(super) fn install_alone(
+    shared: &Path,
     route: &NativeRoute,
     destination: &Path,
     request: NativeInstall<'_>,
 ) -> Result<(), AiError> {
-    if request.cancel.load(Ordering::Relaxed) {
-        return Err(AiError::new(ErrorKind::Cancelled, "download cancelled"));
-    }
+    licence_accepted(route, &request)?;
+    let _held = only_writer(shared, route, destination, request.cancel, request.progress)?;
+    install_into(route, destination, request)
+}
+
+/// Refuses a download whose license has to be accepted and was not.
+fn licence_accepted(route: &NativeRoute, request: &NativeInstall<'_>) -> Result<(), AiError> {
     if !request.licences_accepted
         && route
             .models
@@ -199,6 +208,17 @@ pub(super) fn install_into(
             "accept the model licence before downloading",
         ));
     }
+    Ok(())
+}
+
+/// The destination was already shown and approved. Never look up a new default mid-transfer. The
+/// caller holds [`only_writer`]'s lock.
+pub(super) fn install_into(
+    route: &NativeRoute,
+    destination: &Path,
+    request: NativeInstall<'_>,
+) -> Result<(), AiError> {
+    licence_accepted(route, &request)?;
     for (index, model) in route.models.iter().enumerate() {
         let mut progress = |p| (request.progress)(index, p);
         let path = request.downloader.fetch(

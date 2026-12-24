@@ -9,9 +9,10 @@ use std::time::Duration;
 use craft_ai_comfy_env::{Phase, Progress, verify_file};
 use craft_ai_core::{AiError, ErrorKind};
 use craft_ai_features::{ModelFile, NativeRoute};
+use sha2::{Digest, Sha256};
 
 use super::native::{common_folder, install_into, plain_names, verify_directory};
-use super::{FolderDesk, NativeInstall};
+use super::{FolderDesk, NativeInstall, same_place_key};
 
 /// How often a caller looks whether another one's download has ended.
 const LOOK_AGAIN: Duration = Duration::from_millis(100);
@@ -22,13 +23,14 @@ impl FolderDesk {
     ///
     /// A copy in any of the person's model folders is used where it is, without the network.
     /// Otherwise the files are downloaded into the download folder, which is made as in
-    /// [`ensure_default`](Self::ensure_default). A second caller, in this app or another, waits
-    /// for that download and uses its files; meanwhile its `progress` follows the first one's, and
-    /// it may cancel. A copy in the download folder that fails its checksum is downloaded again.
+    /// [`ensure_default`](Self::ensure_default). While another caller downloads into the model's
+    /// folder, in this app or another, this one waits and then uses its files; meanwhile its
+    /// `progress` follows the other one's, and it may cancel. A copy in the download folder that
+    /// fails its checksum is downloaded again.
     ///
-    /// Only callers of this function wait for each other. [`install_native`](Self::install_native)
-    /// and [`NativeSetupPlan::download`](super::NativeSetupPlan::download) do not, so do not run
-    /// one of them for the same model at the same time.
+    /// [`install_native`](Self::install_native) and
+    /// [`NativeSetupPlan::download`](super::NativeSetupPlan::download) wait in the same way, for
+    /// each other too.
     pub fn ready_native(
         &self,
         route: &NativeRoute,
@@ -67,15 +69,8 @@ impl FolderDesk {
         }
 
         let destination = Path::new(&self.ensure_default()?.path).join(folder);
+        let _held = only_writer(self.shared.path(), route, &destination, cancel, progress)?;
         make(&destination)?;
-        // Beside the shared store: a model folder may be on a drive that has no locks.
-        let lock = format!("{}.download.lock", weights.filename);
-        let lock = self.shared.path().with_file_name(lock);
-        let _held = wait_for(&lock, cancel, &mut || {
-            if let Some((index, p)) = others_progress(route, &destination) {
-                progress(index, p);
-            }
-        })?;
         // The caller that held the lock before may have finished the download.
         if all_there(route, &destination)
             && let Some(found) = checked(route, &destination, cancel, progress)?
@@ -194,11 +189,72 @@ fn others_progress(route: &NativeRoute, directory: &Path) -> Option<(usize, Prog
     Some((index, progress))
 }
 
+/// Waits until no other caller, in this app or another, downloads into `destination`, and keeps
+/// others out until the returned file is dropped. Every download of a built-in model takes this
+/// lock before it makes the folder: two at once would write the same unfinished file. While it
+/// waits, `progress` follows the other download. `shared` is the shared store's path.
+pub(super) fn only_writer(
+    shared: &Path,
+    route: &NativeRoute,
+    destination: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(usize, Progress),
+) -> Result<File, AiError> {
+    wait_for(&lock_path(shared, destination), cancel, &mut || {
+        if let Some((index, p)) = others_progress(route, destination) {
+            progress(index, p);
+        }
+        Ok(())
+    })
+}
+
+/// [`only_writer`] for a download that makes `destination` itself. It does not wait: the caller that
+/// has the lock makes that folder, so waiting would only end in finding it there.
+pub(super) fn first_writer(
+    shared: &Path,
+    destination: &Path,
+    cancel: &AtomicBool,
+) -> Result<File, AiError> {
+    wait_for(&lock_path(shared, destination), cancel, &mut || {
+        Err(AiError::invalid(
+            "this model is already being downloaded into that folder; wait for it to finish, or \
+             choose a new model folder",
+        ))
+    })
+}
+
+/// The lock file for downloads into `destination`: the same one for every spelling of that folder,
+/// and before and after it is made. It is beside the shared store, because a model folder may be
+/// on a drive that has no locks.
+fn lock_path(shared: &Path, destination: &Path) -> PathBuf {
+    // A folder that is not there yet cannot be resolved, but the nearest one above it can.
+    let place = destination
+        .ancestors()
+        .find_map(|above| {
+            let rest = destination.strip_prefix(above).ok()?;
+            Some(std::fs::canonicalize(above).ok()?.join(rest))
+        })
+        .unwrap_or_else(|| destination.to_owned());
+    let digest = Sha256::digest(same_place_key(&place).as_bytes());
+    let id: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    shared.with_file_name(format!("model-{id}.download.lock"))
+}
+
 /// Holds the lock on `path` until the returned file is dropped. The system lets go of it when a
 /// program ends, so a crash leaves nobody waiting. The empty file stays: removing it could give
-/// two callers a lock each.
-fn wait_for(path: &Path, cancel: &AtomicBool, waiting: &mut dyn FnMut()) -> Result<File, AiError> {
-    let failed = |_| AiError::new(ErrorKind::Internal, "could not lock the model download");
+/// two callers a lock each. `waiting` runs at every look while another has the lock; its error ends
+/// the wait.
+fn wait_for(
+    path: &Path,
+    cancel: &AtomicBool,
+    waiting: &mut dyn FnMut() -> Result<(), AiError>,
+) -> Result<File, AiError> {
+    let failed = |_| {
+        AiError::new(
+            ErrorKind::Internal,
+            "could not lock the model download: the folder with the shared settings must be writable",
+        )
+    };
     let lock = OpenOptions::new()
         .read(true)
         .write(true)
@@ -213,10 +269,45 @@ fn wait_for(path: &Path, cancel: &AtomicBool, waiting: &mut dyn FnMut()) -> Resu
         match lock.try_lock() {
             Ok(()) => return Ok(lock),
             Err(TryLockError::WouldBlock) => {
-                waiting();
+                waiting()?;
                 std::thread::sleep(LOOK_AGAIN);
             }
             Err(TryLockError::Error(e)) => return Err(failed(e)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One folder has one lock: before and after it and the folder it goes in are made, and through
+    /// a link. Another folder has another.
+    #[test]
+    fn one_folder_has_one_lock_however_it_is_reached() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("connections.json");
+        let drive = dir.path().join("drive");
+        std::fs::create_dir(&drive).unwrap();
+        let folder = drive.join("models").join("sam3");
+        let lock = lock_path(&shared, &folder);
+        assert_eq!(lock.parent(), shared.parent());
+        assert_ne!(lock, lock_path(&shared, &folder.with_file_name("sam2")));
+
+        let mut ways = vec![folder.clone()];
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&drive, &link).unwrap();
+            ways.push(link.join("models").join("sam3"));
+        }
+        for made in [None, folder.parent(), Some(folder.as_path())] {
+            if let Some(made) = made {
+                std::fs::create_dir(made).unwrap();
+            }
+            for way in &ways {
+                assert_eq!(lock, lock_path(&shared, way), "{way:?} with {made:?}");
+            }
         }
     }
 }
