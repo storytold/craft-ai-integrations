@@ -11,6 +11,9 @@ READY = 'crates/app/ai-client/src/folders/ready.rs'
 FOLDERS = 'crates/app/ai-client/src/folders.rs'
 R = 'craft-ai-engine-rten'
 CL = 'craft-ai-client'
+DOWNLOAD = 'crates/local/ai-comfy-env/src/download.rs'
+WATCH = 'crates/local/ai-comfy-env/src/download/watch.rs'
+E = 'craft-ai-comfy-env'
 T = 'ready_native'
 
 EN = [
@@ -37,8 +40,8 @@ EN = [
     ('model-only-one-copy-tried', READY, 'self.candidates(route)?.into_keys()', 'self.candidates(route)?.into_keys().rev().take(1)', CL, T, 'a_copy_in_a_linked_folder'),
     ('model-unreadable-file-deleted', READY, 'Err(e) if e.kind == ErrorKind::Provider => Ok(false),', 'Err(e) if e.kind != ErrorKind::Cancelled => Ok(false),', CL, T, 'a_file_that_cannot_be_read'),
     ('model-downloaded-by-every-caller', READY, '        match lock.try_lock() {', '        match Ok::<(), TryLockError>(()) {', CL, T, 'callers_at_once_share_one_download'),
-    ('model-wait-cannot-be-cancelled', READY, '        if cancel.load(Ordering::Relaxed) {\n            return Err(AiError::cancelled());\n        }\n        match lock', '        if cancel.load(Ordering::Relaxed) && false {\n            return Err(AiError::cancelled());\n        }\n        match lock', CL, T, 'a_waiting_caller'),
-    ('model-wait-shows-nothing', READY, '                waiting();\n', '', CL, T, 'a_waiting_caller'),
+    ('model-wait-cannot-be-cancelled', READY, '                std::thread::sleep(LOOK_AGAIN);\n                if cancel.load(Ordering::Relaxed) {', '                std::thread::sleep(LOOK_AGAIN);\n                if cancel.load(Ordering::Relaxed) && false {', CL, T, 'a_waiting_caller'),
+    ('model-wait-shows-nothing', READY, '                waiting()?;\n', '', CL, T, 'a_waiting_caller'),
     ('gone-download-folder-made-again', READY, 'std::fs::create_dir(destination)', 'std::fs::create_dir_all(destination)', CL, T, 'a_download_folder_that_has_gone'),
     ('download-folder-race-is-an-error', FOLDERS, 'if let Some(folder) = folders.clone().find(|f| f.default) {\n                return Ok(folder.clone());', 'if folders.clone().any(|f| f.default) {\n                return Err(otherwise);', CL, T, 'made_by_two_apps_at_once'),
     ('listed-suggested-folder-refused', FOLDERS, 'Err(error) if path.is_dir() => self.choose_listed(path, error),', 'Err(error) if path.is_dir() => self.choose_listed(Path::new("/no/such/folder"), error),', CL, T, 'already_in_the_list'),
@@ -46,8 +49,16 @@ EN = [
     ('enlarge-model-bytes-unchecked', MAIN, 'if !digest(&bytes).eq_ignore_ascii_case(sha256) {', 'if false && !digest(&bytes).eq_ignore_ascii_case(sha256) {', R, 'lib', 'a_file_that_is_not_a_model'),
     ('enlarge-clear-picture-tells-nothing', MAIN, '        pace.start()?;\n        if !visible {\n            return Ok(out);\n        }', '        if !visible {\n            return Ok(out);\n        }\n        pace.start()?;', R, 'lib', 'a_fully_clear_picture'),
     ('download-folder-chosen-meanwhile-ignored', FOLDERS, 'Ok(added) if added.folder.default => Ok(added.folder),', 'Ok(added) if added.folder.default || true => Ok(added.folder),', CL, 'lib', 'a_default_chosen_meanwhile'),
-    # Caught where the file system tells letter case apart (Linux).
+    # SKIPPED where the file system ignores letter case (macOS, Windows): the test says so.
     ('model-copy-in-other-letters-ignored', READY, 'name.eq_ignore_ascii_case(&file.filename)', 'name == file.filename', CL, T, 'named_in_other_letters'),
+    ('download-stall-never-ends', DOWNLOAD, '.timeout_per_read(Some(config.stall_timeout))', '.timeout_per_read(None)', E, 'download', 'into_memory_that_stops_moving'),
+    ('download-stall-called-an-interruption', DOWNLOAD, 'matches!(ureq::Error::from(error), ureq::Error::Timeout(_))', 'matches!(ureq::Error::from(error), ureq::Error::StatusCode(_))', E, 'download', 'a_download_that_stops_moving'),
+    ('download-without-data-never-ends', WATCH, 'since.is_some_and(|since| since.elapsed() > limit)', 'since.is_some_and(|since| since.elapsed() > limit && false)', E, 'download', 'everything_but_the_file'),
+    ('download-without-data-called-an-interruption', WATCH, 'self.stalled.store(stalled, Ordering::Relaxed);', '', E, 'download', 'everything_but_the_file'),
+    ('download-cancel-waits-for-the-source', WATCH, 'stalled || self.canceled()', 'stalled', E, 'download', 'cancel_ends_a_read'),
+    ('download-waits-for-ever-for-an-answer', DOWNLOAD, '                .timeout_recv_response(Some(config.stall_timeout))\n                .timeout_per_read(Some(config.stall_timeout))\n', '', E, 'download', 'never_answers'),
+    ('download-slow-file-cut-off', DOWNLOAD, 'self.open(watch.agent(), &file.source.url(), from, token, None)?', 'self.open(watch.agent(), &file.source.url(), from, token, Some(self.config.body_timeout))?', E, 'download', 'keeps_moving'),
+    ('download-cancel-in-a-stall-is-a-failure', DOWNLOAD, 'if cancel.load(Ordering::Relaxed) && !matches!(outcome, Ok(Attempt::Done)) {', 'if false {', E, 'download', 'source_is_silent'),
 ]
 
 # These two would wait for ever with the rule broken; the wait is cut short here.
