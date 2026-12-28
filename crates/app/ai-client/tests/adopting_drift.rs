@@ -2,8 +2,8 @@
 //!
 //! Every ```rust block in `docs/adopting` must sit under a `<!-- snippet: NAME -->` line, and the
 //! same code (after removing its indent) must sit between `// snippet: NAME` and
-//! `// end snippet` in `adopting_app_guide.rs` or `adopting_tool_guides.rs`, where it runs. So a
-//! reader can trust that what a guide shows has been run. Edit both together, and format the test
+//! `// end snippet` in `adopting_app_guide.rs` or `adopting_tool_guides.rs`, where it runs, or in
+//! `adopting_account_guide.rs`, where it is compiled. Edit both together, and format the test
 //! file with rustfmt first, because the guide shows the formatted code.
 
 use std::collections::BTreeMap;
@@ -33,6 +33,10 @@ const GUIDES: &[(&str, &str)] = &[
         "troubleshooting.md",
         include_str!("../../../../docs/adopting/troubleshooting.md"),
     ),
+    (
+        "account-pictures.md",
+        include_str!("../../../../docs/adopting/account-pictures.md"),
+    ),
 ];
 
 const TESTS: &[(&str, &str)] = &[
@@ -43,6 +47,10 @@ const TESTS: &[(&str, &str)] = &[
     (
         "adopting_tool_guides.rs",
         include_str!("adopting_tool_guides.rs"),
+    ),
+    (
+        "adopting_account_guide.rs",
+        include_str!("adopting_account_guide.rs"),
     ),
 ];
 

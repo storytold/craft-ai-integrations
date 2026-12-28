@@ -242,8 +242,9 @@ The rules for your prompt:
   words are yours, so you can translate them. `ConsentTerm::id()` is the stable name.
 - Start the job with the ledger that `agree` returns. Save your ledger only when
   `term.remembers()` is true. "This time" must leave nothing on disk.
-- Keep the ledger in `client.consent_file()` (`load_or_empty`, `save`). It is per app, so a yes in
-  one app never covers another.
+- Read the ledger from `client.consent_file()` with `load_or_empty`. Use `ConsentFile::change` to save or take
+  back an agreement. Another window or the account pictures can change the same file, and calling `save`
+  with an old copy can restore an agreement someone took back. Each app has its own ledger.
 - Do not build your own "are you sure" for online services. A second prompt with different
   wording is a bug in the person's eyes.
 
