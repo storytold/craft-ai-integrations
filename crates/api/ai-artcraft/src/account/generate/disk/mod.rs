@@ -111,7 +111,15 @@ pub(super) struct Listed {
 }
 
 /// Holds a lock until it is dropped.
-pub(super) struct Held(#[allow(dead_code)] File);
+pub(super) struct Held(pub(super) File);
+
+impl Drop for Held {
+    /// Closing the file is not enough: a program that another thread starts has a copy of the open file for
+    /// a moment, and the lock would stay until that copy is closed too.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
 
 /// Somebody else has the lock, or there can be no lock.
 pub(super) enum NoLock {
@@ -280,7 +288,10 @@ impl Disk {
             Err(error) => return Err(error),
         };
         match file.try_lock_shared() {
-            Ok(()) => Ok(false),
+            Ok(()) => {
+                drop(Held(file));
+                Ok(false)
+            }
             Err(TryLockError::WouldBlock) => Ok(true),
             Err(TryLockError::Error(error)) => Err(error),
         }

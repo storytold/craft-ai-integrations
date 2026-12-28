@@ -93,9 +93,12 @@ fn a_record_that_somebody_works_on_is_not_erased() {
         "both files are of one picture"
     );
     assert!(desk.records.job(&job.id).unwrap().is_some() && left.exists());
+    // A program that is being started has such a copy of every open file.
+    let copy = working.0.try_clone().unwrap();
     drop(working);
     assert_eq!(desk.records.erase().unwrap(), 0);
     assert!(!left.exists());
+    drop(copy);
 }
 
 #[cfg(unix)]
