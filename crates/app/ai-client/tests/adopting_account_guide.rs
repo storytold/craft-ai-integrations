@@ -10,7 +10,6 @@ use craft_ai_artcraft::account::{
     ArtCraftAccount, CancelToken, SessionCheck,
     generate::{Actor, Generator, Quote, Records, Settings},
 };
-use craft_ai_core::ConsentTerm;
 use std::path::Path;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -68,15 +67,10 @@ fn price(generator: &Generator, settings: &Settings, cancel: &CancelToken) -> Te
     Ok(())
 }
 
-enum TimedConsentChoice {
-    Allow(ConsentTerm),
-    Deny,
-}
-
 struct Press {
     pending: bool,
     needs_prompt: bool,
-    choice: Option<TimedConsentChoice>,
+    choice: Option<craft_ai_egui::TimedConsentChoice>,
 }
 
 fn press(
@@ -90,6 +84,7 @@ fn press(
 ) -> TestResult {
     // snippet: account_press
     use craft_ai_artcraft::account::generate::Submitted;
+    use craft_ai_egui::TimedConsentChoice;
     use std::time::SystemTime;
 
     if !press.pending {

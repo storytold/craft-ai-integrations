@@ -2062,6 +2062,7 @@ dependencies = [
  "craft-ai-comfyui",
  "craft-ai-core",
  "craft-ai-declarative",
+ "craft-ai-egui",
  "craft-ai-engine",
  "craft-ai-engine-burn",
  "craft-ai-engine-candle",

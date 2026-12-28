@@ -128,6 +128,7 @@ consent. While the prompt is open, put the result from `consent_prompt_with_term
 <!-- snippet: account_press -->
 ```rust
 use craft_ai_artcraft::account::generate::Submitted;
+use craft_ai_egui::TimedConsentChoice;
 use std::time::SystemTime;
 
 if !press.pending {

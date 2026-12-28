@@ -224,6 +224,39 @@ fn a_failed_job_that_goes_on_is_newer_than_its_file() {
 }
 
 #[test]
+fn a_final_failure_stays_final_when_another_window_gave_the_job_up() {
+    let final_failure = (Some(Failure::Rules), None);
+    let given_up = (Some(Failure::Other), Some(10));
+    for (ours, theirs) in [(final_failure, given_up), (given_up, final_failure)] {
+        let desk = Desk::new(|_| {});
+        let id = desk.started().id;
+        let disk = &desk.records.disk;
+        let file = desk.files("json").remove(0);
+        let on_disk = Record {
+            stage: Stage::Failed,
+            failure: theirs.0,
+            missing_since: theirs.1,
+            ..Record::from_json(&fs::read(&file).unwrap()).unwrap()
+        };
+        desk.trouble.full.store(true, Ordering::SeqCst);
+        let kept = disk
+            .change(&id, |record| {
+                record.stage = Stage::Failed;
+                (record.failure, record.missing_since) = ours;
+                Ok(())
+            })
+            .unwrap();
+        assert!(kept.unsaved);
+        fs::write(&file, on_disk.to_json()).unwrap();
+        desk.trouble.full.store(false, Ordering::SeqCst);
+        disk.write_newer();
+
+        let saved = Record::from_json(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!((saved.failure, saved.missing_since), final_failure);
+    }
+}
+
+#[test]
 fn an_answer_that_cannot_be_written_is_kept_and_written_later() {
     let desk = Desk::new(|trouble| trouble.full.store(true, Ordering::SeqCst));
     let job = desk.started();

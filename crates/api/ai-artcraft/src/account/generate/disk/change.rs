@@ -286,7 +286,15 @@ impl Newer {
                     })+
                 };
             }
-            keep_changed!(media, file, failure, save_problem, private, missing_since);
+            keep_changed!(media, file, save_problem, private);
+            // These two say together whether the job is asked for again. A failure without
+            // `missing_since` came from ArtCraft and is final.
+            let answer = |record: &Record| (record.failure, record.missing_since);
+            let is_final =
+                |record: &Record| record.failure.is_some() && record.missing_since.is_none();
+            if answer(newer) != answer(&self.from) && (is_final(newer) || !is_final(on_disk)) {
+                (record.failure, record.missing_since) = answer(newer);
+            }
             record
         } else {
             // A file that is still at the stage this record came from is the older one, also when its
