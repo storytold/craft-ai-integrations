@@ -3,51 +3,92 @@ use craft_ai_artcraft::account::generate::{
     Candidate, Failure, Job, JobState, Privacy, SaveProblem, Shape, Size,
 };
 
+/// Heading above the signed-in form.
 pub const TITLE: &str = "Generate Image";
+/// Intro above Sign In when the person is signed out.
 pub const INVITE: &str = "Make a picture from a description. You need an ArtCraft account. Each \
     picture costs credits, and you see the price first.";
+/// Button below the signed-out intro.
 pub const SIGN_IN: &str = "Sign In...";
+/// Label above the description field.
 pub const DESCRIBE: &str = "Describe the picture";
+/// Label beside the model picker.
 pub const MODEL: &str = "Model";
+/// Label beside the aspect ratio picker.
 pub const SHAPE: &str = "Shape";
+/// Label beside the resolution picker.
 pub const SIZE: &str = "Size";
+/// Placeholder in a picker without a displayable choice.
 pub const CHOOSE: &str = "Choose...";
+/// Status beside the catalog spinner.
 pub const MODELS_LOADING: &str = "Loading models...";
+/// Status above the catalog retry button.
 pub const MODELS_FAILED: &str = "The models could not be loaded.";
+/// Message below the model picker when the selected model is gone.
 pub const MODEL_GONE: &str = "This model is no longer available. Choose another one.";
+/// Below the choices when the model no longer offers the selected shape or size.
+pub const SETTING_GONE: &str = "The selected shape or size is no longer available.";
+/// Button after a catalog or price request fails.
 pub const TRY_AGAIN: &str = "Try Again";
+/// Disabled button label before a price is available.
 pub const GENERATE: &str = "Generate";
+/// Status beside the disabled button while the price is pending.
 pub const PRICE_CHECKING: &str = "Checking the price...";
+/// Status above the price retry button.
 pub const PRICE_UNKNOWN: &str = "The price is not available right now.";
+/// Message below Generate when the description is blank.
 pub const DESCRIBE_FIRST: &str = "Describe the picture first.";
+/// Message below Generate while another request blocks it.
 pub const ONE_AT_A_TIME: &str =
     "One picture is being made. You can start another when it finishes.";
+/// Message below Generate when an earlier request needs an answer.
 pub const ANSWER_FIRST: &str = "Answer the question about your last picture first.";
+/// Heading above the picture rows.
 pub const RECENT: &str = "Recent Pictures";
+/// Button on a row with a saved file.
 pub const PLACE: &str = "Place";
+/// Tooltip on the disabled Place button.
 pub const OPEN_DOCUMENT: &str = "Open a document to place the picture.";
+/// Button on a row with a file to reveal.
 pub const SHOW_IN_FOLDER: &str = "Show in Folder";
+/// Button on a row with a missing or unsaved file.
 pub const TRY_DOWNLOAD: &str = "Try the Download Again";
+/// Button on a row whose privacy update failed.
 pub const MAKE_PRIVATE: &str = "Make Private";
+/// Warning on a row whose privacy update failed.
 pub const NOT_PRIVATE: &str =
     "This picture could not be made private. Other people may be able to see it.";
+/// Button on a row that can be hidden.
 pub const REMOVE: &str = "Remove from List";
+/// Button on a waiting row and in its confirmation.
 pub const STOP_WAITING: &str = "Stop Waiting";
+/// Button that dismisses the Stop Waiting confirmation.
 pub const KEEP_WAITING: &str = "Keep Waiting";
+/// Message in the Stop Waiting confirmation.
 pub const STOP_WHY: &str = "The picture is already paid for, and stopping does not return the \
     credits. It will be in Recent Pictures if it finishes.";
+/// Heading on a row whose paid request outcome is unknown.
 pub const QUESTION: &str = "Did ArtCraft start this picture?";
+/// Message below the heading of an open question.
 pub const QUESTION_WHY: &str = "The answer from ArtCraft did not arrive. This picture may have \
     been started and charged.";
+/// Message above the list of possible matches.
 pub const QUESTION_FOUND: &str =
     "These pictures were started in your account at about the same time:";
+/// Message when the account search finds no matches.
 pub const QUESTION_NONE: &str = "No picture from that time was found in your account.";
+/// Button beside each possible match.
 pub const THIS_IS_MINE: &str = "This Is Mine";
+/// Button that searches the account for possible matches.
 pub const CHECK_ACCOUNT: &str = "Check My Account";
+/// Button that opens the confirmation for a new try.
 pub const NONE_OF_THESE: &str = "None of These";
+/// Warning in the confirmation for a new try.
 pub const NEW_TRY_WHY: &str = "A new try can be charged too. If ArtCraft did start the first one, \
     it is in your ArtCraft library, and other people may be able to see it.";
+/// Button that closes the question in the confirmation.
 pub const ALLOW_NEW_TRY: &str = "Allow a New Try";
+/// Button that dismisses the confirmation for a new try.
 pub const CANCEL: &str = "Cancel";
 
 /// Such as `1 credit` and `512 credits`.
@@ -83,6 +124,7 @@ pub fn price_text(credits: u64, balance: Option<u64>) -> String {
     }
 }
 
+/// Message below Generate with the number of excess characters.
 pub fn too_long_text(over_by: usize) -> String {
     match over_by {
         1 => "The description is 1 character too long.".to_owned(),
@@ -90,6 +132,7 @@ pub fn too_long_text(over_by: usize) -> String {
     }
 }
 
+/// Message below the picture rows with the count that could not be read.
 pub fn unreadable_text(pictures: usize) -> String {
     match pictures {
         1 => "1 picture could not be listed.".to_owned(),

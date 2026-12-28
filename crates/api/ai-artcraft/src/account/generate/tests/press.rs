@@ -196,3 +196,102 @@ fn a_record_is_deleted_while_no_other_window_can_write_it_back() {
     );
     assert_eq!(*desk.trouble.deleted_alone.lock().unwrap(), [true]);
 }
+
+#[test]
+fn the_record_uses_the_time_of_approval() {
+    let desk = Desk::new(|_| {});
+    let approval = desk.approval();
+    let pressed_at = super::super::records::unix(approval.date);
+    *desk.clock.date_offset.lock().unwrap() = Duration::from_secs(10);
+    let Submitted::Started(job) = desk
+        .generator
+        .submit(approval, &CancelToken::new())
+        .unwrap()
+    else {
+        panic!("expected a started job");
+    };
+    assert_eq!(job.pressed_at, pressed_at);
+}
+
+#[test]
+fn cancellation_between_questions_stops_the_next_request() {
+    let settings = Settings {
+        model: ModelId::new("nano_banana_3"),
+        shape: Shape::Square,
+        size: Size::OneK,
+    };
+    let recent = "/v1/jobs/session";
+    let check = "/v1/session";
+    for (stop_at, next) in [
+        (check, MODELS),
+        (MODELS, COST),
+        (check, recent),
+        (recent, "/v1/credits/namespace/artcraft"),
+    ] {
+        let cancel = CancelToken::new();
+        let stop = cancel.clone();
+        let armed = Arc::new(AtomicBool::new(false));
+        let at_server = Arc::clone(&armed);
+        let desk = Desk::with_answers(Arc::default(), move |request| {
+            if request.path == stop_at && at_server.load(Ordering::SeqCst) {
+                stop.cancel();
+            }
+            if request.path == recent {
+                Reply::Json(200, r#"{"success":true,"jobs":[]}"#.to_owned())
+            } else {
+                answer(request)
+            }
+        });
+        let id = if next == MODELS || next == COST {
+            None
+        } else {
+            let mut record = desk.records.disk.known(&desk.started().id).unwrap().record;
+            record.stage = Stage::Sending;
+            record.job = None;
+            fs::write(desk.files("json").remove(0), record.to_json()).unwrap();
+            Some(record.id)
+        };
+        let generator = Generator::new(
+            Arc::clone(&desk.generator.inner.signed.core),
+            Arc::new(Signed),
+            desk.records.clone(),
+        );
+        let inner = &generator.inner;
+        armed.store(true, Ordering::SeqCst);
+        let before = desk.server.count();
+        let result = match id {
+            Some(id) => inner.candidates(&id, &cancel).map(|_| ()),
+            None => inner.price(&settings, &cancel).map(|_| ()),
+        };
+        assert_eq!(result.unwrap_err().kind, ErrorKind::Cancelled, "{stop_at}");
+        let requests = desk.server.recorded();
+        assert!(
+            requests[before..]
+                .iter()
+                .any(|request| request.path == stop_at)
+        );
+        assert!(
+            !requests[before..]
+                .iter()
+                .any(|request| request.path == next)
+        );
+    }
+}
+
+#[test]
+fn a_request_on_its_way_has_no_candidates() {
+    let desk = Desk::new(|_| {});
+    let disk = &desk.records.disk;
+    let mut record = disk.known(&desk.started().id).unwrap().record;
+    record.stage = Stage::Sending;
+    record.job = None;
+    fs::write(desk.files("json").remove(0), record.to_json()).unwrap();
+    let _sending = disk.lock_job(&record.id).ok().unwrap();
+    let before = desk.server.count();
+    let error = desk
+        .generator
+        .candidates(&record.id, &CancelToken::new())
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::InvalidRequest);
+    assert_eq!(desk.server.count(), before);
+}

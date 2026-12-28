@@ -2,7 +2,7 @@
 use super::{Confirm, PictureAction, PicturePanelState, PictureView};
 use crate::account_text as words;
 use craft_ai_artcraft::account::generate::{Job, JobState, Privacy};
-use egui::{Button, ProgressBar, Ui};
+use egui::{Button, ProgressBar, Response, Ui, UiBuilder, accesskit::Live};
 
 /// Draws the pictures, newest first. Without a sign-in only what needs none can be pressed.
 pub(super) fn jobs(
@@ -29,7 +29,8 @@ pub(super) fn jobs(
     ui.strong(words::RECENT);
     let mut action = None;
     for job in view.jobs {
-        let drawn = ui.push_id(("account picture", job.id.as_str()), |ui| {
+        let row_id = ui.make_persistent_id(("account picture", job.id.as_str()));
+        let drawn = ui.scope_builder(UiBuilder::new().scope_id(row_id), |ui| {
             row(ui, view, job, state)
         });
         action = action.or(drawn.inner);
@@ -51,12 +52,14 @@ fn row(
     if job.state == JobState::Unsure {
         return question(ui, view, job, state);
     }
-    ui.weak(words::state_text(job));
+    let text = ui.weak(words::state_text(job));
     if let JobState::Making {
         percent: Some(percent),
     } = job.state
     {
         ui.add(ProgressBar::new(f32::from(percent.min(100)) / 100.0).animate(false));
+    } else {
+        status(text);
     }
     let made = matches!(
         job.state,
@@ -73,6 +76,13 @@ fn row(
     }
     let buttons = ui.horizontal_wrapped(|ui| buttons(ui, view, job, state, exposed));
     buttons.inner
+}
+
+/// A screen reader reads this text out when it changes, without moving the focus.
+fn status(response: Response) {
+    response
+        .ctx
+        .accesskit_node_builder(response.id, |node| node.set_live(Live::Polite));
 }
 
 /// What can be done with a picture as it is now.
@@ -135,7 +145,7 @@ fn question(
     state: &mut PicturePanelState,
 ) -> Option<PictureAction> {
     let mut action = None;
-    ui.strong(words::QUESTION);
+    status(ui.strong(words::QUESTION));
     ui.label(words::QUESTION_WHY);
     let found = view.found.filter(|(id, _)| **id == job.id);
     if let Some((_, candidates)) = found {
@@ -151,8 +161,9 @@ fn question(
         } else {
             words::QUESTION_FOUND
         });
-        for (at, candidate) in candidates.found.iter().enumerate() {
-            ui.push_id(at, |ui| {
+        for candidate in &candidates.found {
+            let id = ui.make_persistent_id(("candidate", candidate.key()));
+            ui.scope_builder(UiBuilder::new().scope_id(id), |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let text = words::candidate_text(candidate);
                     ui.label(&text);

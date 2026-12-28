@@ -21,7 +21,8 @@
 //!   nothing is sent. A crash at any later moment leads to the job or to the question.
 //! - A changed price, account or setting, an older press and a saved agreement that ended or was taken
 //!   back all stop the request.
-//! - Only the description and the settings are sent. Only [`Actor::Person`] can approve.
+//! - The paid request sends the description, settings, and random local job ID. ArtCraft recognizes
+//!   a repeat with the same `idempotency_token`. Only [`Actor::Person`] can approve.
 //! - A finished picture is a file before an app gets to place it. This module never deletes a picture.
 //! - No call sends anything while the log records whole addresses (`ureq::util` at trace level) or raw
 //!   bytes (`ureq_proto::util`). An app's logger must always drop both targets.
@@ -122,7 +123,7 @@ impl Generator {
     /// # Errors
     /// [`ErrorKind::Provider`] when no model is left, and the errors of a request.
     pub fn models(&self, cancel: &CancelToken) -> Result<Vec<Model>, Error> {
-        self.run(cancel, |inner, _| inner.read_models())
+        self.run(cancel, Inner::read_models)
     }
 
     /// Asks what a picture with these settings costs. No description is sent, and the price is asked for
@@ -134,7 +135,8 @@ impl Generator {
     /// request.
     pub fn quote(&self, settings: &Settings, cancel: &CancelToken) -> Result<Quote, Error> {
         let asked = settings.clone();
-        let Price { model, credits, .. } = self.run(cancel, move |inner, _| inner.price(&asked))?;
+        let Price { model, credits, .. } =
+            self.run(cancel, move |inner, cancel| inner.price(&asked, cancel))?;
         Ok(Quote {
             settings: settings.clone(),
             limit: model.description_limit.unwrap_or(MAX_DESCRIPTION),
@@ -157,12 +159,12 @@ impl Generator {
 }
 
 impl Inner {
-    fn read_models(&self) -> Result<Vec<Model>, Error> {
+    fn read_models(&self, cancel: &CancelToken) -> Result<Vec<Model>, Error> {
         let reply = self
             .signed
             .core
             .http
-            .get_list(MODELS, &self.session())
+            .get_list(MODELS, &self.session().with_cancel(cancel))
             .map_err(|fail| fail.error)?;
         let models = model::offered(&reply.body)?;
         self.models
@@ -173,18 +175,23 @@ impl Inner {
     }
 
     /// The model of these settings and what a picture costs now.
-    fn price(&self, settings: &Settings) -> Result<Price, Error> {
+    fn price(&self, settings: &Settings, cancel: &CancelToken) -> Result<Price, Error> {
         let known = self
             .models
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         let models = if known.is_empty() {
-            self.read_models()?
+            self.read_models(cancel)?
         } else {
             known
         };
         let model = model::find(&models, settings)?.clone();
+        cancel.check()?;
+        self.read_price(settings, model)
+    }
+
+    fn read_price(&self, settings: &Settings, model: Model) -> Result<Price, Error> {
         let reply = self
             .signed
             .core

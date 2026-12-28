@@ -23,6 +23,7 @@ pub struct AccountConfig {
     pub generate_timeout: Duration,
     /// How long the download of a picture may take.
     pub made_picture_timeout: Duration,
+    /// The clock used for waits, approvals, and record timestamps.
     pub clock: Arc<dyn Clock>,
 }
 

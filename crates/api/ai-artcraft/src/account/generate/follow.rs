@@ -32,6 +32,7 @@ const MISSING_ANSWERS: u32 = 3;
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Advanced {
+    /// The latest row for the picture.
     pub job: Job,
     /// When to call again. `None` when nothing is left to do without the person.
     pub next: Option<Duration>,

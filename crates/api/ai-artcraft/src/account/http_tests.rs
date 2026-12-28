@@ -37,12 +37,34 @@ impl AccountSession for Signed {
 fn nothing_is_sent_while_the_log_records_network_data() {
     log::set_logger(&OneTarget).unwrap();
     log::set_max_level(LevelFilter::Trace);
+    let service = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    service.set_nonblocking(true).unwrap();
+    let address = format!("http://{}", service.local_addr().unwrap());
+    let mut config = AccountConfig::new(&address);
+    config.request_timeout = Duration::from_secs(1);
+    config.generate_timeout = Duration::from_secs(1);
+    config.made_picture_timeout = Duration::from_secs(1);
+    let http = Http::new(&config);
     for target in [craft_http_log::RAW_TARGET, craft_http_log::ADDRESS_TARGET] {
         TRACED.set(Some(target));
         assert_eq!(
-            log_is_safe().unwrap_err().kind,
+            http.get("/account", &Signed).err().unwrap().error.kind,
             ErrorKind::Internal,
             "{target}"
+        );
+        let paid = http
+            .post_once("/paid", &Value::Null, &Signed, || Ok::<_, Error>(()))
+            .unwrap();
+        assert!(matches!(paid, Once::NotSent(error) if error.kind == ErrorKind::Internal));
+        assert_eq!(
+            http.picture(&format!("{address}/picture"), 1, &CancelToken::new())
+                .unwrap_err()
+                .kind,
+            ErrorKind::Internal,
+            "{target}"
+        );
+        assert!(
+            matches!(service.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
         );
     }
     TRACED.set(None);

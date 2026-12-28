@@ -2,7 +2,8 @@
 use super::files::{private, text_of};
 use super::read::{is_not_given, was_found};
 use super::{
-    ALL_TRIES, Disk, Kept, LOCK_POLL, LockTime, Newer, NoLock, READ_TRIES, no_such_job, storage,
+    ALL_TRIES, Disk, Kept, LOCK_POLL, LockTime, Memory, Newer, NoLock, READ_TRIES, no_such_job,
+    storage,
 };
 use crate::account::error::Error;
 use crate::account::generate::record::{JobId, Privacy, Record};
@@ -70,7 +71,9 @@ impl Disk {
             // What the file had is still known from the change before this one.
             Ok(None) | Err(_) => earlier.and_then(|newer| newer.from.clone()),
         };
-        let before = self.newest(&memory, id, on_disk)?.ok_or_else(no_such_job)?;
+        let before = self
+            .newest(&mut memory, id, on_disk)?
+            .ok_or_else(no_such_job)?;
         let mut record = before.record.clone();
         change(&mut record)?;
         if record == before.record && !before.unsaved {
@@ -152,7 +155,9 @@ impl Disk {
             return Some(unread);
         }
         let _lock = self.lock_change(time).ok()?;
-        self.memory().newer.retain(|id, newer| {
+        let mut memory = self.memory();
+        let Memory { newer, percent, .. } = &mut *memory;
+        newer.retain(|id, newer| {
             if only.is_some_and(|only| !only.contains(id)) {
                 return true;
             }
@@ -171,8 +176,15 @@ impl Disk {
             if self.was_deleted(newer) || newer.was_erased(&on_disk) {
                 return false;
             }
-            self.write(&newer.with(on_disk.ok().flatten().as_ref()))
-                .is_err()
+            let on_disk = on_disk.ok().flatten();
+            if on_disk
+                .as_ref()
+                .is_some_and(|record| newer.has_other_job(record))
+            {
+                percent.remove(id);
+                return false;
+            }
+            self.write(&newer.with(on_disk.as_ref())).is_err()
         });
         Some(unread)
     }
@@ -240,6 +252,10 @@ impl Disk {
 }
 
 impl Newer {
+    pub(super) fn has_other_job(&self, on_disk: &Record) -> bool {
+        matches!((&self.record.job, &on_disk.job), (Some(a), Some(b)) if a != b)
+    }
+
     /// Another window erased the file this change came from, and the record can go.
     pub(super) fn was_erased(&self, on_disk: &Result<Option<Record>, Error>) -> bool {
         matches!(on_disk, Ok(None)) && self.from.is_some() && !self.record.has_to_stay()

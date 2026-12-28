@@ -126,6 +126,7 @@ type Later = (usize, Box<dyn FnOnce() + Send>);
 struct Still {
     now: Mutex<Duration>,
     later: Mutex<Option<Later>>,
+    date_offset: Mutex<Duration>,
 }
 
 impl Clock for Still {
@@ -141,6 +142,10 @@ impl Clock for Still {
     }
 
     fn pause(&self, _: Duration, _: Option<&CancelToken>) {}
+
+    fn date(&self) -> std::time::SystemTime {
+        std::time::SystemTime::now() + *self.date_offset.lock().unwrap()
+    }
 }
 
 struct Desk {
@@ -204,12 +209,19 @@ impl Desk {
     fn new(during: impl Fn(&Trouble) + Send + Sync + 'static) -> Self {
         let trouble = Arc::new(Trouble::default());
         let at_the_server = Arc::clone(&trouble);
-        let server = Server::start(move |request| {
+        Self::with_answers(trouble, move |request| {
             if request.path == GENERATE {
                 during(&at_the_server);
             }
             answer(request)
-        });
+        })
+    }
+
+    fn with_answers(
+        trouble: Arc<Trouble>,
+        respond: impl Fn(&Recorded) -> Reply + Send + Sync + 'static,
+    ) -> Self {
+        let server = Server::start(respond);
         let folder = tempfile::tempdir().unwrap();
         let disk: FileSystem = Arc::new(Disk(Arc::clone(&trouble)));
         let records = Records::open_on(&folders(folder.path()), &mira(), Some(disk)).unwrap();

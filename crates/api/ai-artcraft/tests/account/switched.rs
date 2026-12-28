@@ -76,8 +76,8 @@ impl AccountSession for EndsAfter {
 #[test]
 fn a_sign_out_while_the_connection_opens_stops_the_request() {
     let studio = Studio::new();
-    // The models, the check, the balance and the paid request take one each.
-    for (headers, paid) in [(4, 0), (5, 1)] {
+    // The catalog takes two headers. The check, balance, and paid request take one each.
+    for (headers, paid) in [(5, 0), (6, 1)] {
         let session = Arc::new(EndsAfter(AtomicUsize::new(headers)));
         let generator = studio.account.generator(session, &studio.records);
         let quote = generator.quote(&settings(), &CancelToken::new()).unwrap();

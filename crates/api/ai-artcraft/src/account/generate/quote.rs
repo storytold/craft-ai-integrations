@@ -38,10 +38,12 @@ impl fmt::Debug for Quote {
 }
 
 impl Quote {
+    /// The price in credits for one picture.
     pub fn credits(&self) -> u64 {
         self.credits
     }
 
+    /// The settings covered by this price.
     pub fn settings(&self) -> &Settings {
         &self.settings
     }
@@ -108,7 +110,7 @@ pub struct Approval {
     once: bool,
     at: Duration,
     /// The same moment by the calendar. The other clock can stand still while the computer sleeps.
-    date: SystemTime,
+    pub(super) date: SystemTime,
 }
 
 impl fmt::Debug for Approval {
@@ -176,19 +178,28 @@ pub enum NotSent {
     NoPermission,
     /// The description is empty, or too long by so many characters.
     BadDescription {
+        /// The number of excess characters, or `None` for an empty description.
         over_by: Option<usize>,
     },
     /// The price is another one than the person saw.
     PriceChanged {
+        /// The price the person approved.
         was: u64,
+        /// The current price in credits.
         now: u64,
     },
+    /// The current settings could not be priced.
     PriceUnknown(Error),
+    /// The account has fewer credits than the current price.
     NotEnough {
+        /// The current cost in credits.
         price: u64,
+        /// The available credits at the balance check.
         balance: u64,
     },
+    /// The available credits could not be checked.
     BalanceUnknown(Error),
+    /// The person needs to sign in before trying again.
     SignedOut,
     /// The session belongs to another account than the price and the records.
     OtherAccount,
@@ -203,6 +214,7 @@ pub enum NotSent {
     Record(Error),
     /// ArtCraft could not be reached.
     Unreachable(Error),
+    /// The caller stopped the request before it went out.
     Cancelled,
 }
 

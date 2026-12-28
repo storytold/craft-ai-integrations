@@ -50,7 +50,7 @@ impl Disk {
                 // From here on it is a record like the others.
                 memory.newer.remove(&id);
             }
-            let has_to_stay = match self.newest(&memory, &id, on_disk) {
+            let has_to_stay = match self.newest(&mut memory, &id, on_disk) {
                 Ok(kept) => kept.is_some_and(|kept| kept.record.has_to_stay()),
                 // It was read and cannot be used, so nobody knows whether its picture is done.
                 Err(_) => true,
@@ -178,7 +178,12 @@ impl Disk {
             let Ok(_change) = self.lock_change(&mut time) else {
                 return;
             };
-            self.delete_now(&old.record.id);
+            if self
+                .record(&old.record.id)
+                .is_ok_and(|kept| kept.is_some_and(|kept| !kept.unsaved && is_old(&kept.record)))
+            {
+                self.delete_now(&old.record.id);
+            }
         }
     }
 }

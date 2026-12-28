@@ -413,22 +413,35 @@ fn a_changed_setting_needs_another_price_and_another_press() {
 }
 
 #[test]
-fn a_setting_that_is_no_longer_offered_voids_the_approval() {
-    let studio = Studio::new();
-    let approval = studio.approval();
-    studio.always(MODELS, || {
-        let mut small = model("nano_banana_3");
-        small["resolution_options"] = json!(["two_k"]);
-        model_list(&[small])
-    });
-    studio.generator.models(&CancelToken::new()).unwrap();
-    let asked = studio.asked(COST);
-    let refused = studio.submit(approval).unwrap_err();
-    assert!(
-        matches!(&refused, NotSent::PriceUnknown(error) if error.kind == ErrorKind::InvalidRequest),
-        "{refused:?}"
-    );
-    assert_eq!((studio.asked(COST), studio.paid()), (asked, 0));
+fn an_approval_checks_the_current_catalog_before_asking_for_the_price() {
+    for change in [
+        json!({"model": "nano_banana_2p1"}),
+        json!({"aspect_ratio_options": ["wide_sixteen_by_nine"]}),
+        json!({"resolution_options": ["two_k"]}),
+        json!({"text_prompt_max_length": 1}),
+    ] {
+        let studio = Studio::new();
+        let approval = studio.approval();
+        let mut entry = model("nano_banana_3");
+        entry
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        studio.always(MODELS, move || model_list(std::slice::from_ref(&entry)));
+        let refused = studio.submit(approval).unwrap_err();
+        if change.get("text_prompt_max_length").is_some() {
+            assert_eq!(refused, NotSent::BadDescription { over_by: Some(8) });
+        } else {
+            assert!(
+                matches!(&refused, NotSent::PriceUnknown(error) if error.kind == ErrorKind::InvalidRequest),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(
+            (studio.asked(MODELS), studio.asked(COST), studio.paid()),
+            (2, 1, 0)
+        );
+    }
 }
 
 #[test]
@@ -467,7 +480,7 @@ fn nothing_is_sent_without_a_price_a_balance_a_session_and_a_connection() {
         refused_after(only(CREDITS, || status(401))),
         NotSent::SignedOut
     );
-    for path in [CHECK, COST, CREDITS] {
+    for path in [CHECK, MODELS, COST, CREDITS] {
         let lost = refused_after(only(path, || Reply::Raw(Vec::new())));
         assert!(matches!(lost, NotSent::Unreachable(_)), "{path}: {lost:?}");
     }
@@ -565,7 +578,7 @@ fn an_approval_lasts_a_minute_by_both_clocks() {
     }
 
     // The minute ends while ArtCraft is asked.
-    for path in [CHECK, COST, CREDITS] {
+    for path in [CHECK, MODELS, COST, CREDITS] {
         let studio = Studio::new();
         let approval = studio.approval();
         let clock = studio.clock.clone();

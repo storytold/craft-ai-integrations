@@ -143,10 +143,9 @@ mod tests {
                 .map_err(|error| error.kind)
         };
         assert_eq!(kind(png(&[0, 0, 0, 4, 0, 0, 0, 4])), Ok("png"));
-        assert_eq!(
-            kind(png(&[0, 0, 0, 4, 0, 0, 0, 0])),
-            Err(ErrorKind::NotAPicture)
-        );
+        for sides in [[0, 0, 0, 4, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 4]] {
+            assert_eq!(kind(png(&sides)), Err(ErrorKind::NotAPicture));
+        }
         assert_eq!(
             kind(png(&[0, 0, 0, 4, 0, 0, 0])),
             Err(ErrorKind::NotAPicture)

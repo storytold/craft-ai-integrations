@@ -59,27 +59,16 @@ fn old_records_that_another_window_holds_up_are_deleted_at_a_later_start() {
 }
 
 #[test]
-fn a_record_that_is_too_large_to_be_read_again_is_not_paid_for() {
+fn a_record_that_is_too_large_to_be_read_again_is_not_written() {
     let desk = Desk::new(|_| {});
-    desk.generator.models(&CancelToken::new()).unwrap();
-    desk.generator.inner.models.lock().unwrap()[0].description_limit = Some(300_000);
-    let approval = desk
-        .quote()
-        .approve(
-            &"a".repeat(300_000),
-            Some(ConsentTerm::ThisTime),
-            Actor::Person,
-        )
-        .unwrap();
-    let refused = desk
-        .generator
-        .submit(approval, &CancelToken::new())
-        .unwrap_err();
-    assert!(
-        matches!(&refused, NotSent::Record(error) if error.kind == ErrorKind::Storage),
-        "{refused:?}"
-    );
-    assert_eq!((desk.paid(), desk.files("json").len()), (0, 0));
+    let disk = &desk.records.disk;
+    let mut record = disk.known(&desk.started().id).unwrap().record;
+    let original = desk.files("json").remove(0);
+    let new_id = JobId::parse(&"a".repeat(32)).unwrap();
+    record.id = new_id.clone();
+    record.description = "a".repeat(300_000);
+    assert_eq!(disk.create(&record).unwrap_err().kind, ErrorKind::Storage);
+    assert_eq!(desk.files("json"), [original]);
 }
 
 #[test]
@@ -275,4 +264,62 @@ fn a_full_disk_leaves_no_part_of_a_picture_and_costs_nothing_more() {
     };
     assert_eq!(fs::read(file).unwrap(), PNG);
     assert_eq!(desk.paid(), 1);
+}
+
+#[test]
+fn old_rows_changed_before_the_locks_were_acquired_stay_on_disk() {
+    let desk = Desk::new(|_| {});
+    let disk = &desk.records.disk;
+    let id = desk.ready().id;
+    let path = desk.files("json").remove(0);
+    for restore_row in [false, true] {
+        desk.records.remove(&id).unwrap();
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60))
+            .unwrap();
+        let disk_at_lock = Arc::clone(disk);
+        let id_at_lock = id.clone();
+        let path_at_lock = path.clone();
+        *disk.before_change_lock.lock().unwrap() = Some(Box::new(move || {
+            disk_at_lock
+                .change(&id_at_lock, |record| {
+                    record.removed = !restore_row;
+                    record.description.push('!');
+                    Ok(())
+                })
+                .unwrap();
+            if restore_row {
+                File::options()
+                    .write(true)
+                    .open(path_at_lock)
+                    .unwrap()
+                    .set_modified(
+                        std::time::SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60),
+                    )
+                    .unwrap();
+            }
+        }));
+        disk.delete_old();
+        assert!(path.is_file());
+    }
+}
+
+#[test]
+fn an_oversized_small_file_leaves_the_saved_contents() {
+    let folder = tempfile::tempdir().unwrap();
+    let records = Records::open(&folders(folder.path()), &mira()).unwrap();
+    let disk = &records.disk;
+    disk.change_file("test", |_| Ok("saved".to_owned()))
+        .unwrap();
+    let error = disk
+        .change_file("test", |_| Ok("x".repeat(256 * 1024 + 1)))
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Storage);
+    assert_eq!(
+        disk.small_file("test").unwrap().as_deref(),
+        Some(b"saved".as_slice())
+    );
 }

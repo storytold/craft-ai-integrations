@@ -107,7 +107,15 @@ fn press(
 fn restart(generator: &Generator, cancel: &CancelToken) -> TestResult {
     // snippet: account_restart
     for id in generator.unfinished()? {
-        generator.follow(&id, cancel, &mut |job| println!("{:?}", job.state))?;
+        let generator = generator.clone();
+        let cancel = cancel.clone();
+        std::thread::spawn(move || {
+            if let Err(error) =
+                generator.follow(&id, &cancel, &mut |job| println!("{:?}", job.state))
+            {
+                eprintln!("{error}");
+            }
+        });
     }
     // end snippet
     Ok(())

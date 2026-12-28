@@ -148,9 +148,10 @@ match generator.submit(approval, cancel)? {
 ```
 
 - One press sends at most one paid request. An `Approval` cannot be copied, and it ends after 60 seconds.
-- `submit` reads the price and the balance again. A changed price gives `NotSent::PriceChanged`. Show
-  the new price and wait for another press.
-- Only the description and the settings are sent.
+  The request sends the random local job ID as `idempotency_token`. ArtCraft recognizes a repeat
+  with the same ID.
+- `submit` reads the model catalog, price, and balance again. A changed price gives
+  `NotSent::PriceChanged`. Show the new price and wait for another press.
 - `Submitted::Unsure` means that no usable answer came. The picture may have been started and charged.
   Do not send it again. Show the candidates, and call `Generator::adopt` with the one the person names,
   or `Records::allow_new_try` when the person goes on without it.
@@ -171,13 +172,20 @@ app finishes what was paid for:
 <!-- snippet: account_restart -->
 ```rust
 for id in generator.unfinished()? {
-    generator.follow(&id, cancel, &mut |job| println!("{:?}", job.state))?;
+    let generator = generator.clone();
+    let cancel = cancel.clone();
+    std::thread::spawn(move || {
+        if let Err(error) =
+            generator.follow(&id, &cancel, &mut |job| println!("{:?}", job.state))
+        {
+            eprintln!("{error}");
+        }
+    });
 }
 ```
 
-Call this when the app starts with a saved sign-in, and after each sign-in. Give each picture a thread
-of its own, or call `Generator::advance` with a timer, so that a slow picture does not hold up the
-others.
+Call this when the app starts with a saved sign-in and after each sign-in. Each thread follows one
+picture. Apps that use a timer can call `Generator::advance` for each job.
 
 - Records are in `<settings folder>/generated/<app id>/<account key>`. The module
   creates the folder for the person's own user alone.
@@ -209,8 +217,9 @@ The app drops any price reply whose settings no longer match the draft before up
 moment too. Approve it with that description, and only when its settings and its price are those of
 `Generate`: the panel's draft and its price can change while the consent prompt is open.
 
-`Records::stop_waiting`, `Records::remove` and `Records::allow_new_try` return `ErrorKind::Storage` when the
-change is in effect but not saved. Tell the person that the row can come back after a restart.
+After `ErrorKind::Storage` from `Records::stop_waiting`, `Records::remove`, or `Records::allow_new_try`,
+read the row again to see if the change is in effect. If the change is only in memory, tell the person
+it can be lost after a restart.
 
 `PictureView::actor` says who made the input of the frame. With `Actor::Automation` the panel reports
 nothing that spends credits or changes a picture.

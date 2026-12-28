@@ -151,8 +151,16 @@ fn a_job_that_another_picture_has_is_no_candidate() {
         ErrorKind::InvalidRequest
     );
     assert_eq!(studio.state(&id), JobState::Unsure);
+}
 
-    // The system does not give the other record now, and that one can still have this job.
+#[test]
+fn an_unreadable_record_leaves_the_adoption_question_open() {
+    let studio = Studio::new();
+    let id = studio.write(json!({}));
+    studio.always(RECENT, || recent_jobs(&[recent("needle_job", 1)]));
+    let candidate = look(&studio, &id).unwrap().found.remove(0);
+    let other = "2".repeat(32);
+    studio.write(json!({ "id": other, "stage": "started", "job": "another_job" }));
     let file = studio.dir().join(format!("{other}.json"));
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(&file).unwrap();

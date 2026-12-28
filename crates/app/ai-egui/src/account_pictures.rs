@@ -18,6 +18,7 @@ const SHOWN_FOR: f64 = 0.5;
 /// What the person typed and chose. The panel edits it, and the app keeps it.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct PictureDraft {
+    /// The editable text that a Generate action copies.
     pub description: String,
     /// `None` until the models are known. The panel then sets those of the first model.
     pub settings: Option<Settings>,
@@ -35,21 +36,28 @@ impl fmt::Debug for PictureDraft {
 /// The models a person can choose.
 #[derive(Clone, Copy, Debug, Default)]
 pub enum ModelsView<'a> {
+    /// The app is waiting for the model catalog.
     #[default]
     Loading,
+    /// The catalog request failed and the panel offers a retry.
     Failed,
+    /// The models the person can choose from.
     Ready(&'a [Model]),
 }
 
 /// What a picture costs.
 #[derive(Clone, Copy, Debug, Default)]
 pub enum PriceView<'a> {
+    /// The app is waiting for a price.
     #[default]
     Checking,
+    /// The price request failed and the panel offers a retry.
     Unavailable,
     /// The price for these settings. The panel does not show it for other ones.
     Known {
+        /// The exact settings covered by the quoted price.
         settings: &'a Settings,
+        /// The quoted cost of one picture.
         credits: u64,
     },
 }
@@ -61,8 +69,11 @@ pub struct PictureView<'a> {
     /// Who made the input of this frame. With [`Actor::Automation`] the panel reports only what
     /// spends and changes nothing: [`PictureAction::is_harmless`].
     pub actor: Actor,
+    /// Whether the panel can show account controls.
     pub signed_in: bool,
+    /// The latest catalog request state.
     pub models: ModelsView<'a>,
+    /// The latest quote request state.
     pub price: PriceView<'a>,
     /// The credits of the account, when they are known.
     pub balance: Option<u64>,
@@ -121,7 +132,9 @@ enum Confirm {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PictureAction {
+    /// Open the app's sign-in flow.
     SignIn,
+    /// Request the catalog again.
     RetryModels,
     /// Ask for the price of the draft's settings. They are new, or the person wants to try again.
     AskPrice,
@@ -129,14 +142,22 @@ pub enum PictureAction {
     /// force, then approve the quote with these settings and this price and submit it. The draft of the
     /// panel can change while the prompt is open, so use this copy.
     Generate {
+        /// The text and settings shown at the press.
         draft: PictureDraft,
+        /// The price shown on the button that was pressed.
         credits: u64,
     },
+    /// Place the saved file in the open document.
     Place(JobId),
+    /// Reveal the saved file in its folder.
     ShowInFolder(JobId),
+    /// Download and save the finished picture again.
     DownloadAgain(JobId),
+    /// Ask ArtCraft to make the finished picture private.
     MakePrivate(JobId),
+    /// Let another picture start while this one finishes.
     StopWaiting(JobId),
+    /// Hide the row while keeping the picture file.
     Remove(JobId),
     /// Look in the account for the picture of an open question.
     FindCandidates(JobId),
@@ -164,6 +185,28 @@ pub fn account_pictures(
     draft: &mut PictureDraft,
     state: &mut PicturePanelState,
 ) -> Option<PictureAction> {
+    if view.actor == Actor::Automation {
+        let mut preview = draft.clone();
+        let mut preview_state = state.clone();
+        let action = draw(ui, view, &mut preview, &mut preview_state);
+        if preview.settings == draft.settings {
+            state.asked = preview_state.asked;
+        }
+        state.shown = preview_state.shown;
+        return action.filter(|action| {
+            action.is_harmless()
+                && (*action != PictureAction::AskPrice || preview.settings == draft.settings)
+        });
+    }
+    draw(ui, view, draft, state)
+}
+
+fn draw(
+    ui: &mut Ui,
+    view: &PictureView<'_>,
+    draft: &mut PictureDraft,
+    state: &mut PicturePanelState,
+) -> Option<PictureAction> {
     let mut action = None;
     if view.signed_in {
         ui.strong(words::TITLE);
@@ -178,9 +221,7 @@ pub fn account_pictures(
         }
     }
     let listed = jobs::jobs(ui, view, state);
-    action
-        .or(listed)
-        .filter(|action| view.actor == Actor::Person || action.is_harmless())
+    action.or(listed)
 }
 
 fn form(
@@ -209,8 +250,14 @@ fn form(
         }
         ModelsView::Ready(models) => {
             settings(ui, models, &mut draft.settings);
-            let settings = draft.settings.as_ref()?;
-            chosen(models, Some(settings))?;
+            let Some(settings) = draft
+                .settings
+                .as_ref()
+                .filter(|settings| available(models, settings))
+            else {
+                state.asked = None;
+                return None;
+            };
             let known = match view.price {
                 PriceView::Known { settings, .. } => Some(settings),
                 _ => None,
@@ -241,27 +288,30 @@ fn settings_of(model: &Model, before: Option<&Settings>) -> Settings {
     }
 }
 
+fn available(models: &[Model], settings: &Settings) -> bool {
+    chosen(models, Some(settings)).is_some_and(|model| {
+        model.shapes.contains(&settings.shape) && model.sizes.contains(&settings.size)
+    })
+}
+
 fn chosen<'a>(models: &'a [Model], settings: Option<&Settings>) -> Option<&'a Model> {
     let id = &settings?.model;
     models.iter().find(|model| model.id == *id)
 }
 
-/// The model, the shape and the size. A shape or a size that the model no longer has is replaced.
+/// Shows the current choices, including a shape or size the model no longer offers.
 fn settings(ui: &mut Ui, models: &[Model], settings: &mut Option<Settings>) {
     if settings.is_none() {
         *settings = models.first().map(|model| settings_of(model, None));
     }
     let model = chosen(models, settings.as_ref());
-    if let Some(model) = model {
-        *settings = Some(settings_of(model, settings.as_ref()));
-    }
     let name = model.map_or(words::CHOOSE, |model| &model.name);
     ComboBox::from_label(words::MODEL)
         .selected_text(name)
         .show_ui(ui, |ui| {
             for offered in models {
                 let is_chosen = model.is_some_and(|model| model.id == offered.id);
-                if ui.selectable_label(is_chosen, &offered.name).clicked() {
+                if ui.selectable_label(is_chosen, &offered.name).clicked() && !is_chosen {
                     *settings = Some(settings_of(offered, settings.as_ref()));
                 }
             }
@@ -284,6 +334,9 @@ fn settings(ui: &mut Ui, models: &[Model], settings: &mut Option<Settings>) {
                 &model.sizes,
                 words::size_label,
             );
+            if !available(models, settings) {
+                ui.label(words::SETTING_GONE);
+            }
         }
         (None, Some(_)) => {
             ui.label(words::MODEL_GONE);
@@ -316,7 +369,9 @@ fn price_of(view: &PictureView<'_>, draft: &PictureDraft) -> Option<u64> {
     let ModelsView::Ready(models) = view.models else {
         return None;
     };
-    chosen(models, draft.settings.as_ref())?;
+    if !available(models, draft.settings.as_ref()?) {
+        return None;
+    }
     match view.price {
         PriceView::Known { settings, credits } => {
             (draft.settings.as_ref() == Some(settings)).then_some(credits)
@@ -367,6 +422,14 @@ fn footer(
     let Some(credits) = price_of(view, draft) else {
         state.shown = None;
         ui.add_enabled(false, egui::Button::new(words::GENERATE));
+        if let ModelsView::Ready(models) = view.models
+            && !draft
+                .settings
+                .as_ref()
+                .is_some_and(|settings| available(models, settings))
+        {
+            return None;
+        }
         return match (view.models, view.price) {
             (ModelsView::Ready(_), PriceView::Unavailable) => {
                 ui.label(words::PRICE_UNKNOWN);

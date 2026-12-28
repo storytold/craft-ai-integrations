@@ -27,6 +27,7 @@ impl JobId {
         valid.then(|| Self(text.to_owned()))
     }
 
+    /// The lowercase hexadecimal ID to store with the picture.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -120,6 +121,7 @@ pub enum Failure {
     Rules,
     /// ArtCraft refused the request.
     Refused,
+    /// ArtCraft reported a failure outside the known categories.
     Other,
 }
 
@@ -139,11 +141,13 @@ pub enum SaveProblem {
 pub enum Privacy {
     /// They may see it. It is marked private as soon as it is finished.
     NotYet,
+    /// ArtCraft confirmed that the picture is private.
     Private,
     /// They may see it, and marking it private did not work.
     Failed,
 }
 
+/// What the app currently knows about a picture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum JobState {
@@ -151,20 +155,27 @@ pub enum JobState {
     Sending,
     /// It is not known whether ArtCraft started the picture and charged for it.
     Unsure,
+    /// ArtCraft is still working on the picture.
     Making {
+        /// The reported progress from 0 to 100, when available.
         percent: Option<u8>,
     },
     /// Finished, and not on this computer yet. `why` is set after a try failed.
     Finished {
+        /// The latest reason saving failed, if a failure was recorded.
         why: Option<SaveProblem>,
     },
+    /// The saved picture is available to place.
     Ready {
+        /// The path of the saved picture.
         file: PathBuf,
     },
     /// The file was saved and is no longer there.
     FileMissing {
+        /// The path where the picture was saved.
         file: PathBuf,
     },
+    /// The request or the job failed.
     Failed(Failure),
 }
 
@@ -172,15 +183,21 @@ pub enum JobState {
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Job {
+    /// The local ID used to look up this picture.
     pub id: JobId,
+    /// The text the person approved for this picture.
     pub description: String,
+    /// The display name saved at the time of the request.
     pub model_name: String,
+    /// The model, aspect ratio, and resolution requested.
     pub settings: Settings,
     /// In credits.
     pub price: u64,
     /// When the person pressed the button, in Unix seconds.
     pub pressed_at: i64,
+    /// The latest known result for this picture.
     pub state: JobState,
+    /// Whether ArtCraft has confirmed the picture is private.
     pub private: Privacy,
     /// True until the person pressed Stop Waiting. While it is true for a picture being made, no other
     /// picture can start.
@@ -297,9 +314,15 @@ impl Record {
             media: token(field("media")),
             file: text("file").map(PathBuf::from),
             failure: text("failure").and_then(|name| value_of(&FAILURES, name)),
-            save_problem: text("save_problem").and_then(|name| value_of(&PROBLEMS, name)),
+            save_problem: match field("save_problem") {
+                Some(value) => Some(value_of(&PROBLEMS, value.as_str()?)?),
+                None => None,
+            },
             private: value_of(&PRIVACIES, text("private")?)?,
-            missing_since: field("missing_since").and_then(Value::as_i64),
+            missing_since: match field("missing_since") {
+                Some(value) => Some(value.as_i64()?),
+                None => None,
+            },
             waiting: field("waiting")?.as_bool()?,
             removed: field("removed")?.as_bool()?,
         };

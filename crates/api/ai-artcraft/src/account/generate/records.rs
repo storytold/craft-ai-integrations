@@ -63,10 +63,13 @@ impl Folders {
 /// request, an assistant and injected input. A press through a screen reader is the person's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Actor {
+    /// Direct input from the person, including a screen reader press.
     Person,
+    /// Input that cannot authorize spending or answer an open question.
     Automation,
 }
 
+/// The visible rows and the count of records that could not be read.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct JobList {
@@ -188,7 +191,7 @@ impl Records {
     /// [`ErrorKind::InvalidRequest`] while the picture is being made, while it is not known whether it
     /// was started, and while a finished one is not private yet. With [`super::Privacy::Failed`] the row
     /// can go, since the person has read that.
-    /// [`ErrorKind::Storage`] if the removal could not be saved. The row stays hidden until this app ends.
+    /// After [`ErrorKind::Storage`], check [`Self::jobs`] to see if the row is still visible.
     pub fn remove(&self, id: &JobId) -> Result<(), Error> {
         let changed = self.disk.change(id, |record| {
             if record.has_to_stay() {
@@ -230,7 +233,7 @@ impl Records {
     ///
     /// # Errors
     /// [`ErrorKind::Gone`] when there is no such picture, and [`ErrorKind::Damaged`].
-    /// [`ErrorKind::Storage`] if stopping could not be saved. The change stays in effect until this app ends.
+    /// After [`ErrorKind::Storage`], read the row again to see if waiting stopped.
     pub fn stop_waiting(&self, id: &JobId) -> Result<(), Error> {
         let changed = self.disk.change(id, |record| {
             record.waiting = false;
@@ -247,8 +250,7 @@ impl Records {
     /// # Errors
     /// [`ErrorKind::InvalidRequest`] for [`Actor::Automation`], when there is no such question, and
     /// while the request is on its way.
-    /// [`ErrorKind::Storage`] if the change could not be saved. The question stays closed in this app until
-    /// it ends.
+    /// After [`ErrorKind::Storage`], read the row again to see if the question closed.
     pub fn allow_new_try(&self, id: &JobId, actor: Actor) -> Result<(), Error> {
         only_a_person(actor)?;
         self.answer(id, |record| {

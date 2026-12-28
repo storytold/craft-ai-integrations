@@ -422,3 +422,52 @@ fn a_lock_file_that_cannot_be_opened_for_a_moment_is_opened_again() {
         (!record.waiting, false)
     );
 }
+
+#[test]
+fn a_pending_deletion_with_an_unreadable_record_blocks_the_next_press() {
+    let desk = Desk::new(|_| {});
+    let path = desk.stopped_while_the_lock_is_held();
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    let refused = desk.press().unwrap_err();
+    assert!(matches!(refused, NotSent::Record(error) if error.kind == ErrorKind::Storage));
+    assert_eq!(desk.paid(), 0);
+}
+
+#[test]
+fn a_job_adopted_on_disk_wins_over_a_different_unsaved_adoption() {
+    for flush in [false, true] {
+        let desk = Desk::new(|_| {});
+        let disk = &desk.records.disk;
+        let id = desk.started().id;
+        let path = desk.files("json").remove(0);
+        let mut on_disk = disk.known(&id).unwrap().record;
+        on_disk.stage = Stage::Sending;
+        on_disk.job = None;
+        fs::write(&path, on_disk.to_json()).unwrap();
+        desk.trouble.full.store(true, Ordering::SeqCst);
+        assert!(
+            disk.change(&id, |record| {
+                record.stage = Stage::Started;
+                record.job = Some("adopted_here".to_owned());
+                record.waiting = false;
+                Ok(())
+            })
+            .unwrap()
+            .unsaved
+        );
+        desk.trouble.full.store(false, Ordering::SeqCst);
+        on_disk.stage = Stage::Started;
+        on_disk.job = Some("adopted_there".to_owned());
+        fs::write(&path, on_disk.to_json()).unwrap();
+
+        if flush {
+            disk.write_newer();
+        }
+        let current = disk.known(&id).unwrap();
+        assert!(current.record == on_disk && !current.unsaved);
+
+        fs::remove_file(&path).unwrap();
+        assert!(disk.record(&id).unwrap().is_none());
+    }
+}

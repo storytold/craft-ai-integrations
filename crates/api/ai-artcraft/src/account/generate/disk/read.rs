@@ -51,7 +51,7 @@ impl Disk {
     }
 
     /// The newest copy of a record.
-    pub(super) fn current(&self, memory: &Memory, id: &JobId) -> Result<Option<Kept>, Error> {
+    pub(super) fn current(&self, memory: &mut Memory, id: &JobId) -> Result<Option<Kept>, Error> {
         self.newest(memory, id, self.read_file(id))
     }
 
@@ -67,12 +67,21 @@ impl Disk {
     /// The newest copy of a record whose file has `on_disk`.
     pub(super) fn newest(
         &self,
-        memory: &Memory,
+        memory: &mut Memory,
         id: &JobId,
         on_disk: Result<Option<Record>, Error>,
     ) -> Result<Option<Kept>, Error> {
+        if let (Some(Some(newer)), Ok(Some(record))) = (memory.newer.get(id), &on_disk)
+            && newer.has_other_job(record)
+        {
+            memory.newer.remove(id);
+            memory.percent.remove(id);
+        }
         Ok(match memory.newer.get(id) {
-            Some(None) => None,
+            Some(None) => {
+                on_disk?;
+                None
+            }
             Some(Some(newer)) if self.was_deleted(newer) || newer.was_erased(&on_disk) => None,
             Some(Some(newer)) => Some(Kept {
                 record: newer.with(on_disk.ok().flatten().as_ref()),
@@ -107,7 +116,7 @@ impl Disk {
     }
 
     pub fn record(&self, id: &JobId) -> Result<Option<Kept>, Error> {
-        self.current(&self.memory(), id)
+        self.current(&mut self.memory(), id)
     }
 
     /// The record of a job that has to be there. Like [`Self::every_record`], it waits a little for a file
@@ -145,7 +154,7 @@ impl Disk {
 
     /// Every record, newest first.
     pub fn records(&self) -> Result<Listed, Error> {
-        let memory = self.memory();
+        let mut memory = self.memory();
         let mut listed = Listed {
             kept: Vec::new(),
             unreadable: 0,
@@ -153,7 +162,7 @@ impl Disk {
             unread: Vec::new(),
         };
         for id in self.ids(&memory)? {
-            match self.current(&memory, &id) {
+            match self.current(&mut memory, &id) {
                 Ok(kept) => listed.kept.extend(kept),
                 Err(error) => {
                     listed.unreadable += 1;

@@ -2,6 +2,7 @@
 use super::{
     Generator, MAX_DESCRIPTION,
     disk::{Disk, Held, Kept, NoLock},
+    model,
     quote::{Approval, NotSent, Submitted, check_description},
     record::{JobId, Privacy, Record, Stage, token},
     records::unix,
@@ -22,9 +23,9 @@ const REPEATED: &str = "repeated idempotency token";
 impl Generator {
     /// Sends the approved request once. Nothing in this crate sends it again.
     ///
-    /// Before that it asks ArtCraft whose session it is, what the picture costs now and how many
-    /// credits there are, and writes the record to the disk. This call can take as long as
-    /// [`crate::account::AccountConfig::generate_timeout`].
+    /// Before sending, this checks the account, model catalog, price, and balance, then saves the
+    /// record. [`crate::account::AccountConfig::generate_timeout`] limits only the paid request.
+    /// Each earlier request has its own timeout.
     ///
     /// The sign-in, the cancel, the age of the approval and the agreement are looked at for the last time when the
     /// connection for the request is open, right before it goes out. A cancel does not cut the opening
@@ -92,7 +93,10 @@ impl Generator {
     ) -> Result<(u64, Option<i64>), NotSent> {
         let generator = self.clone();
         let account = cancel
-            .run(move |_| generator.inner.signed.check())
+            .run(move |cancel| {
+                cancel.check()?;
+                generator.inner.signed.check()
+            })
             .map_err(|error| match error.kind {
                 ErrorKind::Auth => NotSent::SignedOut,
                 ErrorKind::Cancelled => NotSent::Cancelled,
@@ -101,12 +105,23 @@ impl Generator {
         if account.id != self.inner.records.disk.account() {
             return Err(NotSent::OtherAccount);
         }
-        let (generator, settings) = (self.clone(), approval.quote.settings.clone());
-        let now = cancel
-            .run(move |_| generator.inner.price(&settings))
+        let generator = self.clone();
+        let models = cancel
+            .run(move |cancel| generator.inner.read_models(cancel))
             .map_err(|error| before_sending(error, NotSent::PriceUnknown))?;
-        let limit = now.model.description_limit.unwrap_or(MAX_DESCRIPTION);
+        let settings = approval.quote.settings.clone();
+        let model = model::find(&models, &settings)
+            .map_err(NotSent::PriceUnknown)?
+            .clone();
+        let limit = model.description_limit.unwrap_or(MAX_DESCRIPTION);
         check_description(&approval.description, limit)?;
+        let generator = self.clone();
+        let now = cancel
+            .run(move |cancel| {
+                cancel.check()?;
+                generator.inner.read_price(&settings, model)
+            })
+            .map_err(|error| before_sending(error, NotSent::PriceUnknown))?;
         let price = now.credits;
         if price != approval.quote.credits {
             return Err(NotSent::PriceChanged {
@@ -115,9 +130,12 @@ impl Generator {
             });
         }
         let generator = self.clone();
-        let read = cancel.run(move |_| {
+        let read = cancel.run(move |cancel| {
             let inner = &generator.inner;
-            inner.signed.core.credits(&inner.session())
+            inner
+                .signed
+                .core
+                .credits(&inner.session().with_cancel(cancel))
         });
         let balance = read
             .map_err(|error| before_sending(error, NotSent::BalanceUnknown))?
@@ -140,7 +158,7 @@ impl Generator {
         Record {
             id,
             account: self.inner.records.disk.account().to_owned(),
-            pressed_at: unix(self.inner.signed.core.clock.date()),
+            pressed_at: unix(approval.date),
             clock_ahead,
             settings: quote.settings.clone(),
             model_name: quote.model_name.clone(),

@@ -256,3 +256,19 @@ fn only_this_person_can_read_the_records() {
         assert_eq!(mode & 0o077, 0, "{}", path.display());
     }
 }
+
+#[test]
+fn an_invalid_save_problem_or_missing_time_damages_the_record() {
+    for change in [
+        json!({"save_problem": "unknown"}),
+        json!({"save_problem": true}),
+        json!({"missing_since": "123"}),
+    ] {
+        let studio = Studio::new();
+        let id = studio.write(change);
+        assert_eq!(
+            studio.records.job(&id).unwrap_err().kind,
+            ErrorKind::Damaged
+        );
+    }
+}

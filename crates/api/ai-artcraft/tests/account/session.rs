@@ -66,13 +66,15 @@ fn every_request_asks_the_sign_in_for_its_header() {
         (MODELS, bearer(0)),
         (COST, None),
         (CHECK, bearer(1)),
-        (COST, None),
         (CHECK, bearer(2)),
-        (CREDITS, bearer(2)),
+        (MODELS, bearer(2)),
+        (COST, None),
         (CHECK, bearer(3)),
-        // The connection for the paid request is open, and the sign-in is looked at for the last time.
+        (CREDITS, bearer(3)),
         (CHECK, bearer(4)),
-        (GENERATE, bearer(3)),
+        // The connection for the paid request is open, and the sign-in is looked at for the last time.
+        (CHECK, bearer(5)),
+        (GENERATE, bearer(4)),
     ];
     assert_eq!(
         bearers,
@@ -86,7 +88,7 @@ fn nothing_is_paid_for_when_the_sign_in_gives_no_header() {
     for kind in [ErrorKind::Network, ErrorKind::Auth] {
         let studio = Studio::new();
         with_bearer(&studio);
-        let session = Renewed::new(Some((3, kind)));
+        let session = Renewed::new(Some((4, kind)));
         let generator = studio.account.generator(session, &studio.records);
         let quote = generator.quote(&settings(), &CancelToken::new()).unwrap();
         let approval = quote

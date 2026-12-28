@@ -1,5 +1,6 @@
 //! A session and whose it is, asked again when the last answer is old.
 use crate::account::{
+    clock::CancelToken,
     error::{Error, ErrorKind},
     person::{Account, SessionCheck},
     service::Core,
@@ -102,6 +103,7 @@ impl Signed {
         SessionOf {
             signed: self,
             account,
+            cancel: None,
         }
     }
 
@@ -121,13 +123,28 @@ impl Signed {
 pub(crate) struct SessionOf<'a> {
     signed: &'a Signed,
     account: &'a str,
+    cancel: Option<&'a CancelToken>,
+}
+
+impl<'a> SessionOf<'a> {
+    pub(crate) fn with_cancel(mut self, cancel: &'a CancelToken) -> Self {
+        self.cancel = Some(cancel);
+        self
+    }
+
+    fn check_cancel(&self) -> Result<(), Error> {
+        self.cancel.map_or(Ok(()), CancelToken::check)
+    }
 }
 
 impl AccountSession for SessionOf<'_> {
     fn header(&self) -> Result<SessionHeader, Error> {
+        self.check_cancel()?;
         let header = self.signed.session.header()?;
+        self.check_cancel()?;
         if !self.signed.is_known(&header, self.account) {
             let account = self.signed.check_header(Ok(header.clone()))?;
+            self.check_cancel()?;
             if account.id != self.account {
                 return Err(other_account());
             }

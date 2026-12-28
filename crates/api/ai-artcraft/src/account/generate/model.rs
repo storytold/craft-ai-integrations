@@ -26,6 +26,7 @@ impl ModelId {
         Self(id.into())
     }
 
+    /// The catalog identifier to store with the settings.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -39,12 +40,15 @@ impl fmt::Display for ModelId {
 
 /// Declares an enum of values that ArtCraft names in its own words.
 macro_rules! named {
-    ($(#[$doc:meta])* $name:ident { $($variant:ident = $wire:literal,)+ }) => {
+    ($(#[$doc:meta])* $name:ident { $($(#[$variant_doc:meta])* $variant:ident = $wire:literal,)+ }) => {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         #[non_exhaustive]
         pub enum $name {
-            $($variant,)+
+            $(
+                $(#[$variant_doc])*
+                $variant,
+            )+
         }
 
         impl $name {
@@ -69,16 +73,27 @@ macro_rules! named {
 named! {
     /// Width to height.
     Shape {
+        /// Equal width and height.
         Square = "square",
+        /// 3:2 landscape.
         ThreeByTwo = "wide_three_by_two",
+        /// 2:3 portrait.
         TwoByThree = "tall_two_by_three",
+        /// 4:3 landscape.
         FourByThree = "wide_four_by_three",
+        /// 3:4 portrait.
         ThreeByFour = "tall_three_by_four",
+        /// 5:4 landscape.
         FiveByFour = "wide_five_by_four",
+        /// 4:5 portrait.
         FourByFive = "tall_four_by_five",
+        /// 16:9 landscape.
         SixteenByNine = "wide_sixteen_by_nine",
+        /// 9:16 portrait.
         NineBySixteen = "tall_nine_by_sixteen",
+        /// 21:9 landscape.
         TwentyOneByNine = "wide_twenty_one_by_nine",
+        /// 9:21 portrait.
         NineByTwentyOne = "tall_nine_by_twenty_one",
     }
 }
@@ -86,8 +101,11 @@ named! {
 named! {
     /// How large the picture is.
     Size {
+        /// The nominal 1K output resolution.
         OneK = "one_k",
+        /// The nominal 2K output resolution.
         TwoK = "two_k",
+        /// The nominal 4K output resolution.
         FourK = "four_k",
     }
 }
@@ -95,8 +113,11 @@ named! {
 /// What one picture is made with.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Settings {
+    /// The catalog entry selected for this picture.
     pub model: ModelId,
+    /// An aspect ratio offered by the selected model.
     pub shape: Shape,
+    /// A resolution offered by the selected model.
     pub size: Size,
 }
 
@@ -117,6 +138,7 @@ impl Settings {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Model {
+    /// Use this value to match the model in saved settings.
     pub id: ModelId,
     /// The name ArtCraft gives, as one line.
     pub name: String,
@@ -140,8 +162,11 @@ impl Model {
             .get("model")?
             .as_str()
             .filter(|id| OFFERED.contains(id))?;
-        let flag = |field: &str| entry.get(field).and_then(Value::as_bool);
-        if flag("is_disabled") == Some(true) || flag("text_prompt_supported") == Some(false) {
+        let flag = |field: &str, default| match entry.get(field) {
+            None | Some(Value::Null) => Some(default),
+            Some(value) => value.as_bool(),
+        };
+        if flag("is_disabled", false)? || !flag("text_prompt_supported", true)? {
             return None;
         }
         let (shapes, default_shape) = choices(
@@ -160,10 +185,10 @@ impl Model {
             .get("full_name")
             .and_then(Value::as_str)
             .map(|name| for_one_line(name, MAX_NAME));
-        let limit = entry
-            .get("text_prompt_max_length")
-            .and_then(Value::as_u64)
-            .filter(|&limit| limit > 0);
+        let limit = match entry.get("text_prompt_max_length") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(value.as_u64().filter(|&limit| limit > 0)?),
+        };
         Some(Self {
             id: ModelId::new(id),
             name: name

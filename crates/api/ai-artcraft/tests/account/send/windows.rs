@@ -14,7 +14,7 @@ fn a_cancel_works_until_the_request_goes_out() {
         NotSent::Cancelled
     );
 
-    for path in [CHECK, COST, CREDITS] {
+    for path in [CHECK, MODELS, COST, CREDITS] {
         let approval = studio.approval();
         let cancel = CancelToken::new();
         let stop = cancel.clone();

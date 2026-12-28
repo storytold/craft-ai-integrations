@@ -39,7 +39,9 @@ pub enum ErrorKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Error {
+    /// The category callers can use to handle the failure.
     pub kind: ErrorKind,
+    /// English text safe to show to the person.
     pub message: String,
     /// How long the server asked to wait.
     pub retry_after_secs: Option<u64>,

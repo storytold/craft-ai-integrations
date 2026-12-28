@@ -15,6 +15,7 @@ struct App {
     actor: Actor,
     signed_in: bool,
     models: Vec<Model>,
+    models_failed: bool,
     /// The settings and the credits of the last price.
     price: Option<(Settings, u64)>,
     balance: Option<u64>,
@@ -41,6 +42,7 @@ fn ready() -> App {
         actor: Actor::Person,
         signed_in: true,
         models,
+        models_failed: false,
         price: Some((settings.clone(), 12)),
         balance: Some(100),
         sending: false,
@@ -70,7 +72,11 @@ fn show(app: App) -> Harness<'static, App> {
             |ui, app: &mut App| {
                 let mut view = PictureView::new(app.actor);
                 view.signed_in = app.signed_in;
-                view.models = ModelsView::Ready(&app.models);
+                view.models = if app.models_failed {
+                    ModelsView::Failed
+                } else {
+                    ModelsView::Ready(&app.models)
+                };
                 view.price = match &app.price {
                     Some((settings, credits)) => PriceView::Known {
                         settings,
@@ -244,9 +250,7 @@ fn every_reason_against_a_picture_is_shown_and_stops_the_press() {
 #[test]
 fn an_empty_and_a_kept_draft_ask_for_the_price_once_after_each_sign_in() {
     let kept = ready().draft.settings;
-    let mut no_longer_offered = kept.clone();
-    no_longer_offered.as_mut().unwrap().size = Size::FourK;
-    for settings in [None, kept.clone(), no_longer_offered] {
+    for settings in [None, kept.clone()] {
         let mut app = ready();
         app.price = None;
         app.draft.settings = settings;
@@ -424,4 +428,121 @@ fn leaving_names_only_the_pictures_with_work_left() {
     jobs.push(sample::job(2));
     let text = words::leaving_text(&jobs, "An app").unwrap();
     assert!(text.starts_with("1 picture is not finished"), "{text}");
+}
+
+#[test]
+fn unavailable_shape_or_size_stays_visible_without_a_price() {
+    for (remove_shape, choice, replacement) in
+        [(true, words::SHAPE, "3:2"), (false, words::SIZE, "2K")]
+    {
+        let mut harness = show(ready());
+        if remove_shape {
+            harness.state_mut().models[0].shapes.remove(0);
+        } else {
+            harness.state_mut().models[0].sizes.remove(0);
+        }
+        wait(&mut harness);
+        assert_eq!(harness.state().draft.settings, ready().draft.settings);
+        harness.get_by_label(words::SETTING_GONE);
+        let picker = harness.get_by_role_and_label(egui::Role::ComboBox, choice);
+        assert_eq!(
+            picker.accesskit_node().value().as_deref(),
+            Some(if remove_shape { "Square" } else { "1K" })
+        );
+        assert!(is_disabled(&harness, words::GENERATE));
+        assert!(harness.state().reported.is_empty());
+
+        picker.click();
+        wait(&mut harness);
+        assert_eq!(press(&mut harness, replacement), [PictureAction::AskPrice]);
+        assert!(harness.query_by_label(words::SETTING_GONE).is_none());
+    }
+}
+
+#[test]
+fn an_automation_frame_keeps_the_draft_and_confirmation() {
+    let mut harness = show(with_job(|_| {}));
+    press(&mut harness, words::STOP_WAITING);
+    let app = harness.state_mut();
+    app.actor = Actor::Automation;
+    app.draft.settings = None;
+    assert_eq!(press(&mut harness, words::KEEP_WAITING), []);
+    assert!(harness.state().draft.settings.is_none());
+
+    harness.state_mut().actor = Actor::Person;
+    wait(&mut harness);
+    harness.get_by_label(words::STOP_WHY);
+    assert_eq!(
+        press(&mut harness, words::STOP_WAITING),
+        [PictureAction::StopWaiting(sample::job(1).id)]
+    );
+}
+
+#[test]
+fn candidate_buttons_keep_their_ids_after_reordering() {
+    let mut app = with_job(|job| job.state = JobState::Unsure);
+    let id = app.jobs[0].id.clone();
+    let found = sample::candidates(&id, &[60, 130]);
+    let label = |at: usize| {
+        format!(
+            "{}: {}",
+            words::THIS_IS_MINE,
+            words::candidate_text(&found.found[at])
+        )
+    };
+    app.found = Some((id.clone(), found.clone()));
+    let mut harness = show(app);
+    let button_id = |harness: &Harness<'static, App>, at| {
+        harness.get_by_label(&label(at)).accesskit_node().id()
+    };
+    let before = [button_id(&harness, 0), button_id(&harness, 1)];
+    assert_ne!(before[0], before[1]);
+    harness
+        .state_mut()
+        .found
+        .as_mut()
+        .unwrap()
+        .1
+        .found
+        .reverse();
+    wait(&mut harness);
+    assert_eq!(before, [button_id(&harness, 0), button_id(&harness, 1)]);
+    assert_eq!(
+        press(&mut harness, &label(0)),
+        [PictureAction::Adopt(id, found.found[0].clone())]
+    );
+}
+
+#[test]
+fn row_status_is_a_polite_live_region_without_taking_focus() {
+    let harness = show(with_job(|_| {}));
+    let status = harness.get_by_label("Making your picture...");
+    assert_eq!(
+        status.accesskit_node().live(),
+        egui::accesskit::Live::Polite
+    );
+    assert!(!status.accesskit_node().is_focused());
+
+    // A percentage is not read out at each step.
+    let harness = show(with_job(|job| {
+        job.state = JobState::Making { percent: Some(40) };
+    }));
+    let status = harness.get_by_label("Making your picture... 40%");
+    assert_eq!(status.accesskit_node().live(), egui::accesskit::Live::Off);
+}
+
+#[test]
+fn unavailable_models_or_price_disable_generate_and_offer_a_retry() {
+    for (models_failed, expected) in [
+        (true, PictureAction::RetryModels),
+        (false, PictureAction::AskPrice),
+    ] {
+        let mut app = ready();
+        app.models_failed = models_failed;
+        app.price = None;
+        let mut harness = show(app);
+        harness.state_mut().reported.clear();
+        assert!(is_disabled(&harness, words::GENERATE));
+        assert_eq!(press(&mut harness, words::TRY_AGAIN), [expected]);
+    }
 }

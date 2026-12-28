@@ -172,3 +172,21 @@ fn names_can_be_kept_as_text() {
         (Some(Size::TwoK), None)
     );
 }
+
+#[test]
+fn invalid_prompt_options_make_a_model_unusable() {
+    for (field, value) in [
+        ("is_disabled", json!("false")),
+        ("text_prompt_supported", json!(1)),
+        ("text_prompt_max_length", json!("100")),
+        ("text_prompt_max_length", json!(0)),
+    ] {
+        let mut bad = model("nano_banana_3");
+        bad[field] = value;
+        let mut good = model("nano_banana_2p1");
+        good[field] = Value::Null;
+        let models = read(vec![bad, good]).unwrap();
+        assert_eq!(models.len(), 1, "{field}");
+        assert_eq!(models[0].id.as_str(), "nano_banana_2p1");
+    }
+}

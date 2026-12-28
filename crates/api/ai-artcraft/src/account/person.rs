@@ -43,6 +43,7 @@ fn plain_text(value: &Value) -> Option<String> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SessionCheck {
+    /// The session is valid for this account.
     SignedIn(Account),
     /// Expired, ended, or the account is not allowed in. The server gives one answer for all.
     SignedOut,
@@ -54,11 +55,13 @@ pub enum SessionCheck {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Credits {
+    /// Credits granted without a purchase or plan.
     pub free: u64,
     /// From the plan, renewed each month.
     pub monthly: u64,
     /// Bought.
     pub banked: u64,
+    /// The balance the service reports as available to spend.
     pub total: u64,
 }
 

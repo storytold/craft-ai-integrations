@@ -65,6 +65,9 @@ impl Disk {
             .lock_change(&mut LockTime::new())
             .map_err(change_refused)?;
         let text = change(self.small_file(name)?)?;
+        if !u64::try_from(text.len()).is_ok_and(|len| len <= MAX_RECORD) {
+            return Err(storage("write", &io::ErrorKind::FileTooLarge.into()));
+        }
         let file = self.dir.join(name);
         private()
             .atomic_write_custom(self.fs(), RenameRetry::platform(), &file, text.as_bytes())

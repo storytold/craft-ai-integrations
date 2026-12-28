@@ -65,6 +65,8 @@ pub(super) struct Disk {
     /// How many of the next requests for the change lock fail, as while another program has the lock file.
     #[cfg(test)]
     pub change_failed: Mutex<u32>,
+    #[cfg(test)]
+    pub before_change_lock: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// How often a call found a lock held and waited for it.
     #[cfg(test)]
     pub waits: std::sync::atomic::AtomicU32,
@@ -206,6 +208,8 @@ impl Disk {
             #[cfg(test)]
             change_failed: Mutex::default(),
             #[cfg(test)]
+            before_change_lock: Mutex::default(),
+            #[cfg(test)]
             waits: std::sync::atomic::AtomicU32::default(),
         };
         Arc::clone(open.entry(dir.clone()).or_insert_with(|| Arc::new(new())))
@@ -258,7 +262,7 @@ impl Disk {
     }
 
     /// Whether somebody works on the job now.
-    fn is_worked_on(&self, id: &JobId) -> bool {
+    pub(super) fn is_worked_on(&self, id: &JobId) -> bool {
         self.has_worker(id).unwrap_or(false)
     }
 
@@ -301,6 +305,10 @@ impl Disk {
     pub fn lock_change(&self, time: &mut LockTime) -> Result<Held, NoLock> {
         #[cfg(test)]
         {
+            let before = self.before_change_lock.lock().unwrap().take();
+            if let Some(before) = before {
+                before();
+            }
             let mut left = self.change_failed.lock().unwrap();
             if *left > 0 {
                 *left -= 1;

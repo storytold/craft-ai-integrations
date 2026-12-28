@@ -40,6 +40,7 @@ pub struct Candidate {
     /// The picture it was found for.
     pub(super) picture: JobId,
     pub(super) job: String,
+    /// The model name to show, if ArtCraft supplied one.
     pub model_name: Option<String>,
     /// In Unix seconds, by ArtCraft's clock.
     pub created_at: i64,
@@ -68,11 +69,11 @@ impl Generator {
     /// Looks for the jobs that an unsure request may have started. Nothing here chooses one.
     ///
     /// # Errors
-    /// [`ErrorKind::InvalidRequest`] when there is no question about this picture,
+    /// [`ErrorKind::InvalidRequest`] when there is no open question or the request is still on its way,
     /// [`ErrorKind::OtherAccount`], and the errors of a request.
     pub fn candidates(&self, id: &JobId, cancel: &CancelToken) -> Result<Candidates, Error> {
         let id = id.clone();
-        self.run(cancel, move |inner, _| inner.candidates(&id))
+        self.run(cancel, move |inner, cancel| inner.candidates(&id, cancel))
     }
 
     /// The person said that this job is the picture. It is followed from then on. Uses no network.
@@ -126,18 +127,24 @@ fn taken<'a>(records: &[&'a Record]) -> HashSet<&'a str> {
 }
 
 impl Inner {
-    fn candidates(&self, id: &JobId) -> Result<Candidates, Error> {
-        self.same_account()?;
+    pub(super) fn candidates(&self, id: &JobId, cancel: &CancelToken) -> Result<Candidates, Error> {
         let listed = self.records.disk.records()?;
         let records: Vec<&Record> = listed.kept.iter().map(|kept| &kept.record).collect();
         let record = records
             .iter()
             .find(|record| record.id == *id && record.stage == Stage::Sending)
             .ok_or_else(no_question)?;
+        if self.records.disk.is_worked_on(id) {
+            return Err(no_question());
+        }
+        cancel.check()?;
+        self.same_account()?;
+        cancel.check()?;
         let core = &self.signed.core;
+        let session = self.session().with_cancel(cancel);
         let reply = core
             .http
-            .get_list(RECENT_JOBS, &self.session())
+            .get_list(RECENT_JOBS, &session)
             .map_err(|fail| fail.error)?;
         // This computer's clock can have been set since the press, so what the record says comes first.
         let ahead = record.clock_ahead.or_else(|| self.clock_ahead(&reply));
@@ -156,10 +163,9 @@ impl Inner {
                 window.contains(&candidate.created_at) && !taken.contains(candidate.job.as_str())
             })
             .collect();
-        let balance_now = core
-            .credits(&self.session())
-            .ok()
-            .map(|credits| credits.total);
+        cancel.check()?;
+        let balance_now = core.credits(&session).ok().map(|credits| credits.total);
+        cancel.check()?;
         Ok(Candidates {
             found,
             balance_was: record.balance,
@@ -178,6 +184,15 @@ impl Inner {
 }
 
 impl Candidate {
+    /// An opaque key that stays the same when the results are reordered.
+    pub fn key(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        self.picture.hash(&mut hash);
+        self.job.hash(&mut hash);
+        hash.finish()
+    }
+
     /// `None` for a job of another model and for an entry that cannot be used.
     fn read(entry: &Value, record: &Record, pressed: i64) -> Option<Self> {
         let text = |path: &str| {
