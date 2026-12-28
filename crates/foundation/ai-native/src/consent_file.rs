@@ -55,11 +55,43 @@ impl ConsentFile {
     }
 
     pub fn save(&self, ledger: &ConsentLedger) -> Result<(), AiError> {
-        let json = serde_json::to_vec_pretty(ledger)
-            .map_err(|_| problem("could not encode the consent file"))?;
+        let json = encoded(ledger).map_err(|_| problem("could not encode the consent file"))?;
         fsutil::with_lock(&self.path, || fsutil::atomic_write(&self.path, &json))
             .map_err(|_| problem("the consent file could not be written"))
     }
+
+    /// Reads the ledger, changes it and writes it, and lets no other caller of this method in
+    /// between. Use it instead of [`load`](Self::load) and [`save`](Self::save) when another window
+    /// can change the file too: an agreement that was taken back there does not come back.
+    ///
+    /// A damaged file counts as empty. One that cannot be read is an error, and stays as it is.
+    pub fn change(
+        &self,
+        change: impl FnOnce(&mut ConsentLedger),
+    ) -> Result<ConsentLedger, AiError> {
+        let written = fsutil::with_lock(&self.path, || {
+            let bytes = fsutil::read_capped(&self.path, MAX_BYTES).or_else(|error| {
+                let damaged = error.kind() == std::io::ErrorKind::InvalidData;
+                if damaged { Ok(None) } else { Err(error) }
+            })?;
+            let mut ledger: ConsentLedger = bytes
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default();
+            change(&mut ledger);
+            fsutil::atomic_write(&self.path, &encoded(&ledger)?)?;
+            Ok(ledger)
+        });
+        written.map_err(|_| problem("the consent file could not be written"))
+    }
+}
+
+/// The bytes of the file. A ledger that would be too large to read again is an error.
+fn encoded(ledger: &ConsentLedger) -> std::io::Result<Vec<u8>> {
+    let json = serde_json::to_vec_pretty(ledger)?;
+    if json.len() > MAX_BYTES {
+        return Err(std::io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(json)
 }
 
 fn problem(what: &str) -> AiError {
@@ -119,6 +151,51 @@ mod tests {
         assert_eq!(f.load().unwrap(), ConsentLedger::default());
         f.save(&ledger_with_record()).unwrap();
         assert_eq!(f.load().unwrap(), ledger_with_record());
+    }
+
+    /// Every change is made to what the one before it wrote.
+    #[test]
+    fn changes_beside_each_other_lose_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = ConsentFile::new(dir.path().join("consent").join("a.json"));
+        let changes: Vec<_> = (0..8)
+            .map(|_| {
+                let f = f.clone();
+                std::thread::spawn(move || {
+                    f.change(|ledger| ledger.records.extend(ledger_with_record().records))
+                        .map(drop)
+                })
+            })
+            .collect();
+        for change in changes {
+            change.join().unwrap().unwrap();
+        }
+        assert_eq!(f.load().unwrap().records.len(), 8);
+
+        for damaged in [b"{ broken".to_vec(), vec![b' '; MAX_BYTES + 1]] {
+            std::fs::write(f.path(), damaged).unwrap();
+            assert!(f.change(|_| {}).unwrap().records.is_empty());
+            assert_eq!(f.load().unwrap(), ConsentLedger::default());
+        }
+        std::fs::remove_file(f.path()).unwrap();
+        std::fs::create_dir(f.path()).unwrap();
+        assert!(f.change(|_| {}).is_err());
+    }
+
+    /// A file that the next read would refuse is not written, so the agreements in it stay.
+    #[test]
+    fn a_ledger_that_is_too_large_leaves_the_file_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = ConsentFile::new(dir.path().join("a.json"));
+        let kept = ledger_with_record();
+        f.save(&kept).unwrap();
+        let mut large = ConsentLedger::default();
+        for _ in 0..MAX_BYTES / 64 {
+            large.records.extend(ledger_with_record().records);
+        }
+        assert!(f.change(|ledger| *ledger = large.clone()).is_err());
+        assert!(f.save(&large).is_err());
+        assert_eq!(f.load().unwrap(), kept);
     }
 
     #[test]
