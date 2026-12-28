@@ -76,6 +76,29 @@ fn only_the_person_can_use_the_folders_of_the_records() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn a_shared_account_folder_cannot_hold_a_new_record() {
+    let desk = Desk::new(|_| {});
+    let approval = desk.approval();
+    assert!(desk.records.disk.lock_sending().is_ok());
+    let lock = desk.files("lock").remove(0);
+    let granted = std::process::Command::new("icacls")
+        .arg(lock.parent().unwrap())
+        .args(["/grant", "*S-1-1-0:(OI)(CI)M"])
+        .output()
+        .unwrap();
+    assert!(granted.status.success(), "{granted:?}");
+
+    let refused = desk
+        .generator
+        .submit(approval, &CancelToken::new())
+        .unwrap_err();
+    assert!(matches!(refused, NotSent::Record(error) if error.kind == ErrorKind::Storage));
+    assert!(desk.files("json").is_empty());
+    assert_eq!(desk.paid(), 0);
+}
+
 #[test]
 fn a_disk_with_no_way_to_flush_a_folder_can_keep_records() {
     let desk = Desk::new(|_| {});

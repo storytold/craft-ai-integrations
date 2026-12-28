@@ -29,9 +29,14 @@ impl Disk {
 
     /// Keeps a record whose file was lost or damaged, to write it again.
     pub fn keep(&self, record: Record) {
-        self.memory()
-            .newer
-            .insert(record.id.clone(), Some(Newer { record, from: None }));
+        self.memory().newer.insert(
+            record.id.clone(),
+            Some(Newer {
+                from: record.clone(),
+                record,
+                from_disk: false,
+            }),
+        );
     }
 
     /// Reads the record again, changes it and writes it. A change that cannot be written stays in
@@ -69,8 +74,12 @@ impl Disk {
             // The paid picture may be known only here, so a later change does not count its record as erased.
             Ok(None) if earlier.is_some_and(|newer| newer.record.job.is_some()) => None,
             // What the file had is still known from the change before this one.
-            Ok(None) | Err(_) => earlier.and_then(|newer| newer.from.clone()),
+            Ok(None) | Err(_) => earlier
+                .filter(|newer| newer.from_disk)
+                .map(|newer| newer.from.clone()),
         };
+        let from_disk = from.is_some();
+        let from = from.or_else(|| earlier.map(|newer| newer.from.clone()));
         let before = self
             .newest(&mut memory, id, on_disk)?
             .ok_or_else(no_such_job)?;
@@ -85,7 +94,8 @@ impl Disk {
                 id.clone(),
                 Some(Newer {
                     record: record.clone(),
-                    from,
+                    from: from.unwrap_or(before.record),
+                    from_disk,
                 }),
             );
         } else {
@@ -258,7 +268,7 @@ impl Newer {
 
     /// Another window erased the file this change came from, and the record can go.
     pub(super) fn was_erased(&self, on_disk: &Result<Option<Record>, Error>) -> bool {
-        matches!(on_disk, Ok(None)) && self.from.is_some() && !self.record.has_to_stay()
+        matches!(on_disk, Ok(None)) && self.from_disk && !self.record.has_to_stay()
     }
 
     /// This record together with what another window wrote into the file since then.
@@ -267,17 +277,27 @@ impl Newer {
         let Some(on_disk) = on_disk else {
             return newer.clone();
         };
-        // A file that is still at the stage this record came from is the older one, also when its stage
-        // is a later one: a job that failed can go on. It can also fail again, for another reason.
-        let place = |record: &Record| (record.stage, record.failure, record.missing_since);
-        let moved = self
-            .from
-            .as_ref()
-            .is_none_or(|from| place(from) != place(on_disk));
-        let mut record = if moved && on_disk.progress() > newer.progress() {
-            on_disk.clone()
+        let mut record = if newer.job == on_disk.job && newer.stage == on_disk.stage {
+            let mut record = on_disk.clone();
+            macro_rules! keep_changed {
+                ($($field:ident),+ $(,)?) => {
+                    $(if newer.$field != self.from.$field {
+                        record.$field.clone_from(&newer.$field);
+                    })+
+                };
+            }
+            keep_changed!(media, file, failure, save_problem, private, missing_since);
+            record
         } else {
-            newer.clone()
+            // A file that is still at the stage this record came from is the older one, also when its
+            // stage is a later one: a job that failed can go on. It can also fail again, for another reason.
+            let place = |record: &Record| (record.stage, record.failure, record.missing_since);
+            let moved = !self.from_disk || place(&self.from) != place(on_disk);
+            if moved && on_disk.progress() > newer.progress() {
+                on_disk.clone()
+            } else {
+                newer.clone()
+            }
         };
         record.waiting = newer.waiting && on_disk.waiting;
         record.removed = newer.removed || on_disk.removed;

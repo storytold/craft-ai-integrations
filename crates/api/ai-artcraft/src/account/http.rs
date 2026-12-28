@@ -8,7 +8,14 @@ use crate::account::{
     session::AccountSession,
 };
 use serde_json::Value;
-use std::{io::Read, time::Duration};
+use std::{
+    io::Read,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use time::{OffsetDateTime, format_description::well_known::Rfc2822};
 use ureq::unversioned::{
     resolver::DefaultResolver,
@@ -115,7 +122,7 @@ pub(crate) enum Once {
         status: u16,
         message: String,
     },
-    /// No connection was opened.
+    /// The request was not sent.
     NotSent(Error),
     /// ArtCraft may have acted on it.
     Unsure,
@@ -239,7 +246,12 @@ impl Http {
             Err(error) => return Ok(Once::NotSent(error)),
         };
         // An agent of its own, as in `agent`.
-        let connector = DefaultConnector::new().chain(LastLook(last_look));
+        let reached = Arc::new(AtomicBool::new(false));
+        let connector = DefaultConnector::new().chain(LastLook {
+            wanted: last_look,
+            reached: Arc::clone(&reached),
+            has_proxy: self.settings.proxy().is_some(),
+        });
         let agent = Agent::with_parts(self.settings.clone(), connector, DefaultResolver::default());
         let request = agent
             .post(format!("{}{path}", self.base))
@@ -251,17 +263,17 @@ impl Http {
             .build();
         let mut response = match request.send(body.to_string().as_bytes()) {
             Ok(response) => response,
-            Err(ureq::Error::Other(error)) => {
-                return error
-                    .downcast::<E>()
-                    .map_or(Ok(Once::Unsure), |refused| Err(*refused));
-            }
-            Err(error) if may_have_arrived(&error) => return Ok(Once::Unsure),
-            Err(_) => {
-                return Ok(Once::NotSent(Error::new(
-                    ErrorKind::Network,
-                    "could not reach ArtCraft",
-                )));
+            Err(error) => {
+                if let ureq::Error::Other(error) = error
+                    && let Ok(refused) = error.downcast::<E>()
+                {
+                    return Err(*refused);
+                }
+                return Ok(if reached.load(Ordering::Relaxed) {
+                    Once::Unsure
+                } else {
+                    Once::NotSent(Error::new(ErrorKind::Network, "could not reach ArtCraft"))
+                });
             }
         };
         let status = response.status().as_u16();

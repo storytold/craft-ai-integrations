@@ -58,6 +58,9 @@ pub const MAKE_PRIVATE: &str = "Make Private";
 /// Warning on a row whose privacy update failed.
 pub const NOT_PRIVATE: &str =
     "This picture could not be made private. Other people may be able to see it.";
+/// Warning on a saved picture whose privacy update is pending.
+pub const PRIVACY_PENDING: &str =
+    "Other people may still be able to see this picture until it is marked private.";
 /// Button on a row that can be hidden.
 pub const REMOVE: &str = "Remove from List";
 /// Button on a waiting row and in its confirmation.
@@ -222,13 +225,20 @@ pub fn leaving_text(jobs: &[Job], app: &str) -> Option<String> {
         making || (made && job.private == Privacy::NotYet)
     };
     let open = jobs.iter().filter(is_open).count();
+    let question = "A picture may have been made, and the question is still open.";
+    let unsure = jobs.iter().any(|job| job.state == JobState::Unsure);
     let pictures = match open {
-        0 => return None,
+        0 => return unsure.then(|| question.to_owned()),
         1 => "1 picture is not finished or not private yet.".to_owned(),
         _ => format!("{open} pictures are not finished or not private yet."),
     };
-    Some(format!(
+    let mut text = format!(
         "{pictures} {app} goes on with this when it runs again and you are signed in. Other people \
          may be able to see new pictures until then."
-    ))
+    );
+    if unsure {
+        text.push(' ');
+        text.push_str(question);
+    }
+    Some(text)
 }

@@ -56,6 +56,8 @@ pub(super) fn create_private_folder(disk: &dyn AtomicFs, dir: &Path) -> io::Resu
             return Err(error);
         }
     }
+    #[cfg(windows)]
+    owner_only::check_private_dir(dir)?;
     Ok(())
 }
 

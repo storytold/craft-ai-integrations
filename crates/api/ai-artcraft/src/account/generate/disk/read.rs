@@ -98,7 +98,7 @@ impl Disk {
     /// lock file of the job is gone too. Without the record alone, the question about the request stays open.
     /// A copy with a job is kept, since the paid picture may be known only here.
     pub(super) fn was_deleted(&self, newer: &Newer) -> bool {
-        newer.from.is_some() && newer.record.job.is_none() && self.has_no_files(&newer.record.id)
+        newer.from_disk && newer.record.job.is_none() && self.has_no_files(&newer.record.id)
     }
 
     pub(super) fn has_no_files(&self, id: &JobId) -> bool {

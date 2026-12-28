@@ -5,7 +5,7 @@ use craft_ai_core::SecretString;
 use log::{LevelFilter, Log, Metadata, Record};
 use std::cell::Cell;
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 thread_local! {
@@ -146,29 +146,60 @@ fn a_refusal_after_the_connection_is_opened_sends_nothing() {
 }
 
 #[test]
-fn the_last_look_is_not_asked_when_the_tls_handshake_fails() {
-    let service = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let address = service.local_addr().unwrap();
-    let config = AccountConfig::new(format!("https://{address}"));
-    let first_byte = std::thread::spawn(move || {
-        let (mut connection, _) = service.accept().unwrap();
-        let mut byte = [0];
-        connection.read_exact(&mut byte).ok().map(|()| byte[0])
-    });
-    let asked = Arc::new(AtomicBool::new(false));
-    let seen = Arc::clone(&asked);
-    let look = move || {
-        seen.store(true, Ordering::Relaxed);
-        Err(Error::new(ErrorKind::Cancelled, "not any more"))
-    };
-    let _ = Http::new(&config).post_once("/paid", &Value::Null, &Signed, look);
-    drop(TcpStream::connect(address));
-    assert_eq!(
-        first_byte.join().unwrap(),
-        Some(22),
-        "the client began a TLS handshake"
-    );
-    assert!(!asked.load(Ordering::Relaxed));
+fn a_failed_target_tls_handshake_is_not_sent() {
+    use std::io::{BufRead, BufReader, Write};
+
+    for via_proxy in [false, true] {
+        let service = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = service.local_addr().unwrap();
+        let config = AccountConfig::new(format!("https://{address}"));
+        let mut http = Http::new(&config);
+        http.settings = Config::builder()
+            .tls_config(craft_ai_http::tls_config())
+            .proxy(via_proxy.then(|| ureq::Proxy::new(&format!("http://{address}")).unwrap()))
+            .timeout_global(Some(Duration::from_secs(5)))
+            .build();
+        http.generate_timeout = Duration::from_secs(5);
+        let server = std::thread::spawn(move || {
+            let (socket, _) = service.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut connection = BufReader::new(socket);
+            if via_proxy {
+                let mut line = String::new();
+                connection.read_line(&mut line).unwrap();
+                assert!(line.starts_with("CONNECT "), "{line:?}");
+                while line != "\r\n" {
+                    line.clear();
+                    assert_ne!(connection.read_line(&mut line).unwrap(), 0);
+                }
+                connection
+                    .get_mut()
+                    .write_all(b"HTTP/1.1 200 OK\r\n\r\n")
+                    .unwrap();
+            }
+            let mut header = [0; 5];
+            connection.read_exact(&mut header).unwrap();
+            assert_eq!(header[0], 22);
+            let len = usize::from(u16::from_be_bytes([header[3], header[4]]));
+            connection.read_exact(&mut vec![0; len]).unwrap();
+            connection
+                .get_mut()
+                .write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+                .unwrap();
+        });
+        let asked = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&asked);
+        let answer = http.post_once("/paid", &Value::Null, &Signed, move || {
+            seen.fetch_add(1, Ordering::Relaxed);
+            Ok::<_, Error>(())
+        });
+        drop(TcpStream::connect(address));
+        server.join().unwrap();
+        assert!(matches!(answer, Ok(Once::NotSent(error)) if error.kind == ErrorKind::Network));
+        assert_eq!(asked.load(Ordering::Relaxed), usize::from(via_proxy));
+    }
 }
 
 #[test]

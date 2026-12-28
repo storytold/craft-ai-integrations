@@ -431,6 +431,44 @@ fn leaving_names_only_the_pictures_with_work_left() {
 }
 
 #[test]
+fn leaving_keeps_the_open_question_about_an_unsure_picture() {
+    let mut unsure = sample::job(1);
+    unsure.state = JobState::Unsure;
+    let question = "A picture may have been made, and the question is still open.";
+    assert_eq!(
+        words::leaving_text(std::slice::from_ref(&unsure), "An app").as_deref(),
+        Some(question)
+    );
+    let text = words::leaving_text(&[unsure, sample::job(2)], "An app").unwrap();
+    assert!(text.starts_with("1 picture is not finished"));
+    assert!(text.ends_with(question));
+}
+
+#[test]
+fn a_ready_picture_with_privacy_pending_warns_and_keeps_its_file_buttons() {
+    let mut harness = show(with_job(|job| {
+        job.state = JobState::Ready {
+            file: PathBuf::from("a.png"),
+        };
+        job.private = Privacy::NotYet;
+    }));
+    let warning = harness.get_by_label(words::PRIVACY_PENDING);
+    assert_eq!(
+        warning.accesskit_node().live(),
+        egui::accesskit::Live::Polite
+    );
+    let id = sample::job(1).id;
+    assert_eq!(
+        press(&mut harness, words::PLACE),
+        [PictureAction::Place(id.clone())]
+    );
+    assert_eq!(
+        press(&mut harness, words::SHOW_IN_FOLDER),
+        [PictureAction::ShowInFolder(id)]
+    );
+}
+
+#[test]
 fn unavailable_shape_or_size_stays_visible_without_a_price() {
     for (remove_shape, choice, replacement) in
         [(true, words::SHAPE, "3:2"), (false, words::SIZE, "2K")]

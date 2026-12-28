@@ -68,6 +68,8 @@ fn row(
     let exposed = made && job.private == Privacy::Failed;
     if exposed {
         ui.label(words::NOT_PRIVATE);
+    } else if matches!(job.state, JobState::Ready { .. }) && job.private == Privacy::NotYet {
+        status(ui.label(words::PRIVACY_PENDING));
     }
     if confirms(state, job, Confirm::StopWaiting) {
         ui.label(words::STOP_WHY);

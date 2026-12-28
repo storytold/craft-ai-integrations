@@ -87,8 +87,10 @@ struct Memory {
 /// A record that could not be written.
 struct Newer {
     record: Record,
-    /// What the file had when it was last read for a change. `None` when it had no usable record.
-    from: Option<Record>,
+    /// The record before the pending changes.
+    from: Record,
+    /// Whether `from` is what the file had.
+    from_disk: bool,
 }
 
 /// A record and whether it is newer than its file.

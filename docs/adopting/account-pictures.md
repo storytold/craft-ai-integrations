@@ -121,12 +121,31 @@ panel does both, and it ignores a press until the price has been shown for half 
 (`consent_prompt_with_terms`) shows. The prompt has no price, so show `account_text::price_text` above
 it. Skip the prompt while `Records::is_allowed` is true.
 
+Set `press.pending` when the person presses Generate and `press.needs_prompt` when the press needs
+consent. While the prompt is open, put the result from `consent_prompt_with_terms` into
+`press.choice` each frame. Its type is `Option<craft_ai_egui::TimedConsentChoice>`.
+
 <!-- snippet: account_press -->
 ```rust
 use craft_ai_artcraft::account::generate::Submitted;
 use std::time::SystemTime;
 
-// `chosen` is the answer to the consent prompt, or `None` when no prompt was needed.
+if !press.pending {
+    return Ok(());
+}
+let chosen = if press.needs_prompt {
+    match press.choice.take() {
+        Some(TimedConsentChoice::Allow(term)) => Some(term),
+        Some(TimedConsentChoice::Deny) => {
+            press.pending = false;
+            return Ok(());
+        }
+        None => return Ok(()), // Keep the press pending.
+    }
+} else {
+    None
+};
+press.pending = false;
 let once = match chosen {
     Some(term) if term.remembers() => {
         records.allow(term, SystemTime::now(), actor)?;
@@ -134,6 +153,7 @@ let once = match chosen {
     }
     other => other,
 };
+// A term of `None` uses the saved agreement.
 let approval = quote.approve(description, once, actor)?;
 match generator.submit(approval, cancel)? {
     Submitted::Started(job) => {
@@ -193,7 +213,8 @@ picture. Apps that use a timer can call `Generator::advance` for each job.
 - ArtCraft can show a new picture to other people until it is marked private. `follow` marks it as soon
   as it is finished. `account_text::leaving_text` has the sentence for a person who quits or signs out
   before that.
-- `Records::erase` deletes the descriptions and the picture list of one account from this computer.
+- `Records::erase` deletes this account's descriptions and picture list from this computer. It can
+  leave records behind and returns the number left. Tell the person when that number is greater than zero.
 
 ## The panel
 
@@ -210,6 +231,9 @@ list of pictures. It sends nothing. The app keeps a `PictureDraft` and a `Pictur
 | `DownloadAgain`, `MakePrivate` | `Generator::download_again`, `Generator::make_private` |
 | `StopWaiting`, `Remove` | `Records::stop_waiting`, `Records::remove` |
 | `FindCandidates`, `Adopt`, `AllowNewTry` | `Generator::candidates`, `Generator::adopt`, `Records::allow_new_try` |
+
+After `Generator::adopt` succeeds, follow the returned job with `Generator::follow`, as after
+`Submitted::Started`.
 
 The app drops any price reply whose settings no longer match the draft before updating `PictureView::price`.
 

@@ -72,6 +72,94 @@ fn a_record_that_is_too_large_to_be_read_again_is_not_written() {
 }
 
 #[test]
+fn unsaved_row_actions_keep_new_details_for_the_same_job_and_stage() {
+    for (remove, on_disk) in [(false, true), (true, true), (true, false)] {
+        let folder = tempfile::tempdir().unwrap();
+        let trouble = Arc::new(Trouble::default());
+        let fs: FileSystem = Arc::new(Disk(Arc::clone(&trouble)));
+        let records = Records::open_on(&folders(folder.path()), &mira(), Some(fs)).unwrap();
+        let disk = &records.disk;
+        assert!(disk.lock_sending().is_ok());
+        let id = JobId::parse(&"a".repeat(32)).unwrap();
+        let original = Record {
+            id: id.clone(),
+            account: "user_1".to_owned(),
+            pressed_at: 0,
+            clock_ahead: None,
+            settings: Settings {
+                model: ModelId::new("nano_banana_3"),
+                shape: Shape::Square,
+                size: Size::OneK,
+            },
+            model_name: "Example model".to_owned(),
+            description: "A red fox".to_owned(),
+            price: 5,
+            balance: 10,
+            stage: Stage::Saved,
+            job: Some("job_1".to_owned()),
+            media: Some("m_1".to_owned()),
+            file: Some(PathBuf::from("old.png")),
+            failure: None,
+            save_problem: None,
+            private: Privacy::Failed,
+            missing_since: None,
+            waiting: true,
+            removed: false,
+        };
+        if on_disk {
+            disk.create(&original).unwrap();
+        } else {
+            disk.keep(original.clone());
+        }
+        trouble.full.store(true, Ordering::SeqCst);
+        if remove {
+            assert_eq!(records.remove(&id).unwrap_err().kind, ErrorKind::Storage);
+            assert!(
+                disk.change(&id, |record| {
+                    record.save_problem = Some(SaveProblem::Disk);
+                    Ok(())
+                })
+                .unwrap()
+                .unsaved
+            );
+        } else {
+            assert_eq!(
+                records.stop_waiting(&id).unwrap_err().kind,
+                ErrorKind::Storage
+            );
+        }
+        let theirs = Record {
+            file: Some(PathBuf::from("new.png")),
+            save_problem: Some(SaveProblem::Download),
+            private: Privacy::Private,
+            missing_since: Some(10),
+            ..original
+        };
+        trouble.full.store(false, Ordering::SeqCst);
+        if on_disk {
+            fs::write(files(folder.path(), "json").remove(0), theirs.to_json()).unwrap();
+        } else {
+            disk.create(&theirs).unwrap();
+        }
+        disk.write_newer();
+
+        let file = files(folder.path(), "json").remove(0);
+        let saved = Record::from_json(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!(saved.removed, remove);
+        assert_eq!(saved.waiting, remove);
+        assert_eq!(saved.file, theirs.file);
+        assert_eq!(saved.private, theirs.private);
+        assert_eq!(saved.missing_since, theirs.missing_since);
+        let problem = if remove {
+            SaveProblem::Disk
+        } else {
+            SaveProblem::Download
+        };
+        assert_eq!(saved.save_problem, Some(problem));
+    }
+}
+
+#[test]
 fn a_failed_job_that_goes_on_is_newer_than_its_file() {
     fn set(stage: Stage) -> impl FnOnce(&mut Record) -> Result<(), Error> {
         move |record| {

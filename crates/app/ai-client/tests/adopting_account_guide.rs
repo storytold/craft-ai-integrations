@@ -68,20 +68,46 @@ fn price(generator: &Generator, settings: &Settings, cancel: &CancelToken) -> Te
     Ok(())
 }
 
+enum TimedConsentChoice {
+    Allow(ConsentTerm),
+    Deny,
+}
+
+struct Press {
+    pending: bool,
+    needs_prompt: bool,
+    choice: Option<TimedConsentChoice>,
+}
+
 fn press(
     generator: &Generator,
     records: &Records,
     quote: &Quote,
     description: &str,
     actor: Actor,
-    chosen: Option<ConsentTerm>,
+    press: &mut Press,
     cancel: &CancelToken,
 ) -> TestResult {
     // snippet: account_press
     use craft_ai_artcraft::account::generate::Submitted;
     use std::time::SystemTime;
 
-    // `chosen` is the answer to the consent prompt, or `None` when no prompt was needed.
+    if !press.pending {
+        return Ok(());
+    }
+    let chosen = if press.needs_prompt {
+        match press.choice.take() {
+            Some(TimedConsentChoice::Allow(term)) => Some(term),
+            Some(TimedConsentChoice::Deny) => {
+                press.pending = false;
+                return Ok(());
+            }
+            None => return Ok(()), // Keep the press pending.
+        }
+    } else {
+        None
+    };
+    press.pending = false;
     let once = match chosen {
         Some(term) if term.remembers() => {
             records.allow(term, SystemTime::now(), actor)?;
@@ -89,6 +115,7 @@ fn press(
         }
         other => other,
     };
+    // A term of `None` uses the saved agreement.
     let approval = quote.approve(description, once, actor)?;
     match generator.submit(approval, cancel)? {
         Submitted::Started(job) => {
