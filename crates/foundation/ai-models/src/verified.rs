@@ -36,10 +36,14 @@ const MAX_ENTRIES: usize = 2_000;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Entry {
     size: u64,
-    /// Microseconds since 1970, below zero for a file from before.
-    modified: i64,
+    modified: Time,
     sha256: String,
 }
+
+/// Whole seconds since 1970, below zero for a time from before, and the nanoseconds after that second.
+/// Not one number of nanoseconds: 1601, where the time of Windows starts, does not fit an `i64`. And
+/// nothing coarser: two changes close together would look like none.
+type Time = (i64, u32);
 
 type Entries = BTreeMap<String, Entry>;
 
@@ -113,7 +117,7 @@ impl Verified {
     }
 
     /// `file` is resolved already, as in [`key`].
-    fn record_at(&mut self, file: &Path, (size, modified): (u64, i64), sha256: &str) {
+    fn record_at(&mut self, file: &Path, (size, modified): (u64, Time), sha256: &str) {
         let Some(key) = key(file) else {
             return;
         };
@@ -155,11 +159,17 @@ fn key(file: &Path) -> Option<String> {
 
 /// Size and time of change. A time from before 1970 counts too: some programs that unpack or copy
 /// files leave one, and without a stamp the file is never the model.
-fn stamp(meta: &std::fs::Metadata) -> Option<(u64, i64)> {
-    let micros = |d: Duration| i64::try_from(d.as_micros()).ok();
+fn stamp(meta: &std::fs::Metadata) -> Option<(u64, Time)> {
+    let seconds = |d: Duration| i64::try_from(d.as_secs()).ok();
     let modified = match meta.modified().ok()?.duration_since(UNIX_EPOCH) {
-        Ok(after) => micros(after)?,
-        Err(before) => -micros(before.duration())?,
+        Ok(after) => (seconds(after)?, after.subsec_nanos()),
+        Err(before) => {
+            let before = before.duration();
+            match before.subsec_nanos() {
+                0 => (-seconds(before)?, 0),
+                nanos => (-seconds(before)? - 1, 1_000_000_000 - nanos),
+            }
+        }
     };
     Some((meta.len(), modified))
 }

@@ -74,6 +74,12 @@ fn unlink_dir(link: &Path) -> std::io::Result<()> {
     return std::fs::remove_dir(link);
 }
 
+/// Sets the time of change of the file at `path`.
+fn set_time(path: &Path, time: std::time::SystemTime) {
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(time).unwrap();
+}
+
 fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -186,6 +192,8 @@ fn the_suite_folder_counts_without_being_listed() {
 fn a_file_is_read_once_for_all_apps() {
     let pc = Computer::new();
     let there = pc.write("models/m/a.onnx", b"weights");
+    let time = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    set_time(&there, time);
     let sha = sha256(b"weights");
     let file = wanted("a.onnx", b"weights", &sha);
     let quick = |store: &ModelStore| store.find_file(&file, &mut Check::Known).unwrap();
@@ -196,10 +204,8 @@ fn a_file_is_read_once_for_all_apps() {
     assert_eq!(find(&pc.app(), &file).1, 0, "the second app reads nothing");
 
     std::fs::write(&there, b"WEIGHTS").unwrap();
-    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
-    let changed = std::fs::File::options().write(true).open(&there).unwrap();
-    changed.set_modified(later).unwrap();
-    drop(changed);
+    // The smallest step that Windows can tell.
+    set_time(&there, time + Duration::from_nanos(100));
     assert_eq!(quick(&pc.app()), None, "a changed file is not the model");
     assert_eq!(find(&pc.app(), &file).0, None);
 }
@@ -210,10 +216,7 @@ fn a_file_is_read_once_for_all_apps() {
 fn a_file_from_before_1970_is_found_and_read_once() {
     let pc = Computer::new();
     let there = pc.write("models/m/a.onnx", b"weights");
-    let old = std::time::UNIX_EPOCH - Duration::from_secs(24 * 60 * 60);
-    let file = std::fs::File::options().write(true).open(&there).unwrap();
-    file.set_modified(old).unwrap();
-    drop(file);
+    set_time(&there, std::time::UNIX_EPOCH - Duration::from_millis(1_500));
     let sha = sha256(b"weights");
     let file = wanted("a.onnx", b"weights", &sha);
     same(find(&pc.app(), &file).0, &there);
@@ -227,11 +230,7 @@ fn a_link_changed_during_the_reading_vouches_for_no_file() {
     let pc = Computer::new();
     let time = std::time::SystemTime::now();
     for (path, bytes) in [("old/a.onnx", b"weights"), ("new/a.onnx", b"WEIGHTS")] {
-        let file = std::fs::File::options()
-            .write(true)
-            .open(pc.write(path, bytes))
-            .unwrap();
-        file.set_modified(time).unwrap();
+        set_time(&pc.write(path, bytes), time);
     }
     std::fs::create_dir(pc.suite()).unwrap();
     let link = pc.suite().join("link");
