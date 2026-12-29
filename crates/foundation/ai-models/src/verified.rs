@@ -8,12 +8,17 @@
 //! A path is resolved once, and the entry's name, its size and time, and the bytes all come from that
 //! file. Resolved again for each of them, a link that changes meanwhile gives one file the SHA-256 of
 //! another.
+//!
+//! shortcut: size and time stand for the file, as in the index of Git. A program that may write in a
+//! model folder, and gives a file of the same size the same time, is not noticed. Such a program can
+//! also change a file between the check and the loading, with or without this list. Add the file
+//! system's own number for the file once the standard library gives one on Windows.
 
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use craft_ai_native::owner_only;
 use craft_ai_native::shared::SharedStore;
@@ -31,8 +36,8 @@ const MAX_ENTRIES: usize = 2_000;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Entry {
     size: u64,
-    /// Nanoseconds since 1970.
-    modified: u64,
+    /// Microseconds since 1970, below zero for a file from before.
+    modified: i64,
     sha256: String,
 }
 
@@ -108,7 +113,7 @@ impl Verified {
     }
 
     /// `file` is resolved already, as in [`key`].
-    fn record_at(&mut self, file: &Path, (size, modified): (u64, u64), sha256: &str) {
+    fn record_at(&mut self, file: &Path, (size, modified): (u64, i64), sha256: &str) {
         let Some(key) = key(file) else {
             return;
         };
@@ -148,8 +153,13 @@ fn key(file: &Path) -> Option<String> {
     Some(key_of_resolved(file)).filter(|key| !key.contains(char::REPLACEMENT_CHARACTER))
 }
 
-/// Size and time of change.
-fn stamp(meta: &std::fs::Metadata) -> Option<(u64, u64)> {
-    let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-    Some((meta.len(), u64::try_from(modified.as_nanos()).ok()?))
+/// Size and time of change. A time from before 1970 counts too: some programs that unpack or copy
+/// files leave one, and without a stamp the file is never the model.
+fn stamp(meta: &std::fs::Metadata) -> Option<(u64, i64)> {
+    let micros = |d: Duration| i64::try_from(d.as_micros()).ok();
+    let modified = match meta.modified().ok()?.duration_since(UNIX_EPOCH) {
+        Ok(after) => micros(after)?,
+        Err(before) => -micros(before.duration())?,
+    };
+    Some((meta.len(), modified))
 }

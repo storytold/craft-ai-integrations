@@ -62,7 +62,7 @@ EN = [
     ('download-cancel-in-a-stall-is-a-failure', DOWNLOAD, 'if cancel.load(Ordering::Relaxed) && !matches!(outcome, Ok(Attempt::Done)) {', 'if false {', E, 'download', 'source_is_silent'),
     ('store-other-name-not-found', 'crates/foundation/ai-models/src/find.rs', '        for (path, _) in candidates {', '        for (path, _) in candidates.into_iter().filter(|(p, _)| has_name(p, wanted.filename)) {', M, 'it', 'named_differently'),
     ('store-changed-file-still-trusted', 'crates/foundation/ai-models/src/verified.rs', '(entry.size == size && entry.modified == modified)', '(entry.size == size && modified > 0)', M, 'it', 'read_once_for_all_apps'),
-    ('store-set-unchecked', 'crates/foundation/ai-models/src/find.rs', '.all(|file| is_model(verified, &folder.join(file.filename), file, check))', '.all(|file| is_model(verified, &folder.join(file.filename), file, check) || true)', M, 'it', 'several_files_must_be'),
+    ('store-set-unchecked', 'crates/foundation/ai-models/src/find.rs', '        if !is_model(verified, &folder.join(file.filename), file, check)? {', '        if !is_model(verified, &folder.join(file.filename), file, check)? && false {', M, 'it', 'several_files_must_be'),
     ('store-second-look-skipped', 'crates/foundation/ai-models/src/obtain.rs', '        if let Some(path) = find().map_err(ObtainError::Store)? {\n            return Ok(Ok(path));', '        if let Some(path) = find().map_err(ObtainError::Store)?.filter(|_| false) {\n            return Ok(Ok(path));', M, 'it', 'download_it_once'),
     ('store-unlisted-suite-folder-ignored', STORE, '.chain(self.suite.clone())', '.chain(self.suite.clone().filter(|_| false))', M, 'it', 'without_being_listed'),
     ('store-unfinished-download-found', 'crates/foundation/ai-models/src/find.rs', 'path.extension().is_none_or(|e| e != "part")', 'path.extension().is_none_or(|e| e != "part") || true', M, 'it', 'not_in_place_yet'),
@@ -72,6 +72,7 @@ EN = [
     ('store-step-up-counts-as-shared', STORE, '(plain && path.starts_with(folder))', '((plain || true) && path.starts_with(folder))', M, 'it', 'shortest_way'),
     ('store-another-programs-folder-chosen', STORE, 'if is_another_programs(folders, &place) {', 'if is_another_programs(folders, &place) && false {', M, 'it', 'another_programs_folder'),
     ('store-another-programs-folder-shown', STORE, '!is_another_programs(&folders, &same_place_key(path))', '!is_another_programs(&folders, &same_place_key(path)) || true', M, 'it', 'another_programs_folder'),
+    ('store-cancel-of-a-reading-goes-on', 'crates/foundation/ai-models/src/find.rs', '    go_on(check)?;\n    Ok(answer)', '    Ok(answer)', M, 'it', 'cancel_is_not_the_same'),
     ('store-cancel-is-not-found', 'crates/foundation/ai-models/src/find.rs', 'Check::Hash { cancel, .. } if cancel.load(Ordering::Relaxed)', 'Check::Hash { cancel, .. } if cancel.load(Ordering::Relaxed) && false', M, 'it', 'cancel_is_not_the_same'),
     # SKIPPED where the machine allows no directory links: the test says so.
     ('store-link-changed-during-reading-trusted', 'crates/foundation/ai-models/src/verified.rs', 'resolved(path) != file || ', '', M, 'it', 'changed_during_the_reading'),

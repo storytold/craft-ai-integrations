@@ -204,6 +204,22 @@ fn a_file_is_read_once_for_all_apps() {
     assert_eq!(find(&pc.app(), &file).0, None);
 }
 
+/// Some programs leave a time from before 1970 on a file. It is the model all the same, and is read
+/// once.
+#[test]
+fn a_file_from_before_1970_is_found_and_read_once() {
+    let pc = Computer::new();
+    let there = pc.write("models/m/a.onnx", b"weights");
+    let old = std::time::UNIX_EPOCH - Duration::from_secs(24 * 60 * 60);
+    let file = std::fs::File::options().write(true).open(&there).unwrap();
+    file.set_modified(old).unwrap();
+    drop(file);
+    let sha = sha256(b"weights");
+    let file = wanted("a.onnx", b"weights", &sha);
+    same(find(&pc.app(), &file).0, &there);
+    assert_eq!(find(&pc.app(), &file).1, 0, "the second app reads nothing");
+}
+
 /// A link that leads to another file while the first one is read: the second file, of the same size
 /// and time, does not get the first one's SHA-256.
 #[test]
@@ -304,21 +320,31 @@ fn cancel_is_not_the_same_as_not_found() {
     let pc = Computer::new();
     let sha = sha256(b"weights");
     let file = wanted("a.onnx", b"weights", &sha);
-    let cancelled = || {
-        let cancel = AtomicBool::new(true);
+    let ask = |cancelled: bool| {
+        let cancel = AtomicBool::new(cancelled);
         let mut progress = |_, _| {};
         let mut check = Check::Hash {
             cancel: &cancel,
             progress: &mut progress,
         };
-        let one = pc.app().find_file(&file, &mut check);
         let set = pc.app().find_set(&[file], &mut check);
-        [one, set].map(|answer| answer.unwrap_err().kind)
+        [set, pc.app().find_file(&file, &mut check)].map(|answer| answer.map_err(|e| e.kind))
     };
-    let expected = [(); 2].map(|()| craft_ai_core::ErrorKind::Cancelled);
-    assert_eq!(cancelled(), expected, "nothing there");
-    pc.write("models/m/a.onnx", b"weights");
-    assert_eq!(cancelled(), expected, "a file to read");
+    let stopped = Err(craft_ai_core::ErrorKind::Cancelled);
+    assert_eq!(ask(true), [stopped.clone(), stopped.clone()], "no file");
+    let first = pc.write("models/a/a.onnx", b"weights");
+    assert_eq!(ask(true), [stopped.clone(), stopped.clone()], "one to read");
+
+    // A copy that was checked before does not turn a cancelled reading into an answer.
+    std::fs::remove_file(&first).unwrap();
+    pc.write("models/b/a.onnx", b"weights");
+    assert!(
+        ask(false)
+            .iter()
+            .all(|answer| matches!(answer, Ok(Some(_))))
+    );
+    pc.write("models/a/a.onnx", b"weights");
+    assert_eq!(ask(true)[0], stopped, "one to read before a checked one");
 }
 
 /// Every app gets the same folder, and it is in the list the launcher shows.
