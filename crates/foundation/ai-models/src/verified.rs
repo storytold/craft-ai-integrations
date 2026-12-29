@@ -4,6 +4,10 @@
 //! change and its SHA-256. An entry counts only while size and time are the same. The file saves
 //! work and decides nothing else: without it, or with a damaged one, files are read again. Two apps
 //! that write at once can lose an entry, which costs one more read.
+//!
+//! A path is resolved once, and the entry's name, its size and time, and the bytes all come from that
+//! file. Resolved again for each of them, a link that changes meanwhile gives one file the SHA-256 of
+//! another.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -16,7 +20,7 @@ use craft_ai_native::shared::SharedStore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::place::same_place_key;
+use crate::place::{key_of_resolved, resolved};
 
 const FILE: &str = "verified-models.json";
 /// A larger file is not ours, and is not read.
@@ -48,22 +52,25 @@ impl Verified {
 
     /// Whether the file has this SHA-256, or `None` when it was never checked or changed since.
     pub(crate) fn matches(&self, path: &Path, sha256: &str) -> Option<bool> {
-        let entry = self.entries.get(&key(path)?)?;
-        let (size, modified) = stamp(path)?;
+        let file = resolved(path);
+        let entry = self.entries.get(&key(&file)?)?;
+        let (size, modified) = stamp(&std::fs::metadata(&file).ok()?)?;
         (entry.size == size && entry.modified == modified)
             .then(|| entry.sha256.eq_ignore_ascii_case(sha256))
     }
 
-    /// Reads the file and remembers its SHA-256. `None` when it cannot be read, changed while it
-    /// was read, or `cancel` was set.
+    /// Reads the file and remembers its SHA-256. `None` when it cannot be read, when it changed or
+    /// `path` led to another file while it was read, or when `cancel` was set.
     pub(crate) fn hash(
         &mut self,
         path: &Path,
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(u64, u64),
     ) -> Option<String> {
-        let before = stamp(path)?;
-        let mut input = std::fs::File::open(path).ok()?;
+        let file = resolved(path);
+        let mut input = std::fs::File::open(&file).ok()?;
+        // Of the open file, not of its path: these are the bytes that are read.
+        let before = stamp(&input.metadata().ok()?)?;
         let mut hasher = Sha256::new();
         let mut buffer = vec![0u8; 1024 * 1024];
         let mut done = 0u64;
@@ -84,23 +91,25 @@ impl Verified {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
-        if stamp(path)? != before {
+        if resolved(path) != file || stamp(&std::fs::metadata(&file).ok()?)? != before {
             return None;
         }
         // With the stamp from before the reading: the file may be replaced from here on.
-        self.record_at(path, before, &sha256);
+        self.record_at(&file, before, &sha256);
         Some(sha256)
     }
 
     /// Adds the file to those on disk now, which another app may have written meanwhile.
     pub(crate) fn record(&mut self, path: &Path, sha256: &str) {
-        if let Some(stamp) = stamp(path) {
-            self.record_at(path, stamp, sha256);
+        let file = resolved(path);
+        if let Some(stamp) = std::fs::metadata(&file).ok().as_ref().and_then(stamp) {
+            self.record_at(&file, stamp, sha256);
         }
     }
 
-    fn record_at(&mut self, path: &Path, (size, modified): (u64, u64), sha256: &str) {
-        let Some(key) = key(path) else {
+    /// `file` is resolved already, as in [`key`].
+    fn record_at(&mut self, file: &Path, (size, modified): (u64, u64), sha256: &str) {
+        let Some(key) = key(file) else {
             return;
         };
         let sha256 = sha256.to_ascii_lowercase();
@@ -133,15 +142,14 @@ fn read(file: &Path) -> Entries {
         .unwrap_or_default()
 }
 
-/// The file's name in the list. `None` when its path is not valid text: two such paths can look the
-/// same as text, so those files are read each time.
-fn key(path: &Path) -> Option<String> {
-    Some(same_place_key(path)).filter(|key| !key.contains(char::REPLACEMENT_CHARACTER))
+/// The name in the list of a file whose path is [`resolved`] already. `None` when that path is not
+/// valid text: two such paths can look the same as text, so those files are read each time.
+fn key(file: &Path) -> Option<String> {
+    Some(key_of_resolved(file)).filter(|key| !key.contains(char::REPLACEMENT_CHARACTER))
 }
 
 /// Size and time of change.
-fn stamp(path: &Path) -> Option<(u64, u64)> {
-    let meta = std::fs::metadata(path).ok()?;
+fn stamp(meta: &std::fs::Metadata) -> Option<(u64, u64)> {
     let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     Some((meta.len(), u64::try_from(modified.as_nanos()).ok()?))
 }

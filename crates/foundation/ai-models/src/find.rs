@@ -56,11 +56,11 @@ impl ModelStore {
             return Ok(Some(path.clone()));
         }
         for (path, _) in candidates {
-            if is_model(&mut verified, &path, wanted, check)? {
+            if is_model(&mut verified, &path, wanted, check) {
                 return Ok(Some(path));
             }
         }
-        Ok(None)
+        not_found(check)
     }
 
     /// A folder that holds every file of a model under its own name, for a loader that is given a
@@ -79,18 +79,27 @@ impl ModelStore {
                 let Some(folder) = path.parent().filter(|_| has_name(&path, first.filename)) else {
                     continue;
                 };
-                if holds_all(&mut verified, folder, wanted, check)? {
+                if holds_all(&mut verified, folder, wanted, check) {
                     return Ok(Some(folder.to_owned()));
                 }
             }
         }
-        Ok(None)
+        not_found(check)
     }
 
     /// Records that the file at `path` has this SHA-256, so no app has to read it again. For a file
     /// the caller has just downloaded and checked itself. It is forgotten when the file changes.
     pub fn remember(&self, path: &Path, sha256: &str) {
         Verified::load(self.shared()).record(path, sha256);
+    }
+}
+
+/// The answer of a search that found nothing. The one place that asks about cancel, so that it also
+/// counts when there was no file to read: "not there" makes an app choose a folder and download.
+fn not_found(check: &Check<'_>) -> Result<Option<PathBuf>, AiError> {
+    match check {
+        Check::Hash { cancel, .. } if cancel.load(Ordering::Relaxed) => Err(AiError::cancelled()),
+        _ => Ok(None),
     }
 }
 
@@ -105,40 +114,32 @@ fn holds_all(
     folder: &Path,
     wanted: &[Wanted<'_>],
     check: &mut Check<'_>,
-) -> Result<bool, AiError> {
+) -> bool {
     let there = |w: &Wanted<'_>| {
         std::fs::metadata(folder.join(w.filename)).is_ok_and(|m| m.is_file() && m.len() == w.size)
     };
-    if !wanted.iter().all(there) {
-        return Ok(false);
-    }
-    for file in wanted {
-        if !is_model(verified, &folder.join(file.filename), file, check)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    wanted.iter().all(there)
+        && wanted
+            .iter()
+            .all(|file| is_model(verified, &folder.join(file.filename), file, check))
 }
 
-/// Whether the file at `path` has `wanted`'s bytes. One that cannot be read does not. Cancel is an
-/// error.
+/// Whether the file at `path` has `wanted`'s bytes. One that cannot be read does not, nor one whose
+/// reading was cancelled: [`not_found`] tells the two apart.
 fn is_model(
     verified: &mut Verified,
     path: &Path,
     wanted: &Wanted<'_>,
     check: &mut Check<'_>,
-) -> Result<bool, AiError> {
+) -> bool {
     if let Some(answer) = verified.matches(path, wanted.sha256) {
-        return Ok(answer);
+        return answer;
     }
-    let (cancel, progress) = match check {
-        Check::Known => return Ok(false),
-        Check::Named => return Ok(has_name(path, wanted.filename)),
-        Check::Hash { cancel, progress } => (cancel, progress),
-    };
-    let answer = verified.hash(path, cancel, progress);
-    if cancel.load(Ordering::Relaxed) {
-        return Err(AiError::cancelled());
+    match check {
+        Check::Known => false,
+        Check::Named => has_name(path, wanted.filename),
+        Check::Hash { cancel, progress } => verified
+            .hash(path, cancel, progress)
+            .is_some_and(|sha256| sha256.eq_ignore_ascii_case(wanted.sha256)),
     }
-    Ok(answer.is_some_and(|sha256| sha256.eq_ignore_ascii_case(wanted.sha256)))
 }

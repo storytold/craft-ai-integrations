@@ -1,6 +1,6 @@
 //! Comparing folders by where they are, not by how their path is written.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Two spellings of one place compare equal: resolved when the folder exists. Case is ignored only
 /// where the file system ignores it (Windows, macOS); on Linux `/Models` and `/models` are two
@@ -10,7 +10,16 @@ use std::path::Path;
 /// does not, so of two folders there that differ only in case one is not looked in. Ask the file
 /// system once a person has such folders.
 pub fn same_place_key(path: &Path) -> String {
-    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    key_of_resolved(&resolved(path))
+}
+
+/// Where `path` leads now, through every link. The path as it is written when nothing is there.
+pub(crate) fn resolved(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+}
+
+/// [`same_place_key`] of a path that is [`resolved`] already. Follows no link again.
+pub(crate) fn key_of_resolved(resolved: &Path) -> String {
     let text = resolved.to_string_lossy();
     // Windows resolves a folder that exists to the `\\?\C:\...` form and one that does not to the
     // plain form; drop the prefix so the two spellings still meet.

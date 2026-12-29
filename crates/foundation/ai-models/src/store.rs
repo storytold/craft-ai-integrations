@@ -80,10 +80,15 @@ impl ModelStore {
     }
 
     /// The folder [`download_folder`](Self::download_folder) would give, for showing it before the
-    /// person agrees to a download. Makes and chooses nothing. `None` when there is no place.
+    /// person agrees to a download. Makes and chooses nothing. `None` when there is no place, also
+    /// when the suite's own folder is in the list as another program's.
     pub fn planned_folder(&self) -> Result<Option<PathBuf>, AiError> {
-        let chosen = self.chosen_folder()?.map(|f| PathBuf::from(f.path));
-        Ok(chosen.or_else(|| self.suite.clone()))
+        let folders = self.shared.load()?.model_folders;
+        if let Some(chosen) = folders.iter().find(|f| is_download_folder(f)) {
+            return Ok(Some(PathBuf::from(&chosen.path)));
+        }
+        let suite = self.suite.clone();
+        Ok(suite.filter(|path| !is_another_programs(&folders, &same_place_key(path))))
     }
 
     /// [`download_folder`](Self::download_folder) as it is in the shared list.
@@ -131,9 +136,8 @@ impl ModelStore {
             if let Some(folder) = folders.iter().find(|f| is_download_folder(f)) {
                 return Ok(folder.clone());
             }
-            let here = |f: &ModelFolder| same_place_key(Path::new(&f.path)) == place;
-            let own = |f: &ModelFolder| f.origin == FolderOrigin::Chosen && here(f);
-            if folders.iter().any(|f| here(f) && !own(f)) {
+            // Again under the lock, although `planned_folder` asks it too: the list may have changed.
+            if is_another_programs(folders, &place) {
                 return Err(AiError::invalid(
                     "that folder belongs to another program; choose a model folder",
                 ));
@@ -141,7 +145,7 @@ impl ModelStore {
             for folder in folders.iter_mut() {
                 folder.default = false;
             }
-            if let Some(folder) = folders.iter_mut().find(|f| own(f)) {
+            if let Some(folder) = folders.iter_mut().find(|f| is_at(f, &place)) {
                 folder.default = true;
                 return Ok(folder.clone());
             }
@@ -162,6 +166,17 @@ impl ModelStore {
 /// Whether downloads go to `folder`: chosen by the person or an app, and marked as the default.
 fn is_download_folder(folder: &ModelFolder) -> bool {
     folder.origin == FolderOrigin::Chosen && folder.default
+}
+
+/// Whether `folder` is the place with this [`same_place_key`].
+fn is_at(folder: &ModelFolder, place: &str) -> bool {
+    same_place_key(Path::new(&folder.path)) == place
+}
+
+/// Whether that place is in the list as another program's. Nothing is downloaded there.
+fn is_another_programs(folders: &[ModelFolder], place: &str) -> bool {
+    let others = |f: &&ModelFolder| f.origin != FolderOrigin::Chosen;
+    folders.iter().filter(others).any(|f| is_at(f, place))
 }
 
 /// [`SUITE_ID`], or with a number behind it when a folder has that id already.

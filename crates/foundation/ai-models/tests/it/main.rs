@@ -66,6 +66,14 @@ fn link_dir(target: &Path, link: &Path) -> std::io::Result<()> {
     return std::os::windows::fs::symlink_dir(target, link);
 }
 
+/// Removes a directory link, not what it points to.
+fn unlink_dir(link: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    return std::fs::remove_file(link);
+    #[cfg(windows)]
+    return std::fs::remove_dir(link);
+}
+
 fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -135,23 +143,28 @@ fn a_download_not_in_place_yet_is_not_found() {
 #[test]
 fn a_linked_folder_is_searched_by_its_shortest_way_and_its_files_are_shared() {
     let pc = Computer::new();
-    pc.write("outside/sub/a.onnx", b"weights");
-    let outside = pc.dir.path().join("outside");
-    // The long ways are first and last by name, so one of them is met first in either order.
-    for long in ["a", "z"] {
-        let deep = pc.suite().join(long).join("m/1/2/3");
+    let models: [(&str, &[u8]); 2] = [("one", b"weights"), ("two", b"other weights")];
+    // Each folder has the short way to one model and the long way to the other. A search that goes
+    // down before it goes across loses the other model of the folder it enters first, whichever
+    // that is: the order of a folder's entries is not ours to choose.
+    for (here, there) in [("one", "two"), ("two", "one")] {
+        let deep = pc.suite().join(here).join("m/1/2/3");
         std::fs::create_dir_all(&deep).unwrap();
-        if link_dir(&outside, &deep.join("link")).is_err() {
+        let outside = |name: &str| pc.dir.path().join("outside").join(name);
+        if link_dir(&outside(there), &deep.join("link")).is_err() {
             eprintln!("skipped: this machine does not allow directory links");
             return;
         }
+        link_dir(&outside(here), &pc.suite().join(here).join("near")).unwrap();
     }
-    link_dir(&outside, &pc.suite().join("near")).unwrap();
-    let sha = sha256(b"weights");
-    let found = find(&pc.app(), &wanted("a.onnx", b"weights", &sha)).0;
-    let found = found.expect("the model is found");
-    assert!(pc.app().holds(&found).unwrap());
-    let up = pc.suite().join("..").join("outside/sub/a.onnx");
+    for (name, bytes) in models {
+        pc.write(&format!("outside/{name}/sub/a.onnx"), bytes);
+        let sha = sha256(bytes);
+        let found = find(&pc.app(), &wanted("a.onnx", bytes, &sha)).0;
+        let found = found.unwrap_or_else(|| panic!("model {name} is found"));
+        assert!(pc.app().holds(&found).unwrap());
+    }
+    let up = pc.suite().join("..").join("outside/one/sub/a.onnx");
     assert!(!pc.app().holds(&up).unwrap(), "a step up leaves the folder");
 }
 
@@ -189,6 +202,42 @@ fn a_file_is_read_once_for_all_apps() {
     drop(changed);
     assert_eq!(quick(&pc.app()), None, "a changed file is not the model");
     assert_eq!(find(&pc.app(), &file).0, None);
+}
+
+/// A link that leads to another file while the first one is read: the second file, of the same size
+/// and time, does not get the first one's SHA-256.
+#[test]
+fn a_link_changed_during_the_reading_vouches_for_no_file() {
+    let pc = Computer::new();
+    let time = std::time::SystemTime::now();
+    for (path, bytes) in [("old/a.onnx", b"weights"), ("new/a.onnx", b"WEIGHTS")] {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(pc.write(path, bytes))
+            .unwrap();
+        file.set_modified(time).unwrap();
+    }
+    std::fs::create_dir(pc.suite()).unwrap();
+    let link = pc.suite().join("link");
+    if link_dir(&pc.dir.path().join("old"), &link).is_err() {
+        eprintln!("skipped: this machine does not allow directory links");
+        return;
+    }
+    let sha = sha256(b"weights");
+    let file = wanted("a.onnx", b"weights", &sha);
+    let found = pc.app().find_file(
+        &file,
+        &mut Check::Hash {
+            cancel: &AtomicBool::new(false),
+            progress: &mut |_, _| {
+                unlink_dir(&link).unwrap();
+                link_dir(&pc.dir.path().join("new"), &link).unwrap();
+            },
+        },
+    );
+    assert_eq!(found.unwrap(), None, "the path leads to other bytes now");
+    let known = pc.app().find_file(&file, &mut Check::Known).unwrap();
+    assert_eq!(known, None, "and nobody has checked those");
 }
 
 /// What a settings page asks: the name counts until somebody read the file, then only its bytes do.
@@ -248,23 +297,28 @@ fn a_model_of_several_files_must_be_in_one_folder() {
     same(set(&pc), folder.parent().unwrap());
 }
 
-/// Cancel ends the search with an error, so an app never takes it for "not there" and downloads.
+/// Cancel ends the search with an error, so an app never takes it for "not there" and downloads. Also
+/// when there is no file to read.
 #[test]
 fn cancel_is_not_the_same_as_not_found() {
     let pc = Computer::new();
-    pc.write("models/m/a.onnx", b"weights");
     let sha = sha256(b"weights");
-    let answer = pc.app().find_file(
-        &wanted("a.onnx", b"weights", &sha),
-        &mut Check::Hash {
-            cancel: &AtomicBool::new(true),
-            progress: &mut |_, _| {},
-        },
-    );
-    assert_eq!(
-        answer.unwrap_err().kind,
-        craft_ai_core::ErrorKind::Cancelled
-    );
+    let file = wanted("a.onnx", b"weights", &sha);
+    let cancelled = || {
+        let cancel = AtomicBool::new(true);
+        let mut progress = |_, _| {};
+        let mut check = Check::Hash {
+            cancel: &cancel,
+            progress: &mut progress,
+        };
+        let one = pc.app().find_file(&file, &mut check);
+        let set = pc.app().find_set(&[file], &mut check);
+        [one, set].map(|answer| answer.unwrap_err().kind)
+    };
+    let expected = [(); 2].map(|()| craft_ai_core::ErrorKind::Cancelled);
+    assert_eq!(cancelled(), expected, "nothing there");
+    pc.write("models/m/a.onnx", b"weights");
+    assert_eq!(cancelled(), expected, "a file to read");
 }
 
 /// Every app gets the same folder, and it is in the list the launcher shows.
@@ -305,6 +359,7 @@ fn only_a_chosen_folder_replaces_the_suite_folder() {
 fn another_programs_folder_never_becomes_the_download_folder() {
     let pc = Computer::new();
     pc.link("models", FolderOrigin::ComfyUi, false);
+    assert_eq!(pc.app().planned_folder().unwrap(), None, "nor is it shown");
     assert!(pc.app().download_folder().is_err());
     let listed = pc.shared().load().unwrap().model_folders;
     assert_eq!(listed.len(), 1);

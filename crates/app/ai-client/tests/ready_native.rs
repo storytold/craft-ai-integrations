@@ -169,7 +169,8 @@ fn a_file_that_cannot_be_read_is_not_deleted() {
     assert!(path.exists());
 }
 
-/// A copy in a folder the person linked is used where it is, whatever damaged copies there are.
+/// A copy in a folder the person linked is used where it is, whatever damaged copies there are. Also a
+/// model of several files, which the search by bytes alone does not look for.
 #[test]
 fn a_copy_in_a_linked_folder_is_used_in_place() {
     let (dir, desk, models) = world();
@@ -182,12 +183,19 @@ fn a_copy_in_a_linked_folder_is_used_in_place() {
         let copy = target(&root);
         std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
         std::fs::write(&copy, bytes).unwrap();
+        std::fs::write(copy.with_file_name("extra.json"), model()).unwrap();
         if root != models {
             desk.add(&root, None).unwrap();
         }
     }
-    let found = plainly(&desk, &route(&Server::dead_url())).unwrap();
-    assert_eq!(found, target(&good));
+    let one = route(&Server::dead_url());
+    let mut several = one.clone();
+    let mut extra = one.models[0].clone();
+    extra.filename = "extra.json".into();
+    several.models.push(extra);
+    for route in [one, several] {
+        assert_eq!(plainly(&desk, &route).unwrap(), target(&good));
+    }
 }
 
 /// A linked copy whose name differs in letter case is used under the name it has.
