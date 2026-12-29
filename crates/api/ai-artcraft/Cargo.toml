@@ -1,6 +1,6 @@
 [package]
 name = "craft-ai-artcraft"
-description = "ArtCraft Omni API-key image and video provider for Craft AI"
+description = "ArtCraft Omni for Craft AI: images and video with an API key, and pictures with a signed-in person's credits"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,18 +8,43 @@ rust-version.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# Pictures that a signed-in person pays for with credits (`account`). The craft-libs crates that it
+# uses need Rust 1.95.
+account = [
+    "dep:craft-ai-native",
+    "dep:craft-atomic",
+    "dep:craft-http-log",
+    "dep:getrandom",
+    "dep:sha2",
+    "dep:time",
+]
+# Made-up pictures and models for the tests of an app's own UI. For `[dev-dependencies]` only.
+account-samples = ["account"]
+
 [dependencies]
 craft-ai-core.workspace = true
 craft-ai-http.workspace = true
 craft-ai-media = { path = "../../foundation/ai-media", package = "craft-ai-media" }
+craft-ai-native = { path = "../../foundation/ai-native", package = "craft-ai-native", optional = true }
+craft-atomic = { workspace = true, optional = true }
+craft-http-log = { workspace = true, optional = true }
+getrandom = { version = "0.4", optional = true }
+sha2 = { version = "0.11", optional = true }
+time = { workspace = true, features = ["formatting", "local-offset", "parsing"], optional = true }
 url = "2"
 serde_json.workspace = true
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+# Turns the `account` feature on for every test of this crate.
+craft-ai-artcraft = { path = ".", features = ["account"] }
+craft-testkit.workspace = true
+log = { version = "0.4", features = ["std"] }
 serde_json.workspace = true
 png = "0.18"
+tempfile = "3"
 
 [lints]
 workspace = true
