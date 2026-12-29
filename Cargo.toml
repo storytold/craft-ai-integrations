@@ -13,6 +13,10 @@ repository = "https://github.com/storytold/craft-ai-integrations"
 craft-ai-agents = { path = "crates/app/ai-agents" }
 craft-ai-core = { path = "crates/foundation/ai-core" }
 craft-ai-http = { path = "crates/foundation/ai-http" }
+# Every craft-libs crate comes from this one commit of its `main`.
+craft-atomic = { git = "https://github.com/storytold/craft-libs.git", rev = "227b6c8c5476c8a078e4fe46dc289eed70ac99d6" }
+craft-http-log = { git = "https://github.com/storytold/craft-libs.git", rev = "227b6c8c5476c8a078e4fe46dc289eed70ac99d6" }
+craft-testkit = { git = "https://github.com/storytold/craft-libs.git", rev = "227b6c8c5476c8a078e4fe46dc289eed70ac99d6" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # All date/time conversion goes through time (no hand-rolled calendar code; CONTRIBUTING.md).

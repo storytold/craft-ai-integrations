@@ -42,3 +42,4 @@ decision that replaces an earlier one gets a new file, and the old one's Status 
 | [0025](0025-resume-against-named-version.md) | Resume a cut download only against a named file version | 11/11/2026 |
 | [0026](0026-downloads-reach-only-allowed-addresses.md) | Downloads connect only to addresses a link may reach | 11/11/2026 |
 | [0027](0027-time-goes-through-time.md) | Time goes through `time` | 20/11/2026 |
+| [0028](0028-account-pictures-are-not-a-provider.md) | Pictures for account credits are not a provider | 28/12/2026 |
