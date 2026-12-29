@@ -10,7 +10,7 @@ downloader. None of them looks in the shared folder map (ADR 0007), so two apps 
 model download it twice. `ai-client` has the map, but it brings ComfyUI, the hosted services and the
 keychain with it, so the launcher wrote the store's path a second time instead of using it. The map
 also knew a file only by name and size: SAM 3 in ComfyUI's folder is `sam3.safetensors`, an app
-wants `model.safetensors`, and 3.4 GB was stored twice.
+wants `model.safetensors`, so it would download the same 3.4 GB again.
 
 ## Decision
 
