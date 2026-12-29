@@ -58,6 +58,14 @@ impl Computer {
     }
 }
 
+/// Makes `link` a directory link to `target`. Fails where the machine does not allow links.
+fn link_dir(target: &Path, link: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    return std::os::windows::fs::symlink_dir(target, link);
+}
+
 fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -107,6 +115,44 @@ fn a_model_another_program_named_differently_is_found() {
     let sha = sha256(b"model weights");
     let file = wanted("model.safetensors", b"model weights", &sha);
     same(find(&pc.app(), &file).0, &there);
+}
+
+/// Another app's download is complete but still has its name for the time of the download: the path
+/// would be gone a moment later.
+#[test]
+fn a_download_not_in_place_yet_is_not_found() {
+    let pc = Computer::new();
+    pc.write("models/m/a.onnx.part", b"weights");
+    let sha = sha256(b"weights");
+    let file = wanted("a.onnx", b"weights", &sha);
+    assert_eq!(find(&pc.app(), &file).0, None);
+    let there = pc.write("models/m/a.onnx", b"weights");
+    same(find(&pc.app(), &file).0, &there);
+}
+
+/// A folder that is reached by a long way and by a short one is looked in from the short one, so
+/// the depth limit hides nothing. A file found through a link out of the shared folder is shared too.
+#[test]
+fn a_linked_folder_is_searched_by_its_shortest_way_and_its_files_are_shared() {
+    let pc = Computer::new();
+    pc.write("outside/sub/a.onnx", b"weights");
+    let outside = pc.dir.path().join("outside");
+    // The long ways are first and last by name, so one of them is met first in either order.
+    for long in ["a", "z"] {
+        let deep = pc.suite().join(long).join("m/1/2/3");
+        std::fs::create_dir_all(&deep).unwrap();
+        if link_dir(&outside, &deep.join("link")).is_err() {
+            eprintln!("skipped: this machine does not allow directory links");
+            return;
+        }
+    }
+    link_dir(&outside, &pc.suite().join("near")).unwrap();
+    let sha = sha256(b"weights");
+    let found = find(&pc.app(), &wanted("a.onnx", b"weights", &sha)).0;
+    let found = found.expect("the model is found");
+    assert!(pc.app().holds(&found).unwrap());
+    let up = pc.suite().join("..").join("outside/sub/a.onnx");
+    assert!(!pc.app().holds(&up).unwrap(), "a step up leaves the folder");
 }
 
 /// Files in the suite's own folder count although the folder is not in the list.
@@ -251,6 +297,18 @@ fn only_a_chosen_folder_replaces_the_suite_folder() {
         pc.dir.path().join("big-disk")
     );
     assert!(!pc.suite().exists(), "the suggestion is not made");
+}
+
+/// The suite's folder is in the list as another program's: nothing is downloaded there, and it is not
+/// listed a second time.
+#[test]
+fn another_programs_folder_never_becomes_the_download_folder() {
+    let pc = Computer::new();
+    pc.link("models", FolderOrigin::ComfyUi, false);
+    assert!(pc.app().download_folder().is_err());
+    let listed = pc.shared().load().unwrap().model_folders;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].origin, FolderOrigin::ComfyUi);
 }
 
 /// With no suggestion from the computer, a folder the person chose is still the default, and only a

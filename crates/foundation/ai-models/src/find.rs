@@ -47,6 +47,8 @@ impl ModelStore {
         for folder in self.folders()? {
             candidates.extend(files_of_size(&folder, &[wanted.size]));
         }
+        // A download that is complete but not in place yet: it gets its real name in a moment.
+        candidates.retain(|(path, _)| path.extension().is_none_or(|e| e != "part"));
         // The expected name first: most likely right, so the fewest files are read.
         candidates.sort_by_key(|(path, _)| !has_name(path, wanted.filename));
         let known = |path: &Path| verified.matches(path, wanted.sha256) == Some(true);

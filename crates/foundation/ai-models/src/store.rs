@@ -1,7 +1,7 @@
 //! Which folders hold the suite's models, and which one a new model goes to.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use craft_ai_core::model_folders::{FolderOrigin, ModelFolder};
 use craft_ai_core::{AiError, ErrorKind};
@@ -97,18 +97,20 @@ impl ModelStore {
         self.choose_suite(suite)
     }
 
-    /// Whether `path` is in one of the shared folders. An app must not offer to delete such a file
-    /// as its own: another app may use it.
+    /// Whether `path` is in one of the shared folders, also through a link in one that leads out of
+    /// it. An app must not offer to delete such a file as its own: another app may use it.
     pub fn holds(&self, path: &Path) -> Result<bool, AiError> {
-        let path = PathBuf::from(same_place_key(path));
-        Ok(self
-            .folders()?
-            .iter()
-            .any(|folder| path.starts_with(same_place_key(folder))))
+        let place = PathBuf::from(same_place_key(path));
+        // As it is written, it says where the file is only without a step up.
+        let plain = !path.components().any(|c| c == Component::ParentDir);
+        Ok(self.folders()?.iter().any(|folder| {
+            place.starts_with(same_place_key(folder)) || (plain && path.starts_with(folder))
+        }))
     }
 
     /// Makes `path` and chooses it for downloads, unless another app chose a folder meanwhile: then
-    /// that one is returned. A folder that is in the list already is not added again.
+    /// that one is returned. A folder that is in the list already is not added again, and one that
+    /// is there as another program's is refused.
     fn choose_suite(&self, path: &Path) -> Result<ModelFolder, AiError> {
         // The path is stored as text, so one that is not valid text cannot be kept faithfully.
         let text = path
@@ -124,20 +126,24 @@ impl ModelStore {
             return self.chosen_folder()?.ok_or_else(failed);
         }
         let place = same_place_key(path);
-        Ok(self.shared.update(|store| {
+        self.shared.try_update(|store| {
             let folders = &mut store.model_folders;
             if let Some(folder) = folders.iter().find(|f| is_download_folder(f)) {
-                return folder.clone();
+                return Ok(folder.clone());
             }
-            let own = |f: &ModelFolder| {
-                f.origin == FolderOrigin::Chosen && same_place_key(Path::new(&f.path)) == place
-            };
+            let here = |f: &ModelFolder| same_place_key(Path::new(&f.path)) == place;
+            let own = |f: &ModelFolder| f.origin == FolderOrigin::Chosen && here(f);
+            if folders.iter().any(|f| here(f) && !own(f)) {
+                return Err(AiError::invalid(
+                    "that folder belongs to another program; choose a model folder",
+                ));
+            }
             for folder in folders.iter_mut() {
                 folder.default = false;
             }
             if let Some(folder) = folders.iter_mut().find(|f| own(f)) {
                 folder.default = true;
-                return folder.clone();
+                return Ok(folder.clone());
             }
             let folder = ModelFolder {
                 id: free_id(folders),
@@ -148,8 +154,8 @@ impl ModelStore {
                 kinds: Default::default(),
             };
             folders.push(folder.clone());
-            folder
-        })?)
+            Ok(folder)
+        })?
     }
 }
 

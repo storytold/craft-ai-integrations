@@ -66,6 +66,12 @@ EN = [
     ('store-set-unchecked', 'crates/foundation/ai-models/src/find.rs', '        if !is_model(verified, &folder.join(file.filename), file, check)? {', '        if !is_model(verified, &folder.join(file.filename), file, check)? && false {', M, 'it', 'several_files_must_be'),
     ('store-second-look-skipped', 'crates/foundation/ai-models/src/obtain.rs', '        if let Some(path) = find().map_err(ObtainError::Store)? {\n            return Ok(Ok(path));', '        if let Some(path) = find().map_err(ObtainError::Store)?.filter(|_| false) {\n            return Ok(Ok(path));', M, 'it', 'download_it_once'),
     ('store-unlisted-suite-folder-ignored', STORE, '.chain(self.suite.clone())', '.chain(self.suite.clone().filter(|_| false))', M, 'it', 'without_being_listed'),
+    ('store-unfinished-download-found', 'crates/foundation/ai-models/src/find.rs', 'path.extension().is_none_or(|e| e != "part")', 'path.extension().is_none_or(|e| e != "part") || true', M, 'it', 'not_in_place_yet'),
+    # SKIPPED where the machine allows no directory links: the test says so.
+    ('store-long-way-to-a-folder-first', 'crates/foundation/ai-models/src/walk.rs', 'folders.pop_front()', 'folders.pop_back()', M, 'it', 'shortest_way'),
+    ('store-linked-file-not-shared', STORE, '(plain && path.starts_with(folder))', '(plain && path.starts_with(folder) && false)', M, 'it', 'shortest_way'),
+    ('store-step-up-counts-as-shared', STORE, '(plain && path.starts_with(folder))', '((plain || true) && path.starts_with(folder))', M, 'it', 'shortest_way'),
+    ('store-another-programs-folder-chosen', STORE, 'folders.iter().any(|f| here(f) && !own(f))', 'folders.iter().any(|f| here(f) && !own(f) && false)', M, 'it', 'another_programs_folder'),
 ]
 
 # These two would wait for ever with the rule broken; the wait is cut short here.

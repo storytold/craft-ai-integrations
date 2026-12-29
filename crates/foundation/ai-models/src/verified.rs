@@ -48,7 +48,7 @@ impl Verified {
 
     /// Whether the file has this SHA-256, or `None` when it was never checked or changed since.
     pub(crate) fn matches(&self, path: &Path, sha256: &str) -> Option<bool> {
-        let entry = self.entries.get(&same_place_key(path))?;
+        let entry = self.entries.get(&key(path)?)?;
         let (size, modified) = stamp(path)?;
         (entry.size == size && entry.modified == modified)
             .then(|| entry.sha256.eq_ignore_ascii_case(sha256))
@@ -87,13 +87,20 @@ impl Verified {
         if stamp(path)? != before {
             return None;
         }
-        self.record(path, &sha256);
+        // With the stamp from before the reading: the file may be replaced from here on.
+        self.record_at(path, before, &sha256);
         Some(sha256)
     }
 
     /// Adds the file to those on disk now, which another app may have written meanwhile.
     pub(crate) fn record(&mut self, path: &Path, sha256: &str) {
-        let Some((size, modified)) = stamp(path) else {
+        if let Some(stamp) = stamp(path) {
+            self.record_at(path, stamp, sha256);
+        }
+    }
+
+    fn record_at(&mut self, path: &Path, (size, modified): (u64, u64), sha256: &str) {
+        let Some(key) = key(path) else {
             return;
         };
         let sha256 = sha256.to_ascii_lowercase();
@@ -103,7 +110,7 @@ impl Verified {
             sha256,
         };
         self.entries = read(&self.file);
-        self.entries.insert(same_place_key(path), entry);
+        self.entries.insert(key, entry);
         if self.entries.len() > MAX_ENTRIES {
             self.entries.retain(|path, _| Path::new(path).is_file());
         }
@@ -124,6 +131,12 @@ fn read(file: &Path) -> Entries {
         .flatten()
         .and_then(|text| serde_json::from_slice(&text).ok())
         .unwrap_or_default()
+}
+
+/// The file's name in the list. `None` when its path is not valid text: two such paths can look the
+/// same as text, so those files are read each time.
+fn key(path: &Path) -> Option<String> {
+    Some(same_place_key(path)).filter(|key| !key.contains(char::REPLACEMENT_CHARACTER))
 }
 
 /// Size and time of change.

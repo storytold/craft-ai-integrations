@@ -5,13 +5,17 @@ use std::path::Path;
 /// Two spellings of one place compare equal: resolved when the folder exists. Case is ignored only
 /// where the file system ignores it (Windows, macOS); on Linux `/Models` and `/models` are two
 /// different folders.
+///
+/// shortcut: a volume that tells letters apart on macOS, or such a folder on Windows, counts as one that
+/// does not, so of two folders there that differ only in case one is not looked in. Ask the file
+/// system once a person has such folders.
 pub fn same_place_key(path: &Path) -> String {
     let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let text = resolved.to_string_lossy();
     // Windows resolves a folder that exists to the `\\?\C:\...` form and one that does not to the
     // plain form; drop the prefix so the two spellings still meet.
     let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
-    let text = text.trim_end_matches(['/', '\\']);
+    let text = text.trim_end_matches(std::path::is_separator);
     if cfg!(any(windows, target_os = "macos")) {
         text.to_lowercase()
     } else {
