@@ -95,8 +95,8 @@ fn wait_for(
 mod tests {
     use super::*;
 
-    /// One folder has one lock: before and after it and the folder it goes in are made, and through
-    /// a link. Another folder has another.
+    /// One folder has one lock: before and after it and the folder it goes in are made, by another
+    /// spelling and through a link. Another folder has another.
     #[test]
     fn one_folder_has_one_lock_however_it_is_reached() {
         let dir = tempfile::tempdir().unwrap();
@@ -108,7 +108,9 @@ mod tests {
         assert_eq!(lock.parent(), shared.parent());
         assert_ne!(lock, lock_path(&shared, &folder.with_file_name("sam2")));
 
-        let mut ways = vec![folder.clone()];
+        let spelled = drive.join("..").join("drive").join("models").join("sam3");
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut ways = vec![folder.clone(), spelled];
         #[cfg(unix)]
         {
             let link = dir.path().join("link");
