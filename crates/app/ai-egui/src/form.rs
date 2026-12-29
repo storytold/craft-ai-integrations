@@ -103,20 +103,6 @@ impl Default for ConnectionFormState {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn switching_provider_discards_the_previous_api_key() {
-        let mut form = ConnectionFormState::new();
-        form.draft.key = "provider-a-secret".into();
-        let bfl = PRESETS.iter().position(|p| p.key == "bfl").unwrap();
-        form.switch_preset(bfl);
-        assert!(form.draft.key.is_empty());
-        assert_eq!(form.draft.provider, "bfl");
-    }
-}
-
 /// What the person asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FormEvent {
@@ -269,4 +255,18 @@ pub fn connection_form(
         });
     });
     event
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn switching_provider_discards_the_previous_api_key() {
+        let mut form = ConnectionFormState::new();
+        form.draft.key = "provider-a-secret".into();
+        let bfl = PRESETS.iter().position(|p| p.key == "bfl").unwrap();
+        form.switch_preset(bfl);
+        assert!(form.draft.key.is_empty());
+        assert_eq!(form.draft.provider, "bfl");
+    }
 }

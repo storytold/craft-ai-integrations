@@ -1,6 +1,7 @@
 //! Built-in runners on the rten engine for Craft AI, reading the published ONNX files as they
 //! are, for every app that asks for them: SAM 2.1 behind `image.segment`, and BEN2 + ViTMatte
-//! behind `image.matte` (Remove background, see [`matte`]).
+//! behind `image.matte` (Remove background, see [`matte`]). [`enlarge`] is a plain function with no
+//! capability: it makes a small picture 4 times larger.
 //!
 //! An app does not use this crate directly. It puts [`runners`] in an
 //! [`EngineRegistry`](craft_ai_engine::EngineRegistry), or turns on the `rten` feature of
@@ -28,6 +29,7 @@
     clippy::unreachable
 )]
 
+pub mod enlarge;
 pub mod matte;
 pub mod picture;
 pub mod resample;

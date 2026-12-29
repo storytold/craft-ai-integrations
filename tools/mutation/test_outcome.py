@@ -1,6 +1,6 @@
 import unittest
 
-from outcome import SKIP_MARK, proves_nothing
+from outcome import SKIP_MARKS, proves_nothing
 
 ZERO = 'running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out\n'
 ONE = 'running 1 test\ntest a ... ok\n\ntest result: ok. 1 passed; 0 failed\n'
@@ -31,11 +31,12 @@ class OutcomeTests(unittest.TestCase):
         """A run that printed no test counts at all is not quietly skipped."""
         self.assertFalse(proves_nothing('error: could not compile', windows=True))
 
-    def test_the_skip_mark_proves_nothing_everywhere(self):
-        """A test that skipped itself passes whatever the code does."""
-        for windows in (True, False):
-            with self.subTest(windows=windows):
-                self.assertTrue(proves_nothing(ONE + SKIP_MARK, windows=windows))
+    def test_a_skip_mark_proves_nothing_everywhere(self):
+        """A test that says it proves nothing here passes whatever the code does."""
+        for mark in SKIP_MARKS:
+            for windows in (True, False):
+                with self.subTest(mark=mark, windows=windows):
+                    self.assertTrue(proves_nothing(ONE + mark, windows=windows))
 
 
 if __name__ == '__main__':

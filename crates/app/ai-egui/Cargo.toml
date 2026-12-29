@@ -8,7 +8,12 @@ rust-version = "1.95"
 repository.workspace = true
 publish = false
 
+[features]
+# The panel that makes pictures with a signed-in person's ArtCraft credits.
+artcraft-account = ["dep:craft-ai-artcraft"]
+
 [dependencies]
+craft-ai-artcraft = { path = "../../api/ai-artcraft", features = ["account"], optional = true }
 craft-ai-core.workspace = true
 craft-ai-client = { path = "../ai-client" }
 craft-ai-features = { path = "../../foundation/ai-features" }
@@ -18,6 +23,9 @@ craft-ai-native = { path = "../../foundation/ai-native", package = "craft-ai-nat
 egui = { version = "0.37", default-features = false }
 
 [dev-dependencies]
+craft-ai-artcraft = { path = "../../api/ai-artcraft", features = ["account-samples"] }
+# Turns the feature on for the tests of this crate.
+craft-ai-egui = { path = ".", features = ["artcraft-account"] }
 # Tests need bundled fonts for the missing-glyph fixture; the library dependency stays font-free.
 egui = { version = "0.37", default-features = false, features = ["default_fonts"] }
 egui_kittest = { version = "0.37", features = ["wgpu", "snapshot"] }

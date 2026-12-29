@@ -9,6 +9,7 @@
 use craft_ai_core::{AiError, ErrorKind, SecretString};
 use craft_ai_media::links;
 use std::io::Read;
+use std::time::Duration;
 use url::Url;
 
 use super::Downloader;
@@ -19,7 +20,9 @@ impl Downloader {
     /// if the server ignores the range, its `Content-Length`. Nothing is saved. The same host
     /// and token rules apply as for a download. A server that states no length is refused.
     pub fn probe_size(&self, url: &str, token: Option<&SecretString>) -> Result<u64, AiError> {
-        let response = self.open(url, Some("bytes=0-0".to_owned()), token)?;
+        let whole = Some(self.config.body_timeout);
+        let range = Some("bytes=0-0".to_owned());
+        let response = self.open(&self.agent, url, range, token, whole)?;
         let header = |name: &str| {
             response
                 .headers()
@@ -69,7 +72,8 @@ impl Downloader {
         max_bytes: u64,
         token: Option<&SecretString>,
     ) -> Result<Vec<u8>, AiError> {
-        let response = self.open(url, None, token)?;
+        let whole = Some(self.config.body_timeout);
+        let response = self.open(&self.agent, url, None, token, whole)?;
         match response.status().as_u16() {
             200 => {}
             401 | 403 => {
@@ -114,11 +118,14 @@ impl Downloader {
     }
 
     /// Opens the file's URL, following redirects by hand. The token goes only to `auth_host`.
+    /// `whole_body` is the longest the whole body may take, or `None` for no such limit.
     pub(super) fn open(
         &self,
+        agent: &ureq::Agent,
         first: &str,
         range: Option<String>,
         token: Option<&SecretString>,
+        whole_body: Option<Duration>,
     ) -> Result<ureq::http::Response<ureq::Body>, AiError> {
         let mut url = Url::parse(first).map_err(|_| {
             AiError::new(ErrorKind::Internal, "the model source address is not valid")
@@ -138,15 +145,14 @@ impl Downloader {
             // The agent itself carries no proxy, so a hop this machine allowed never leaves it;
             // any other hop may use the environment's proxy. The loopback test is the same rule
             // that gated the hop above, so the two can never disagree about a host.
-            let mut request = if links::is_loopback(&url) {
-                self.agent.get(url.as_str())
-            } else {
-                self.agent
-                    .get(url.as_str())
-                    .config()
-                    .proxy(craft_ai_http::hosted_proxy())
-                    .build()
-            };
+            let mut config = agent
+                .get(url.as_str())
+                .config()
+                .timeout_recv_body(whole_body);
+            if !links::is_loopback(&url) {
+                config = config.proxy(craft_ai_http::hosted_proxy());
+            }
+            let mut request = config.build();
             if let Some(range) = &range {
                 request = request.header("Range", range.as_str());
             }
@@ -157,8 +163,13 @@ impl Downloader {
             {
                 request = request.header("Authorization", format!("Bearer {}", token.expose()));
             }
-            let response = request.call().map_err(|_| {
-                AiError::new(ErrorKind::Network, "could not reach the model source")
+            let response = request.call().map_err(|error| {
+                let message = if matches!(error, ureq::Error::Timeout(_)) {
+                    "the model source did not answer in time; try again later"
+                } else {
+                    "could not reach the model source"
+                };
+                AiError::new(ErrorKind::Network, message)
             })?;
             if !(300..400).contains(&response.status().as_u16()) {
                 return Ok(response);
