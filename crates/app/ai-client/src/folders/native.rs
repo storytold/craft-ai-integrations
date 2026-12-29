@@ -64,8 +64,8 @@ impl FolderDesk {
             })
             .collect();
         let mut candidates: BTreeMap<PathBuf, Vec<InstalledFile>> = BTreeMap::new();
-        for root in self.list()? {
-            let root = Path::new(&root.path);
+        for root in self.models.folders()? {
+            let root = root.as_path();
             // A folder that has gone (an unplugged drive, a deleted folder) is not a candidate. It
             // must not stop discovery in the folders that remain.
             let scan = match scan_model_folder(root, &known) {

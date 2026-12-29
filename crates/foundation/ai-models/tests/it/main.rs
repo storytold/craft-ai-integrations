@@ -1,0 +1,311 @@
+//! One models folder for every app: what is found, what is not, and where a new model goes.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
+
+use craft_ai_core::model_folders::{FolderOrigin, ModelFolder};
+use craft_ai_models::{Check, ModelStore, ObtainError, Wanted};
+use craft_ai_native::shared::SharedStore;
+use sha2::{Digest, Sha256};
+
+/// A computer of its own: a shared settings file and a suite folder that nobody made yet.
+struct Computer {
+    dir: tempfile::TempDir,
+}
+
+impl Computer {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("ai")).unwrap();
+        Self { dir }
+    }
+
+    fn shared(&self) -> SharedStore {
+        SharedStore::new(self.dir.path().join("ai").join("connections.json"))
+    }
+
+    /// The store as one app opens it.
+    fn app(&self) -> ModelStore {
+        ModelStore::new(self.shared()).with_suite_folder(self.suite())
+    }
+
+    fn suite(&self) -> PathBuf {
+        self.dir.path().join("models")
+    }
+
+    fn write(&self, path: &str, bytes: &[u8]) -> PathBuf {
+        let path = self.dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn link(&self, id: &str, origin: FolderOrigin, default: bool) {
+        let path = self.dir.path().join(id);
+        std::fs::create_dir_all(&path).unwrap();
+        let folder = ModelFolder {
+            id: id.into(),
+            label: id.into(),
+            path: path.to_str().unwrap().into(),
+            default,
+            origin,
+            kinds: Default::default(),
+        };
+        self.shared()
+            .update(|store| store.model_folders.push(folder))
+            .unwrap();
+    }
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn wanted<'a>(filename: &'a str, bytes: &[u8], sha256: &'a str) -> Wanted<'a> {
+    Wanted {
+        filename,
+        size: bytes.len() as u64,
+        sha256,
+    }
+}
+
+/// Finds with reading allowed; the second value is how many bytes were read.
+fn find(store: &ModelStore, file: &Wanted<'_>) -> (Option<PathBuf>, u64) {
+    let mut read = 0;
+    let found = store
+        .find_file(
+            file,
+            &mut Check::Hash {
+                cancel: &AtomicBool::new(false),
+                progress: &mut |done, _| read = done,
+            },
+        )
+        .unwrap();
+    (found, read)
+}
+
+fn same(found: Option<PathBuf>, expected: &Path) {
+    let found = found.expect("the model is found");
+    assert_eq!(
+        std::fs::canonicalize(found).unwrap(),
+        std::fs::canonicalize(expected).unwrap()
+    );
+}
+
+/// The case that wasted 3.4 GB: ComfyUI has the model under its own name, an app wants it under
+/// another. A file of the same name and size with other bytes is not the model.
+#[test]
+fn a_model_another_program_named_differently_is_found() {
+    let pc = Computer::new();
+    pc.link("comfy", FolderOrigin::ComfyUi, false);
+    pc.write("models/app/model.safetensors", b"other weights");
+    let there = pc.write("comfy/sam3/sam3.safetensors", b"model weights");
+    let sha = sha256(b"model weights");
+    let file = wanted("model.safetensors", b"model weights", &sha);
+    same(find(&pc.app(), &file).0, &there);
+}
+
+/// Files in the suite's own folder count although the folder is not in the list.
+#[test]
+fn the_suite_folder_counts_without_being_listed() {
+    let pc = Computer::new();
+    let there = pc.write("models/whisper/model.bin", b"speech");
+    let sha = sha256(b"speech");
+    assert!(pc.shared().load().unwrap().model_folders.is_empty());
+    same(
+        find(&pc.app(), &wanted("model.bin", b"speech", &sha)).0,
+        &there,
+    );
+}
+
+/// One app reads the file, the next one does not have to, until the file changes.
+#[test]
+fn a_file_is_read_once_for_all_apps() {
+    let pc = Computer::new();
+    let there = pc.write("models/m/a.onnx", b"weights");
+    let sha = sha256(b"weights");
+    let file = wanted("a.onnx", b"weights", &sha);
+    let quick = |store: &ModelStore| store.find_file(&file, &mut Check::Known).unwrap();
+
+    assert_eq!(quick(&pc.app()), None, "nobody has checked it yet");
+    assert!(find(&pc.app(), &file).1 > 0);
+    same(quick(&pc.app()), &there);
+    assert_eq!(find(&pc.app(), &file).1, 0, "the second app reads nothing");
+
+    std::fs::write(&there, b"WEIGHTS").unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    let changed = std::fs::File::options().write(true).open(&there).unwrap();
+    changed.set_modified(later).unwrap();
+    drop(changed);
+    assert_eq!(quick(&pc.app()), None, "a changed file is not the model");
+    assert_eq!(find(&pc.app(), &file).0, None);
+}
+
+/// What a settings page asks: the name counts until somebody read the file, then only its bytes do.
+#[test]
+fn a_name_is_enough_only_until_the_file_was_read() {
+    let pc = Computer::new();
+    let there = pc.write("models/m/a.onnx", b"damaged");
+    let sha = sha256(b"weights");
+    let file = wanted("a.onnx", b"weights", &sha);
+    let named = |file| pc.app().find_file(&file, &mut Check::Named).unwrap();
+    same(named(file), &there);
+    assert_eq!(named(wanted("b.onnx", b"weights", &sha)), None);
+    assert_eq!(find(&pc.app(), &file).0, None);
+    assert_eq!(named(file), None, "read, and it is another file");
+}
+
+/// A damaged list of checked files costs another read, never an error or a wrong answer.
+#[test]
+fn a_damaged_list_of_checked_files_is_ignored() {
+    let pc = Computer::new();
+    let there = pc.write("models/m/a.onnx", b"weights");
+    pc.write("ai/verified-models.json", b"{\"half");
+    let sha = sha256(b"weights");
+    same(
+        find(&pc.app(), &wanted("a.onnx", b"weights", &sha)).0,
+        &there,
+    );
+}
+
+/// A loader that opens a folder needs all files in one folder, under their own names.
+#[test]
+fn a_model_of_several_files_must_be_in_one_folder() {
+    let pc = Computer::new();
+    pc.write("models/one/model.bin", b"weights");
+    pc.write("models/two/vocab.json", b"words");
+    let (weights, words) = (sha256(b"weights"), sha256(b"words"));
+    let files = [
+        wanted("model.bin", b"weights", &weights),
+        wanted("vocab.json", b"words", &words),
+    ];
+    let set = |pc: &Computer| {
+        pc.app()
+            .find_set(
+                &files,
+                &mut Check::Hash {
+                    cancel: &AtomicBool::new(false),
+                    progress: &mut |_, _| {},
+                },
+            )
+            .unwrap()
+    };
+    assert_eq!(set(&pc), None, "split over two folders");
+    pc.write("models/one/vocab.json", b"wordz");
+    assert_eq!(set(&pc), None, "a file with other bytes");
+    pc.write("models/three/vocab.json", b"words");
+    let folder = pc.write("models/three/model.bin", b"weights");
+    same(set(&pc), folder.parent().unwrap());
+}
+
+/// Cancel ends the search with an error, so an app never takes it for "not there" and downloads.
+#[test]
+fn cancel_is_not_the_same_as_not_found() {
+    let pc = Computer::new();
+    pc.write("models/m/a.onnx", b"weights");
+    let sha = sha256(b"weights");
+    let answer = pc.app().find_file(
+        &wanted("a.onnx", b"weights", &sha),
+        &mut Check::Hash {
+            cancel: &AtomicBool::new(true),
+            progress: &mut |_, _| {},
+        },
+    );
+    assert_eq!(
+        answer.unwrap_err().kind,
+        craft_ai_core::ErrorKind::Cancelled
+    );
+}
+
+/// Every app gets the same folder, and it is in the list the launcher shows.
+#[test]
+fn every_app_downloads_into_the_same_folder() {
+    let pc = Computer::new();
+    assert_eq!(pc.app().planned_folder().unwrap(), Some(pc.suite()));
+    assert!(!pc.suite().exists(), "asking makes nothing");
+    let first = pc.app().download_folder().unwrap();
+    assert_eq!(first, pc.suite());
+    assert!(first.is_dir());
+    assert_eq!(pc.app().download_folder().unwrap(), first);
+    let listed = pc.shared().load().unwrap().model_folders;
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].default);
+}
+
+/// The person's choice wins. A folder that is only linked, or another program's, is never written to.
+#[test]
+fn only_a_chosen_folder_replaces_the_suite_folder() {
+    let pc = Computer::new();
+    pc.link("comfy", FolderOrigin::ComfyUi, false);
+    pc.link("linked", FolderOrigin::Chosen, false);
+    assert_eq!(pc.app().download_folder().unwrap(), pc.suite());
+
+    let pc = Computer::new();
+    pc.link("big-disk", FolderOrigin::Chosen, true);
+    assert_eq!(
+        pc.app().download_folder().unwrap(),
+        pc.dir.path().join("big-disk")
+    );
+    assert!(!pc.suite().exists(), "the suggestion is not made");
+}
+
+/// With no suggestion from the computer, a folder the person chose is still the default, and only a
+/// person with no folder at all is told to choose one.
+#[test]
+fn a_chosen_folder_needs_no_suggestion() {
+    let pc = Computer::new();
+    let store = ModelStore::new(pc.shared());
+    assert!(store.download_folder().is_err());
+    pc.link("chosen", FolderOrigin::Chosen, true);
+    assert_eq!(
+        store.download_folder().unwrap(),
+        pc.dir.path().join("chosen")
+    );
+}
+
+/// An app asks this before it offers to delete a model.
+#[test]
+fn a_shared_file_is_told_from_an_apps_own() {
+    let pc = Computer::new();
+    let shared = pc.write("models/m/a.onnx", b"weights");
+    let own = pc.write("models-of-one-app/a.onnx", b"weights");
+    assert!(pc.app().holds(&shared).unwrap());
+    assert!(!pc.app().holds(&own).unwrap());
+}
+
+/// Two apps that want the same model at the same time: one downloads it, and both get that file. A
+/// download that failed before them leaves nothing that counts as the model.
+#[test]
+fn apps_that_want_a_model_at_once_download_it_once() {
+    let pc = Computer::new();
+    let sha = sha256(b"weights");
+    let downloads = AtomicUsize::new(0);
+    let get = |fails: bool| {
+        let file = wanted("a.onnx", b"weights", &sha);
+        let cancel = AtomicBool::new(false);
+        pc.app()
+            .obtain_file("m", &file, &cancel, &mut |_, _| {}, |folder| {
+                downloads.fetch_add(1, Ordering::SeqCst);
+                std::fs::create_dir_all(folder).unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+                let bytes: &[u8] = if fails { b"weigh" } else { b"weights" };
+                std::fs::write(folder.join("a.onnx"), bytes).unwrap();
+                if fails { Err("cut") } else { Ok(()) }
+            })
+    };
+    assert!(matches!(get(true), Err(ObtainError::Download("cut"))));
+    let paths = std::thread::scope(|s| {
+        let apps = [(); 2].map(|()| s.spawn(|| get(false).unwrap()));
+        apps.map(|app| app.join().unwrap())
+    });
+    assert_eq!(paths, [(); 2].map(|()| pc.suite().join("m").join("a.onnx")));
+    assert_eq!(
+        downloads.load(Ordering::SeqCst),
+        2,
+        "the failed one, and one for both"
+    );
+}

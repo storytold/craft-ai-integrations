@@ -1,27 +1,25 @@
 //! A built-in model's files on first use: found, or downloaded once however many callers ask.
 
 use std::borrow::Cow;
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::atomic::AtomicBool;
 
 use craft_ai_comfy_env::{Phase, Progress, verify_file};
 use craft_ai_core::{AiError, ErrorKind};
 use craft_ai_features::{ModelFile, NativeRoute};
-use sha2::{Digest, Sha256};
+use craft_ai_models::{Check, ModelStore, Wanted};
+use craft_ai_native::shared::SharedStore;
 
 use super::native::{common_folder, install_into, plain_names, verify_directory};
-use super::{FolderDesk, NativeInstall, same_place_key};
-
-/// How often a caller looks whether another one's download has ended.
-const LOOK_AGAIN: Duration = Duration::from_millis(100);
+use super::{FolderDesk, NativeInstall};
 
 impl FolderDesk {
     /// The checked weights file of `route`, for an app that calls the engine itself, with no
     /// connection. Call it on a worker, once the person has agreed to the download.
     ///
-    /// A copy in any of the person's model folders is used where it is, without the network.
+    /// A copy in any of the person's model folders is used where it is, without the network, and a
+    /// model of one file also under another name.
     /// Otherwise the files are downloaded into the download folder, which is made as in
     /// [`ensure_default`](Self::ensure_default). While another caller downloads into the model's
     /// folder, in this app or another, this one waits and then uses its files; meanwhile its
@@ -68,6 +66,10 @@ impl FolderDesk {
             }
         }
 
+        if let Some(found) = self.other_name(route, cancel, progress)? {
+            return Ok(found);
+        }
+
         let destination = Path::new(&self.ensure_default()?.path).join(folder);
         let _held = only_writer(self.shared.path(), route, &destination, cancel, progress)?;
         make(&destination)?;
@@ -99,6 +101,41 @@ impl FolderDesk {
         install_into(route, &destination, request)?;
         Ok(destination.join(&weights.filename))
     }
+
+    /// A model of one file, found by its bytes: ComfyUI or another app may have it under a name of
+    /// its own. The engines open a model of several files by the catalogue's names, so that one is
+    /// not looked for.
+    fn other_name(
+        &self,
+        route: &NativeRoute,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(usize, Progress),
+    ) -> Result<Option<PathBuf>, AiError> {
+        let [file] = route.models.as_slice() else {
+            return Ok(None);
+        };
+        let wanted = Wanted {
+            filename: &file.filename,
+            size: file.size_bytes,
+            sha256: &file.sha256,
+        };
+        let progress = &mut |done, total| {
+            let phase = Phase::Verifying;
+            progress(0, Progress { phase, done, total });
+        };
+        self.models
+            .find_file(&wanted, &mut Check::Hash { cancel, progress })
+    }
+}
+
+/// The suite's download lock, beside the shared store at `shared`.
+fn lock(
+    shared: &Path,
+    destination: &Path,
+    cancel: &AtomicBool,
+    waiting: &mut dyn FnMut() -> Result<(), AiError>,
+) -> Result<File, AiError> {
+    ModelStore::new(SharedStore::new(shared)).download_lock(destination, cancel, waiting)
 }
 
 /// Makes the model's own folder. The download folder itself is not made again when it has gone, for
@@ -200,7 +237,7 @@ pub(super) fn only_writer(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(usize, Progress),
 ) -> Result<File, AiError> {
-    wait_for(&lock_path(shared, destination), cancel, &mut || {
+    lock(shared, destination, cancel, &mut || {
         if let Some((index, p)) = others_progress(route, destination) {
             progress(index, p);
         }
@@ -215,117 +252,10 @@ pub(super) fn first_writer(
     destination: &Path,
     cancel: &AtomicBool,
 ) -> Result<File, AiError> {
-    wait_for(&lock_path(shared, destination), cancel, &mut || {
+    lock(shared, destination, cancel, &mut || {
         Err(AiError::invalid(
             "this model is already being downloaded into that folder; wait for it to finish, or \
              choose a new model folder",
         ))
     })
-}
-
-/// The lock file for downloads into `destination`: the same one for every spelling of that folder,
-/// and before and after it is made. It is beside the shared store, because a model folder may be
-/// on a drive that has no locks.
-fn lock_path(shared: &Path, destination: &Path) -> PathBuf {
-    // A folder that is not there yet cannot be resolved, but the nearest one above it can.
-    let place = destination
-        .ancestors()
-        .find_map(|above| {
-            let rest = destination.strip_prefix(above).ok()?;
-            Some(std::fs::canonicalize(above).ok()?.join(rest))
-        })
-        .unwrap_or_else(|| destination.to_owned());
-    let digest = Sha256::digest(same_place_key(&place).as_bytes());
-    let id: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
-    shared.with_file_name(format!("model-{id}.download.lock"))
-}
-
-/// Holds the lock on `path` until the returned file is dropped. The system lets go of it when a
-/// program ends, so a crash leaves nobody waiting. The empty file stays: removing it could give
-/// two callers a lock each. `waiting` runs at every look while another has the lock; its error ends
-/// the wait. A caller that has already canceled touches no file.
-fn wait_for(
-    path: &Path,
-    cancel: &AtomicBool,
-    waiting: &mut dyn FnMut() -> Result<(), AiError>,
-) -> Result<File, AiError> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err(AiError::cancelled());
-    }
-    let failed = |_| {
-        AiError::new(
-            ErrorKind::Internal,
-            "could not lock the model download: the folder with the shared settings must be writable",
-        )
-    };
-    let lock = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path)
-        .map_err(failed)?;
-    loop {
-        match lock.try_lock() {
-            Ok(()) => return Ok(lock),
-            Err(TryLockError::WouldBlock) => {
-                waiting()?;
-                std::thread::sleep(LOOK_AGAIN);
-                if cancel.load(Ordering::Relaxed) {
-                    return Err(AiError::cancelled());
-                }
-            }
-            Err(TryLockError::Error(e)) => return Err(failed(e)),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// One folder has one lock: before and after it and the folder it goes in are made, and through
-    /// a link. Another folder has another.
-    #[test]
-    fn one_folder_has_one_lock_however_it_is_reached() {
-        let dir = tempfile::tempdir().unwrap();
-        let shared = dir.path().join("connections.json");
-        let drive = dir.path().join("drive");
-        std::fs::create_dir(&drive).unwrap();
-        let folder = drive.join("models").join("sam3");
-        let lock = lock_path(&shared, &folder);
-        assert_eq!(lock.parent(), shared.parent());
-        assert_ne!(lock, lock_path(&shared, &folder.with_file_name("sam2")));
-
-        let mut ways = vec![folder.clone()];
-        #[cfg(unix)]
-        {
-            let link = dir.path().join("link");
-            std::os::unix::fs::symlink(&drive, &link).unwrap();
-            ways.push(link.join("models").join("sam3"));
-        }
-        for made in [None, folder.parent(), Some(folder.as_path())] {
-            if let Some(made) = made {
-                std::fs::create_dir(made).unwrap();
-            }
-            for way in &ways {
-                assert_eq!(lock, lock_path(&shared, way), "{way:?} with {made:?}");
-            }
-        }
-    }
-
-    /// A caller that has already canceled gets its cancel, also where the lock cannot be made.
-    #[test]
-    fn a_cancel_comes_before_a_lock_that_cannot_be_made() {
-        let dir = tempfile::tempdir().unwrap();
-        let shared = dir.path().join("gone").join("connections.json");
-        let folder = dir.path().join("sam3");
-        let answer = |canceled| {
-            first_writer(&shared, &folder, &AtomicBool::new(canceled))
-                .unwrap_err()
-                .kind
-        };
-        assert_eq!(answer(false), ErrorKind::Internal);
-        assert_eq!(answer(true), ErrorKind::Cancelled);
-    }
 }

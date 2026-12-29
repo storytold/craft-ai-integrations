@@ -210,6 +210,21 @@ fn a_copy_named_in_other_letters_is_used_in_place() {
     }
 }
 
+/// A linked copy under another name altogether, as ComfyUI and other apps keep one, is used where it
+/// is. A model is its bytes, so the same gigabytes are never downloaded a second time.
+#[test]
+fn a_copy_under_another_name_is_used_in_place() {
+    let (dir, desk, models) = world();
+    let root = dir.path().join("linked");
+    let copy = root.join("upscale_models").join("their-own-name.onnx");
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::write(&copy, model()).unwrap();
+    desk.add(&root, None).unwrap();
+    let found = plainly(&desk, &route(&Server::dead_url())).unwrap();
+    assert_eq!(found, copy);
+    assert!(!target(&models).exists());
+}
+
 /// A download folder that has gone is reported, not made again somewhere under its old name.
 #[test]
 fn a_download_folder_that_has_gone_is_reported() {

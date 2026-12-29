@@ -17,6 +17,7 @@ burn = ["dep:craft-ai-engine-burn"]
 
 [dependencies]
 craft-ai-core.workspace = true
+craft-ai-models.workspace = true
 craft-ai-native = { path = "../../foundation/ai-native", package = "craft-ai-native" }
 craft-ai-openai = { path = "../../api/ai-openai", package = "craft-ai-openai" }
 craft-ai-artcraft = { path = "../../api/ai-artcraft", package = "craft-ai-artcraft" }
