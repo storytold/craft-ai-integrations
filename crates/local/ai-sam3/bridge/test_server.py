@@ -7,14 +7,16 @@ import base64
 import http.client
 import io
 import json
+import socket
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 import urllib.error
 import urllib.request
 
-from server import _host_allowed, _webp_size, handler_for, make_server, open_image
+from server import _host_allowed, _webp_size, handler_for, make_server, open_image, read_body
 
 try:
     from PIL import Image
@@ -110,6 +112,10 @@ class BridgeTests(unittest.TestCase):
                     self.assertTrue(entered.wait(3), "the model should hold the one normal slot")
                     with urllib.request.urlopen(url + "/health", timeout=3) as response:
                         self.assertTrue(json.load(response)["ready"])
+                    # The health-only worker answers probes, never a second detection.
+                    with self.assertRaises(urllib.error.HTTPError) as busy:
+                        urllib.request.urlopen(request, timeout=3)
+                    self.assertEqual(busy.exception.code, 503)
                 finally:
                     release.set()
                 with detection.result(timeout=3) as response:
@@ -118,6 +124,25 @@ class BridgeTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
+
+    def test_body_cut_short_is_answered_without_running_inference(self):
+        prior = len(self.seen)
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            sock.sendall(b"POST /v1/detect HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n"
+                         b"Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{" % self.port)
+            sock.shutdown(socket.SHUT_WR)
+            self.assertTrue(sock.makefile("rb").readline().startswith(b"HTTP/1.0 408"))
+        self.assertEqual(len(self.seen), prior, "the predictor must not run")
+
+    def test_body_read_stops_at_its_deadline_or_a_socket_error(self):
+        class Broken(io.BytesIO):
+            def read1(self, _size=-1):
+                raise OSError("reset")
+
+        with socket.socket() as sock:
+            self.assertIsNone(read_body(io.BytesIO(b"abc"), 3, time.monotonic() - 1, sock))
+            self.assertIsNone(read_body(Broken(), 3, time.monotonic() + 5, sock))
+            self.assertEqual(read_body(io.BytesIO(b"abc"), 3, time.monotonic() + 5, sock), b"abc")
 
     def test_localhost_host_and_json_charset_are_accepted(self):
         status, _ = self.raw_request("POST", "/v1/detect", [
