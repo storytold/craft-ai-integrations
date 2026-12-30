@@ -142,7 +142,7 @@ fn advice_leaves_the_store_and_a_persons_choice_alone() {
 #[test]
 fn a_build_declared_cpu_only_is_advised_as_the_processor_and_loses_to_a_gpu_engine() {
     let w = World::new();
-    let mut factory = ProviderFactory::standard();
+    let mut factory = without_engines();
     for name in ["candle", "burn"] {
         factory.register(name, |_, _| Err(AiError::unsupported("never built")));
     }
@@ -175,7 +175,7 @@ fn enabled_world() -> (World, craft_ai_core::Role) {
 #[test]
 fn the_picker_marks_only_the_recommended_ready_provider_and_never_the_others() {
     let (w, role) = enabled_world();
-    let mut factory = ProviderFactory::standard();
+    let mut factory = without_engines();
     factory.register("burn", |_, _| Err(AiError::unsupported("never built")));
     factory.declare_accelerators("burn", &[GpuVendor::Nvidia]);
     let client = w.client().with_factory(factory);
@@ -228,7 +228,7 @@ fn a_recommended_provider_that_is_switched_off_is_not_marked() {
             }
         })
         .unwrap();
-    let mut factory = ProviderFactory::standard();
+    let mut factory = without_engines();
     factory.register("burn", |_, _| Err(AiError::unsupported("never built")));
     factory.declare_accelerators("burn", &[GpuVendor::Nvidia]);
     let client = w.client().with_factory(factory);
