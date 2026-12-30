@@ -154,7 +154,7 @@ fn start_call(h: &Arc<Hub>) -> std::thread::JoinHandle<Result<Value, String>> {
 /// Whether PhotoCraft's server runs, asked while the list names it.
 fn started(h: &Hub, listed: &Listed) -> Value {
     listed.lock().unwrap().push("photocraft");
-    h.list_apps()["apps"][0]["started"].clone()
+    h.list_apps().unwrap()["apps"][0]["started"].clone()
 }
 
 /// A call that was running when its app was taken off the list finishes, then the app's
@@ -166,9 +166,6 @@ fn a_running_call_finishes_then_its_app_is_stopped() {
     let a = start_call(&s.hub);
     s.entered.recv_timeout(Duration::from_secs(5)).unwrap();
     listed.lock().unwrap().clear();
-    // Its tools are still known while the call holds it, and are not given out any more.
-    let described = s.hub.describe_tool("photocraft", "layer.new").unwrap_err();
-    assert!(described.contains("no longer available"), "{described}");
     s.release.send(()).unwrap();
     assert!(a.join().unwrap().is_ok(), "the running call finishes");
     assert_eq!(
@@ -176,6 +173,22 @@ fn a_running_call_finishes_then_its_app_is_stopped() {
         false,
         "then its server is stopped"
     );
+}
+
+/// The tools of an app taken off the list during a call are still known while the call holds it,
+/// and are not given out any more. Apart from the test above: asking stops the app too.
+#[test]
+fn a_busy_app_taken_off_the_list_is_not_described() {
+    let listed: Listed = Arc::new(Mutex::new(vec!["photocraft"]));
+    let s = slow(&listed);
+    let a = start_call(&s.hub);
+    s.entered.recv_timeout(Duration::from_secs(5)).unwrap();
+    listed.lock().unwrap().clear();
+    let described = s.hub.describe_tool("photocraft", "layer.new");
+    s.release.send(()).unwrap();
+    assert!(a.join().unwrap().is_ok(), "the running call finishes");
+    let e = described.unwrap_err();
+    assert!(e.contains("no longer available"), "{e}");
 }
 
 /// A call that waited for the app while it was taken off the list never reaches it.
@@ -215,7 +228,7 @@ fn discovery_stops_the_server_of_an_app_taken_off_the_list() {
     let h = hub(Arc::new(AtomicUsize::new(0))).with_list(list_from(&listed));
     let photo = json!({"app": "photocraft", "tool": "layer.new", "arguments": {}});
     for discover in [
-        |h: &Hub| drop(h.list_apps()),
+        |h: &Hub| drop(h.list_apps().unwrap()),
         |h: &Hub| drop(h.find_tools("blur", None, 10)),
     ] {
         listed.lock().unwrap().push("photocraft");

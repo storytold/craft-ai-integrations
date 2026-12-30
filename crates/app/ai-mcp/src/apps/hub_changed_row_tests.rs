@@ -12,8 +12,8 @@ use super::child::tests::fake;
 use super::hub_tests::entry;
 use super::*;
 
-/// The launcher's list and what the gateway did with it. The apps are fakes with one tool,
-/// `where`, that answers with the command its app was started from.
+/// The launcher's list and what the gateway did with it. The apps are fakes with two tools,
+/// `where` and one named after the command its app was started from. Both answer with that command.
 #[derive(Clone)]
 struct Launcher {
     rows: Arc<Mutex<Result<Vec<AppEntry>, String>>>,
@@ -53,7 +53,7 @@ impl Launcher {
                         if let Some(next) = me.during_start.lock().unwrap().pop() {
                             me.move_photocraft(next);
                         }
-                        json!({"tools": [{"name": "where"}]})
+                        json!({"tools": [{"name": "where"}, {"name": command}]})
                     }
                     "tools/call" => json!({"content": [{"type": "text", "text": command}]}),
                     _ => return None,
@@ -102,6 +102,40 @@ fn a_call_that_waited_while_the_command_changed_runs_the_new_program() {
     assert_eq!(l.starts(), ["/fake", "/moved"].map(PathBuf::from));
 }
 
+/// While the old program of a changed app finishes a call, its tools are not given out as the new
+/// one's, looking does not wait for the call, and a call to a tool that only the new program has
+/// waits and runs there (storytold/craft-ai-integrations#209 review).
+#[test]
+fn a_busy_app_that_changed_does_not_answer_with_its_old_tools() {
+    let l = Launcher::new();
+    let h = l.hub();
+    ask(&h, "photocraft").unwrap();
+    std::thread::scope(|s| {
+        // Holds the app as a running call does.
+        let call = h.hold(0, true, |_| {
+            assert!(h.describe_tool("photocraft", "/fake").is_ok(), "unchanged");
+            l.move_photocraft("/moved");
+            let e = h.describe_tool("photocraft", "/fake").unwrap_err();
+            assert!(e.contains("still finishes a call"), "{e}");
+            let found = h.find_tools("where", None, 10).unwrap();
+            assert_eq!(found["tools"][0]["app"], "wordcraft", "{found}");
+            assert_eq!(found["unavailable"][0]["app"], "photocraft", "{found}");
+            let apps = h.list_apps().unwrap();
+            assert_eq!(apps["apps"][0]["busy"], true);
+            assert!(apps["apps"][0].get("tools").is_none(), "{apps}");
+            let call =
+                s.spawn(|| h.call_tool("photocraft", "/moved", json!({}), Duration::from_secs(5)));
+            // A refusal comes at once; a call that waits for the app can't end before it is let go.
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!call.is_finished(), "it waits for the app");
+            call
+        });
+        let answer = call.unwrap().join().unwrap().unwrap();
+        assert_eq!(answer["content"][0]["text"], "/moved");
+    });
+    assert!(h.describe_tool("photocraft", "/moved").is_ok());
+}
+
 /// An app that changes while it starts is not called: the program that started is the old one.
 #[test]
 fn an_app_that_changes_while_it_starts_is_not_called() {
@@ -148,6 +182,9 @@ fn a_list_that_cant_be_read_is_not_reported_as_a_removed_app() {
         ask(&h, "photocraft").unwrap_err(),
         h.with_conn(0, |_, _| Ok(())).unwrap_err(),
         h.check_switch().unwrap_err(),
+        // Read again after the check: not an empty list either.
+        h.list_apps().unwrap_err(),
+        h.find_tools("where", None, 10).unwrap_err(),
     ] {
         assert!(e.contains("can't be read (broken)"), "{e}");
     }

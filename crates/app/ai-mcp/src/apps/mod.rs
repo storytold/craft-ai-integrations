@@ -164,20 +164,23 @@ impl Hub {
         }
     }
 
-    /// The apps the list offers now, by index, each with its row ([`Self::settle`]).
-    fn offered(&self) -> Vec<(usize, AppEntry)> {
+    /// The apps the list offers now, by index, each with its row ([`Self::settle`]). `Err` when
+    /// there is no list to go by, which is not the same as a list with no app in it.
+    fn offered(&self) -> Result<Vec<(usize, AppEntry)>, String> {
         let rows = self.settle();
+        rows.as_ref().map_err(Clone::clone)?;
         let apps = self.apps.iter().enumerate();
-        apps.filter_map(|(i, a)| Some((i, consent::row(&rows, a).ok()?)))
-            .collect()
+        Ok(apps
+            .filter_map(|(i, a)| Some((i, consent::row(&rows, a).ok()?)))
+            .collect())
     }
 
-    /// The index of app `app`, if the list still offers it ([`Self::settle`]).
-    fn index(&self, app: &str) -> Result<usize, String> {
+    /// The index of app `app` and its row, if the list still offers it ([`Self::settle`]).
+    fn index(&self, app: &str) -> Result<(usize, AppEntry), String> {
         let id = app.trim().to_lowercase();
         let rows = self.settle();
         if let Some((i, a)) = self.apps.iter().enumerate().find(|(_, a)| a.id == id) {
-            return consent::row(&rows, a).map(|_| i);
+            return consent::row(&rows, a).map(|row| (i, row));
         }
         let offers = |a: &&AppEntry| consent::row(&rows, a).is_ok();
         let known: Vec<&str> = self
@@ -265,13 +268,11 @@ impl Hub {
             .unwrap_or_else(|| Err(format!("{} is not connected", app.name)))
     }
 
-    /// `app`'s tools, read once and again after the app says they changed. While a call holds
-    /// the app, the list read before it is used: the app can't announce a change mid-call that
-    /// matters to a caller waiting on it anyway.
-    fn tools(&self, i: usize) -> Result<Arc<Vec<Value>>, String> {
-        let Some(slot) = self.slots.get(i) else {
-            return Err("no such app".into());
-        };
+    /// The tools read before from app `i` as `row` names it, unless the app says they changed or
+    /// has stopped. While a call holds the app, the list read before it is used: the app can't
+    /// announce a change mid-call that matters to a caller waiting on it anyway. Never waits.
+    fn known_tools(&self, i: usize, row: &AppEntry) -> Option<Arc<Vec<Value>>> {
+        let slot = self.slots.get(i)?;
         self.hold(i, false, |conn| {
             let changed = conn.as_mut().is_some_and(Conn::take_tools_changed);
             // An app that changed its tools, or that stopped, gets its list read again: the next
@@ -280,16 +281,22 @@ impl Hub {
                 *lock(&slot.tools) = None;
             }
         });
-        if let Some(t) = lock(&slot.tools).as_ref() {
-            return Ok(Arc::clone(t));
+        slot.tools_of(row)
+    }
+
+    /// App `i`'s tools, for an agent that looks: the known ones, or read now.
+    fn tools(&self, i: usize, row: &AppEntry) -> Result<Arc<Vec<Value>>, String> {
+        if let Some(known) = self.known_tools(i, row) {
+            return Ok(known);
         }
+        self.not_busy_with_old(i, row)?;
         self.with_conn(i, |_, list| Ok(Arc::clone(list)))
     }
 
     /// `craft_list_apps`: the apps the list offers now.
-    pub fn list_apps(&self) -> Value {
+    pub fn list_apps(&self) -> Result<Value, String> {
         let apps: Vec<Value> = self
-            .offered()
+            .offered()?
             .into_iter()
             .map(|(i, a)| {
                 let mut o = Map::new();
@@ -307,7 +314,7 @@ impl Hub {
                     }
                 };
                 o.insert("started".into(), json!(started));
-                if let Some(t) = self.slots.get(i).and_then(|s| lock(&s.tools).clone()) {
+                if let Some(t) = self.slots.get(i).and_then(|s| s.tools_of(&a)) {
                     o.insert("tools".into(), json!(t.len()));
                 }
                 Value::Object(o)
@@ -317,7 +324,7 @@ impl Hub {
         if !self.notes.is_empty() {
             out["notes"] = json!(self.notes);
         }
-        out
+        Ok(out)
     }
 
     /// `craft_find_tools`.
@@ -327,16 +334,16 @@ impl Hub {
         app: Option<&str>,
         limit: usize,
     ) -> Result<Value, String> {
-        let which: Vec<usize> = match app {
+        let which: Vec<(usize, AppEntry)> = match app {
             Some(a) => vec![self.index(a)?],
-            None => self.offered().into_iter().map(|(i, _)| i).collect(),
+            None => self.offered()?,
         };
         // Every app is started at once, so one that hangs in its start does not hold up the
         // others; the answer waits at most for the slowest one's own deadline.
         let results: Vec<(usize, ToolList)> = std::thread::scope(|s| {
             let handles: Vec<_> = which
                 .iter()
-                .map(|&i| (i, s.spawn(move || self.tools(i))))
+                .map(|(i, row)| (*i, s.spawn(move || self.tools(*i, row))))
                 .collect();
             handles
                 .into_iter()
@@ -395,8 +402,8 @@ impl Hub {
 
     /// `craft_describe_tool`: the tool's full definition, input schema included.
     pub fn describe_tool(&self, app: &str, tool: &str) -> Result<Value, String> {
-        let i = self.index(app)?;
-        let tools = self.tools(i)?;
+        let (i, row) = self.index(app)?;
+        let tools = self.tools(i, &row)?;
         tools
             .iter()
             .find(|t| t.get("name").and_then(Value::as_str) == Some(tool))
@@ -412,7 +419,7 @@ impl Hub {
         arguments: Value,
         timeout: Duration,
     ) -> Result<Value, String> {
-        let i = self.index(app)?;
+        let (i, row) = self.index(app)?;
         let offers = |tools: &[Value]| {
             if tools
                 .iter()
@@ -425,8 +432,11 @@ impl Hub {
                 ))
             }
         };
-        offers(&self.tools(i)?)?;
-        // Asked again: the app may have been restarted while this call waited for it.
+        // Refused at once when the app is known not to have it, without waiting for the app.
+        if let Some(known) = self.known_tools(i, &row) {
+            offers(&known)?;
+        }
+        // Asked again: the app may have been started, or started anew, for this call.
         self.with_conn(i, |conn, list| {
             offers(list)?;
             conn.call_tool(tool, arguments, timeout)

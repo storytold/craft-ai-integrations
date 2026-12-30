@@ -10,6 +10,10 @@
 //! One read answers for the switch, the app and its row together. Asking them apart would read the
 //! file several times and could mix two versions of it in one answer.
 
+use std::sync::Arc;
+
+use serde_json::Value;
+
 use super::registry::AppEntry;
 use super::{Hub, SWITCHED_OFF, Slot, lock};
 
@@ -19,6 +23,9 @@ pub type List = dyn Fn() -> Result<Option<Vec<AppEntry>>, String> + Send + Sync;
 
 /// The rows the list holds now, or what an agent is told when there is no list to go by.
 pub(super) type Rows = Result<Vec<AppEntry>, String>;
+
+/// An app's tools, shared with whoever reads them.
+type ToolRows = Arc<Vec<Value>>;
 
 /// `app`'s row in `rows`, or what an agent is told when it has none.
 pub(super) fn row(rows: &Rows, app: &AppEntry) -> Result<AppEntry, String> {
@@ -39,6 +46,13 @@ pub(super) fn changed(name: &str) -> String {
     format!("{name} was changed in the ArtCraft Launcher's list while it started; try again")
 }
 
+/// What an agent that only looks is told while a changed app's old program finishes a call.
+fn busy_with_old(name: &str) -> String {
+    format!(
+        "{name} was changed in the ArtCraft Launcher's list and still finishes a call from before; try again when that call has ended"
+    )
+}
+
 impl Slot {
     /// Whether the app's server was started from another row than `now` (`None`: the list does
     /// not offer the app). An app that was not started has nothing to stop.
@@ -46,6 +60,18 @@ impl Slot {
         lock(&self.row)
             .as_ref()
             .is_some_and(|started| Some(started) != now)
+    }
+
+    /// The tools read from the server that was started from `row`. A changed app that is busy
+    /// keeps its old server until the call ends, and that server's tools are not the new one's.
+    pub(super) fn tools_of(&self, row: &AppEntry) -> Option<ToolRows> {
+        // Held while the row is compared: `close` forgets the tools before the row, so known
+        // tools always come from the row that is stored with them.
+        let tools = lock(&self.tools);
+        tools
+            .as_ref()
+            .filter(|_| !self.outdated(Some(row)))
+            .map(Arc::clone)
     }
 }
 
@@ -73,6 +99,17 @@ impl Hub {
             }
         }
         rows
+    }
+
+    /// `Err` while a call holds the server that was started from another row than `row`. Looking
+    /// at the tools never waits for a call, and the old ones are not the answer.
+    pub(super) fn not_busy_with_old(&self, i: usize, row: &AppEntry) -> Result<(), String> {
+        let old = self.slots.get(i).is_some_and(|s| s.outdated(Some(row)));
+        if old {
+            Err(busy_with_old(&row.name))
+        } else {
+            Ok(())
+        }
     }
 
     /// Whether the server in `slot` still runs from the row the list holds now.

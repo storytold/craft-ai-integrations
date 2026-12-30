@@ -29,7 +29,7 @@ MG = [
     ('restarted-app-list-not-kept', A + 'mod.rs', '                    *lock(&slot.tools) = Some(Arc::clone(&list));\n                    list', '                    list', P, 'lib', 'a_call_that_restarts_its_app_does_not_hold_up'),
     ('invalid-id-dispatched', 'crates/app/ai-mcp/src/mcp.rs', '|| id.as_ref().is_some_and(|v| !valid_id(v))', '|| false', P, 'lib', 'malformed_envelopes_are_invalid_requests'),
     # #208: an app taken off the list, or changed in it, after the gateway started.
-    ('removed-app-still-offered', A + 'mod.rs', 'return consent::row(&rows, a).map(|_| i);', 'return Ok(i);', P, 'lib', 'a_running_call_finishes_then_its_app_is_stopped'),
+    ('removed-app-still-offered', A + 'mod.rs', 'return consent::row(&rows, a).map(|row| (i, row));', 'return Ok((i, a.clone()));', P, 'lib', 'a_busy_app_taken_off_the_list_is_not_described'),
     ('removed-app-still-listed', A + 'mod.rs', 'Some((i, consent::row(&rows, a).ok()?))', 'Some((i, consent::row(&rows, a).unwrap_or(a.clone())))', P, 'lib', 'an_app_taken_off_the_list_is_no_longer_offered'),
     ('outdated-server-kept', A + 'consent.rs', '                slot.stop_soon();\n', '', P, 'lib', 'a_request_about_another_app_stops_an_outdated_server'),
     ('removed-app-kept-after-holder', A + 'mod.rs', '            if !self.stands(app, slot) {\n                slot.close(&mut conn);', '            if false {\n                slot.close(&mut conn);', P, 'lib', 'a_held_app_taken_off_the_list_is_stopped'),
@@ -42,4 +42,7 @@ MG = [
     ('old-program-started-again', A + 'mod.rs', '*conn = Some((self.connect)(&row)?);', '*conn = Some((self.connect)(app)?);', P, 'lib', 'an_app_whose_command_changes_runs_the_new_program'),
     ('waiting-call-keeps-old-program', A + 'mod.rs', 'if slot.outdated(Some(&row)) {', 'if false {', P, 'lib', 'a_call_that_waited_while_the_command_changed'),
     ('unreadable-list-called-switched-off', A + 'consent.rs', '            Err(e) => Err(format!(', '            Err(_) => Err(SWITCHED_OFF.into()),\n            #[allow(unreachable_patterns)]\n            Err(e) => Err(format!(', P, 'lib', 'a_list_that_cant_be_read_is_not_reported'),
+    ('unreadable-list-shown-as-empty', A + 'mod.rs', '        rows.as_ref().map_err(Clone::clone)?;\n        let apps', '        let apps', P, 'lib', 'a_list_that_cant_be_read_is_not_reported'),
+    ('changed-app-keeps-old-tools', A + 'consent.rs', '.filter(|_| !self.outdated(Some(row)))', '.filter(|_| true)', P, 'lib', 'a_busy_app_that_changed_does_not_answer'),
+    ('changed-busy-app-gives-no-reason', A + 'consent.rs', '            Err(busy_with_old(&row.name))', '            Err(String::new())', P, 'lib', 'a_busy_app_that_changed_does_not_answer'),
 ]

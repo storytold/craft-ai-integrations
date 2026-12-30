@@ -510,7 +510,7 @@ fn a_long_call_does_not_hold_up_listing_searching_or_describing() {
     };
     entered.recv_timeout(Duration::from_secs(5)).unwrap();
     let start = std::time::Instant::now();
-    let apps = h.list_apps();
+    let apps = h.list_apps().unwrap();
     assert_eq!(apps["apps"][0]["busy"], true, "{apps}");
     assert_eq!(apps["apps"][0]["started"], true);
     assert_eq!(apps["apps"][0]["tools"], 1);
@@ -525,7 +525,7 @@ fn a_long_call_does_not_hold_up_listing_searching_or_describing() {
     release.send(()).unwrap();
     assert!(caller.join().unwrap().is_ok());
     assert!(
-        h.list_apps()["apps"][0].get("busy").is_none(),
+        h.list_apps().unwrap()["apps"][0].get("busy").is_none(),
         "not busy once the call ended"
     );
 }
@@ -564,7 +564,7 @@ fn a_call_waiting_for_the_app_never_starts_once_agents_are_turned_off() {
     assert_eq!(calls.load(Ordering::SeqCst), 1, "B never reached the app");
     on.store(true, Ordering::SeqCst);
     assert_eq!(
-        h.list_apps()["apps"][0]["started"],
+        h.list_apps().unwrap()["apps"][0]["started"],
         false,
         "the app's server is stopped after A"
     );
@@ -653,7 +653,7 @@ fn a_call_that_restarts_its_app_does_not_hold_up_describing() {
     entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     let start = std::time::Instant::now();
     assert!(h.describe_tool("photocraft", "layer.new").is_ok());
-    assert_eq!(h.list_apps()["apps"][0]["tools"], 1);
+    assert_eq!(h.list_apps().unwrap()["apps"][0]["tools"], 1);
     assert!(
         start.elapsed() < Duration::from_secs(1),
         "waited {:?} on the running call",
