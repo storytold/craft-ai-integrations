@@ -13,7 +13,7 @@ use craft_ai_client::{
 };
 use craft_ai_core::{AiError, ErrorKind};
 use craft_ai_features::{NativeRoute, Source, enlarge_picture};
-use craft_ai_models::ModelStore;
+use craft_ai_models::{Check, ModelStore, Wanted};
 use craft_ai_native::shared::SharedStore;
 use download_lock::hold_download_lock;
 use sha2::{Digest, Sha256};
@@ -33,16 +33,20 @@ fn model() -> Vec<u8> {
     (0..5000u32).map(|i| (i % 251) as u8).collect()
 }
 
+fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// The enlarging model's route with a small made-up file at `base`.
 fn route(base: &str) -> NativeRoute {
     let mut route = enlarge_picture();
     let bytes = model();
     let file = &mut route.models[0];
     file.size_bytes = bytes.len() as u64;
-    file.sha256 = Sha256::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    file.sha256 = sha256(&bytes);
     file.source = Source::Url {
         url: format!("{base}/{}", file.filename),
     };
@@ -151,7 +155,7 @@ fn a_damaged_file_is_downloaded_again() {
     assert_eq!(std::fs::read(&path).unwrap(), model());
 }
 
-/// A file that every app has as checked and that was then damaged, with its size and time kept, is
+/// A file that every app has as checked and that a failing disk then damaged, which changes no time, is
 /// refused by its checksum. The list of checked files does not bring it back as the model.
 #[test]
 fn a_damaged_file_that_counts_as_checked_is_downloaded_again() {
@@ -161,8 +165,24 @@ fn a_damaged_file_that_counts_as_checked_is_downloaded_again() {
     let path = target(&models);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, vec![0; model().len()]).unwrap();
-    ModelStore::new(SharedStore::new(dir.path().join("connections.json")))
-        .remember(&path, &route.models[0].sha256);
+    // The damaged file is read and recorded, then its entry gets the SHA-256 it had before.
+    let zeros = sha256(&vec![0; model().len()]);
+    let damaged = Wanted {
+        filename: &route.models[0].filename,
+        size: model().len() as u64,
+        sha256: &zeros,
+    };
+    let store = ModelStore::new(SharedStore::new(dir.path().join("connections.json")));
+    let cancel = AtomicBool::new(false);
+    let mut check = Check::Hash {
+        cancel: &cancel,
+        progress: &mut |_, _| {},
+    };
+    assert!(store.find_file(&damaged, &mut check).unwrap().is_some());
+    let list = dir.path().join("verified-models.json");
+    let text = std::fs::read_to_string(&list).unwrap();
+    assert!(text.contains(&zeros));
+    std::fs::write(&list, text.replace(&zeros, &route.models[0].sha256)).unwrap();
     assert_eq!(plainly(&desk, &route).unwrap(), path);
     assert_eq!(std::fs::read(&path).unwrap(), model());
     assert_eq!(server.count(), 1);

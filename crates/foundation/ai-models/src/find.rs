@@ -100,15 +100,8 @@ impl ModelStore {
         Ok(None)
     }
 
-    /// Records that the file at `path` has this SHA-256, so no app has to read it again. For a file
-    /// the caller has just downloaded and checked itself. It is forgotten when the file changes.
-    pub fn remember(&self, path: &Path, sha256: &str) {
-        Verified::load(self.shared()).record(path, sha256);
-    }
-
     /// Forgets what is recorded of the file at `path`, so the next search reads it. For a file the
-    /// caller has just read and found to have other bytes: size and time of change can be the same as
-    /// before the damage.
+    /// caller has just read and found to have other bytes: a disk that fails changes no time.
     pub fn forget(&self, path: &Path) {
         Verified::load(self.shared()).remove(path);
     }

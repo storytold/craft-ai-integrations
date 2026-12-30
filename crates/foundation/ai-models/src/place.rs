@@ -10,16 +10,7 @@ use std::path::{Path, PathBuf};
 /// does not, so of two folders there that differ only in case one is not looked in. Ask the file
 /// system once a person has such folders.
 pub fn same_place_key(path: &Path) -> String {
-    key_of_resolved(&resolved(path))
-}
-
-/// Where `path` leads now, through every link. The path as it is written when nothing is there.
-pub(crate) fn resolved(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
-}
-
-/// [`same_place_key`] of a path that is [`resolved`] already. Follows no link again.
-pub(crate) fn key_of_resolved(resolved: &Path) -> String {
+    let resolved = resolved(path);
     let text = resolved.to_string_lossy();
     // Windows resolves a folder that exists to the `\\?\C:\...` form and one that does not to the
     // plain form; drop the prefix so the two spellings still meet.
@@ -30,6 +21,11 @@ pub(crate) fn key_of_resolved(resolved: &Path) -> String {
     } else {
         text.to_owned()
     }
+}
+
+/// Where `path` leads now, through every link. The path as it is written when nothing is there.
+pub(crate) fn resolved(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
 }
 
 #[cfg(test)]

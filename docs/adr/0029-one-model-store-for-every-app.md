@@ -21,8 +21,12 @@ uses it too, so there is one implementation.
 - A model is its size and SHA-256. The name does not matter for a model of one file. A model of
   several files must have them in one folder under their own names, because its loader opens them so.
 - The suite's own folder is always looked in, also when it is not in the person's list.
-- A checked file is remembered in `verified-models.json` with its size and time of change, so
-  only the first app reads it.
+- A checked file is remembered in `verified-models.json` under its exact path, with its size, its time of
+  change, the file system's number for it, and a second time (Unix: of the last change of any kind;
+  Windows: of when it was made). So only the first app reads it, and a file put in its place is read
+  again, also with the same size and time of change. A file system without such numbers gets no entry: its
+  files are read each time. One case is left, on Windows only: a program that writes other bytes of the
+  same length into the checked file itself and then sets its time of change back.
 - What an app's download leaves is read before it counts as the model, whatever the app checked.
 - It never moves, links, renames, replaces or deletes a model file. When the model's folder has a file
   of that name with other bytes (damaged, or another version), the model goes into a folder beside it,

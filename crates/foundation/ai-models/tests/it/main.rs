@@ -215,6 +215,82 @@ fn a_file_is_read_once_for_all_apps() {
     assert_eq!(find(&pc.app(), &file).0, None);
 }
 
+/// A copy or a restore can keep the time of change. Another file in the place of a checked one is read,
+/// also with the same size and time.
+#[test]
+fn a_file_put_in_the_place_of_a_checked_one_is_not_trusted() {
+    let pc = Computer::new();
+    let time = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    let there = pc.write("models/m/a.onnx", b"weights");
+    let other = pc.write("restored.onnx", b"WEIGHTS");
+    set_time(&there, time);
+    set_time(&other, time);
+    let sha = sha256(b"weights");
+    let file = wanted("a.onnx", b"weights", &sha);
+    same(find(&pc.app(), &file).0, &there);
+    assert_eq!(find(&pc.app(), &file).1, 0, "unchanged, it is not read");
+
+    std::fs::rename(&other, &there).unwrap();
+    let (found, read) = find(&pc.app(), &file);
+    assert_eq!((found, read > 0), (None, true));
+}
+
+/// The same for other bytes written into the checked file itself. Windows has no safe call for the time
+/// that shows this: see the shortcut in `verified.rs`.
+#[cfg(unix)]
+#[test]
+fn a_checked_file_changed_with_its_time_set_back_is_not_trusted() {
+    let pc = Computer::new();
+    let time = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    let there = pc.write("models/m/a.onnx", b"weights");
+    set_time(&there, time);
+    let sha = sha256(b"weights");
+    let file = wanted("a.onnx", b"weights", &sha);
+    same(find(&pc.app(), &file).0, &there);
+
+    // Longer than one step of the clock that file systems use.
+    std::thread::sleep(Duration::from_millis(50));
+    std::fs::write(&there, b"WEIGHTS").unwrap();
+    set_time(&there, time);
+    assert_eq!(find(&pc.app(), &file).0, None);
+}
+
+/// Where the file system tells `a.onnx` from `A.onnx`, one does not vouch for the other.
+#[test]
+fn names_that_differ_only_in_case_are_two_files() {
+    let pc = Computer::new();
+    let folder = pc.suite().join("m");
+    std::fs::create_dir_all(&folder).unwrap();
+    // Windows can do this for a single folder.
+    #[cfg(windows)]
+    let _ = std::process::Command::new("fsutil")
+        .args(["file", "setCaseSensitiveInfo"])
+        .arg(&folder)
+        .arg("enable")
+        .output();
+    let time = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    let lower = pc.write("models/m/a.onnx", b"weights");
+    if folder.join("A.onnx").exists() {
+        eprintln!("skipped: this file system does not tell letters apart");
+        return;
+    }
+    let upper = pc.write("models/m/A.onnx", b"WEIGHTS");
+    set_time(&lower, time);
+    set_time(&upper, time);
+    let (small, large) = (sha256(b"weights"), sha256(b"WEIGHTS"));
+    let small = wanted("a.onnx", b"weights", &small);
+    let large = wanted("a.onnx", b"WEIGHTS", &large);
+    // Compared as text: on Windows a path is opened without regard to case where it can be.
+    assert_eq!(find(&pc.app(), &small).0, Some(lower.clone()));
+    assert_eq!(find(&pc.app(), &large).0, Some(upper.clone()));
+    for (file, path) in [(&small, &lower), (&large, &upper)] {
+        let known = pc.app().find_file(file, &mut Check::Known).unwrap();
+        assert_eq!(known.as_ref(), Some(path), "both are remembered");
+    }
+    std::fs::remove_file(&lower).unwrap();
+    assert_eq!(find(&pc.app(), &small).0, None);
+}
+
 /// Some programs leave a time from before 1970 on a file. It is the model all the same, and is read
 /// once.
 #[test]
