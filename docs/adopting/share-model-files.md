@@ -6,7 +6,9 @@ until the app ships it.
 
 1. **Look first.** `ModelStore::find_file` for a model of one file, `find_set` for one whose loader
    opens a folder. Give the size and SHA-256 your catalogue pins. On a settings page use
-   `Check::Named`, which reads no model.
+   `Check::Named`, which reads no model. A file that was read before is not read again while it is the same
+   file. On Windows, other bytes written into the file itself with its time of change set back are not
+   noticed, so an app that must be certain of the bytes hashes the whole file itself.
 2. **Get it.** `obtain_file` or `obtain_set`, on a worker, with your own downloader as the last argument.
    It uses a copy that is there, waits for another app that downloads the same model, and otherwise runs
    your download in the shared folder. Use the path it returns: when another file has the model's name, the

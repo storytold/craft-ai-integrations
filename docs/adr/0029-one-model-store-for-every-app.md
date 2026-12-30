@@ -26,7 +26,9 @@ uses it too, so there is one implementation.
   Windows: of when it was made). So only the first app reads it, and a file put in its place is read
   again, also with the same size and time of change. A file system without such numbers gets no entry: its
   files are read each time. One case is left, on Windows only: a program that writes other bytes of the
-  same length into the checked file itself and then sets its time of change back.
+  same length into the checked file itself and then sets its time of change back. For model files, which
+  do not change once they are there, the list is kept all the same. It is no proof of the bytes at this
+  moment: an app that needs one reads the whole file itself.
 - What an app's download leaves is read before it counts as the model, whatever the app checked.
 - It never moves, links, renames, replaces or deletes a model file. When the model's folder has a file
   of that name with other bytes (damaged, or another version), the model goes into a folder beside it,
