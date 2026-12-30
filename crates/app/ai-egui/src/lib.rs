@@ -10,6 +10,9 @@
 //! | [`job_progress`] | cancel |
 //! | [`ConnectionPanel`] | saved, closed |
 //! | [`history_view`] | refresh, clear, CSV export |
+//! | `account_pictures` | generate at the shown price, and what a picture in the list needs |
+//!
+//! `account_pictures` and the sentences in `account_text` are behind the feature `artcraft-account`.
 //!
 //! They draw and report; the app acts, through [`AiClient`](craft_ai_client::AiClient). The wording
 //! is in [`text`] as plain functions, so an app with its own UI can reuse the same sentences. Colours
@@ -24,6 +27,10 @@
     clippy::unreachable
 )]
 
+#[cfg(feature = "artcraft-account")]
+mod account_pictures;
+#[cfg(feature = "artcraft-account")]
+pub mod account_text;
 mod consent;
 mod form;
 mod history;
@@ -36,6 +43,11 @@ mod progress;
 mod status;
 pub mod text;
 
+#[cfg(feature = "artcraft-account")]
+pub use account_pictures::{
+    ModelsView, PictureAction, PictureDraft, PicturePanelState, PictureView, PriceView,
+    account_pictures,
+};
 pub use consent::{
     ALLOW, ConsentChoice, ConsentPromptState, DENY, TimedConsentChoice, consent_prompt,
     consent_prompt_with_terms, consent_term_label,

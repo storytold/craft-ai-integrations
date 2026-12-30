@@ -242,8 +242,9 @@ The rules for your prompt:
   words are yours, so you can translate them. `ConsentTerm::id()` is the stable name.
 - Start the job with the ledger that `agree` returns. Save your ledger only when
   `term.remembers()` is true. "This time" must leave nothing on disk.
-- Keep the ledger in `client.consent_file()` (`load_or_empty`, `save`). It is per app, so a yes in
-  one app never covers another.
+- Read the ledger from `client.consent_file()` with `load_or_empty`. Use `ConsentFile::change` to save or take
+  back an agreement. Another window or the account pictures can change the same file, and calling `save`
+  with an old copy can restore an agreement someone took back. Each app has its own ledger.
 - Do not build your own "are you sure" for online services. A second prompt with different
   wording is a bug in the person's eyes.
 
@@ -339,9 +340,10 @@ so you draw them and run the work on a thread:
    and let the person take it.
 2. Only when the person takes the suggested folder, call `FolderDesk::ensure_default`, then give
    `SetupSession::review` a fresh plan. It takes the suggested folder only when the person has
-   none, and never replaces one they chose. Do not call it while drawing the first screen: it
-   makes the folder. `FolderDesk::add` links an existing folder for discovery; it does not select
-   that folder for downloads. Call `set_default` only when the person explicitly chooses it as
+   none, and never replaces one they chose. If the suggested folder is in their list already, it
+   becomes the default again. Do not call it while drawing the first screen: it makes the folder.
+   `FolderDesk::add` links an existing folder for discovery; it does not select that folder for
+   downloads. Call `set_default` only when the person explicitly chooses it as
    the destination. Removing a default never promotes another linked folder automatically.
 3. One button calls `SetupSession::start`. It checks the files already on disk when there are
    complete ones, and downloads when there are not. When it does nothing, `SetupSession::blocker`

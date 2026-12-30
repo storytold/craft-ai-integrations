@@ -9,12 +9,14 @@ use crate::feature::{AppStatus, AppUse, Feature};
 use crate::recipe::CloudOption;
 
 mod ben2_vitmatte;
+mod enlarge;
 mod florence2;
 mod inspyrenet;
 mod sam21;
 mod sam3;
 use ben2_vitmatte::ben2_vitmatte;
 use craft_ai_core::{CapabilityId, InputRole};
+pub use enlarge::enlarge_picture;
 pub use florence2::FLORENCE2_LARGE_DIR;
 use inspyrenet::inspyrenet;
 use sam3::sam3;
