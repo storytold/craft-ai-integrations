@@ -31,9 +31,10 @@ impl ToolDesk {
                     billing: plan.connection.billing,
                 });
             }
-            ledger.grant(plan.disclosure());
-            if let Some(file) = &self.consent {
-                file.save(&ledger)?;
+            // Another window can have changed the file since it was read above.
+            match &self.consent {
+                Some(file) => ledger = file.change(|ledger| ledger.grant(plan.disclosure()))?,
+                None => ledger.grant(plan.disclosure()),
             }
         }
         Ok(TestStart::Started(self.client.start(&plan, &ledger)?))

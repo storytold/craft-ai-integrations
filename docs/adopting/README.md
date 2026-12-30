@@ -50,6 +50,7 @@ not the person's custom setup described below.
 | Add a tool that already exists (Select subject, Remove objects) to my app | [Use AI tools in your app](use-in-your-app.md) | 30 minutes to a first run |
 | Offer a kind of tool the suite does not have yet | [Declare a new tool](declare-a-tool.md) | 15 minutes |
 | Make my service, API, server or model runnable by the tools | [Bring a service or model](bring-a-service.md) | 1 hour for a `Provider` |
+| Let a signed-in person make pictures with ArtCraft credits, or enlarge a picture on the computer | [Pictures with an ArtCraft account, and AI Enlarge](account-pictures.md) | 1 hour to read and wire |
 | Check I did it properly before I ship | [Checklist](checklist.md) | 10 minutes |
 | Work out why it says "Unavailable" | [Troubleshooting](troubleshooting.md) | 5 minutes |
 
@@ -63,7 +64,7 @@ third one that cannot run the service, is one test:
 ```sh
 cargo test -p craft-ai-client --test third_party_adoption -j 8
 cargo test -p craft-ai-client --doc -j 8
-cargo test -p craft-ai-client --test adopting_app_guide --test adopting_tool_guides --test adopting_drift -j 8
+cargo test -p craft-ai-client --features rten --test adopting_app_guide --test adopting_tool_guides --test adopting_account_guide --test adopting_drift -j 8
 cargo run  -p craft-ai-client --example custom_tool -j 8
 ```
 
@@ -111,6 +112,7 @@ These come from the people who use the suite. The checks enforce most of them.
 | `crates/app/ai-client` | `AiClient`, `ToolDesk` and `ProviderFactory`. What an app holds. |
 | `crates/foundation/ai-features` | The catalogue of tools and how each can be set up. |
 | `crates/foundation/ai-native` | The shared store file, key stores, consent and history files. |
+| `crates/api/ai-artcraft` | The ArtCraft adapter for an API key, and the module `account` for a signed-in person's credits. |
 | `crates/app/ai-egui` | Optional theme-neutral widgets. |
 | `docs/` | These guides, the [layout](../LAYOUT.md), the [platform contract](../PLATFORM-CONTRACT.md) and [custom connections and sources](../custom-connections-and-sources.md). |
 
