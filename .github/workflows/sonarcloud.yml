@@ -18,7 +18,4 @@ jobs:
   sonarcloud:
     # Tracked at @main so org-wide CI improvements propagate without PR churn.
     uses: storytold/craft-common-actions/.github/workflows/sonarcloud.yml@main
-    with:
-      python-coverage-source: crates/local/ai-sam3/bridge
-      python-coverage-script: crates/local/ai-sam3/bridge/test_server.py
     secrets: inherit
