@@ -1,5 +1,6 @@
-//! Per-app consent: the gateway reads the launcher's app list once, at start, so an app the
-//! person takes off the list later is refused by asking again (storytold/craft-ai-integrations#208).
+//! Per-app consent: the gateway outlives the list it started with, so an app the person takes off
+//! the list later is refused (storytold/craft-ai-integrations#208). `hub_changed_row_tests.rs`
+//! covers an app that stays on the list with another row.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,9 +14,10 @@ use super::*;
 /// The ids the list names now; tests take apps off it and put them back.
 type Listed = Arc<Mutex<Vec<&'static str>>>;
 
-fn allow_from(listed: &Listed) -> Box<Allow> {
+fn list_from(listed: &Listed) -> Box<List> {
     let listed = listed.clone();
-    Box::new(move |id: &str| listed.lock().unwrap().contains(&id))
+    let row = |id: &&str| entry(id, registry::known_name(id).unwrap());
+    Box::new(move || Ok(Some(listed.lock().unwrap().iter().map(row).collect())))
 }
 
 fn says_not_offered(r: &Value) -> bool {
@@ -31,7 +33,7 @@ fn says_not_offered(r: &Value) -> bool {
 fn an_app_taken_off_the_list_is_no_longer_offered() {
     let starts = Arc::new(AtomicUsize::new(0));
     let listed: Listed = Arc::new(Mutex::new(vec!["wordcraft"]));
-    let h = hub(starts.clone()).with_allow(allow_from(&listed));
+    let h = hub(starts.clone()).with_list(list_from(&listed));
     let call = |name: &str, args: Value| tools::call(&h, name, &args).unwrap();
     let photo = json!({"app": "photocraft", "tool": "layer.new", "arguments": {}});
     // Each check gets PhotoCraft running with its tools known, then takes it off the list:
@@ -99,6 +101,8 @@ struct Slow {
     entered: std::sync::mpsc::Receiver<()>,
     release: std::sync::mpsc::Sender<()>,
     calls: Arc<AtomicUsize>,
+    /// How often the list was read.
+    reads: Arc<AtomicUsize>,
 }
 
 fn slow(listed: &Listed) -> Slow {
@@ -107,6 +111,8 @@ fn slow(listed: &Listed) -> Slow {
     let release_rx = Arc::new(Mutex::new(release_rx));
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = calls.clone();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let (list, read) = (list_from(listed), reads.clone());
     let hub = Hub::with_connector(
         vec![entry("photocraft", "PhotoCraft")],
         vec![],
@@ -118,12 +124,17 @@ fn slow(listed: &Listed) -> Slow {
             ))
         }),
     )
-    .with_allow(allow_from(listed));
+    .with_list(Box::new(move || {
+        let rows = list();
+        read.fetch_add(1, Ordering::SeqCst);
+        rows
+    }));
     Slow {
         hub: Arc::new(hub),
         entered,
         release,
         calls,
+        reads,
     }
 }
 
@@ -155,6 +166,9 @@ fn a_running_call_finishes_then_its_app_is_stopped() {
     let a = start_call(&s.hub);
     s.entered.recv_timeout(Duration::from_secs(5)).unwrap();
     listed.lock().unwrap().clear();
+    // Its tools are still known while the call holds it, and are not given out any more.
+    let described = s.hub.describe_tool("photocraft", "layer.new").unwrap_err();
+    assert!(described.contains("no longer available"), "{described}");
     s.release.send(()).unwrap();
     assert!(a.join().unwrap().is_ok(), "the running call finishes");
     assert_eq!(
@@ -171,10 +185,15 @@ fn a_call_waiting_for_an_app_taken_off_the_list_never_reaches_it() {
     let s = slow(&listed);
     let a = start_call(&s.hub);
     s.entered.recv_timeout(Duration::from_secs(5)).unwrap();
+    // A waits in its call and reads nothing, so the next read is B passing its first check. All
+    // that is left for B then is to wait for the app A holds.
+    let before = s.reads.load(Ordering::SeqCst);
     let b = start_call(&s.hub);
-    // B passed the first check and waits for the app A holds.
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(!b.is_finished(), "B is queued behind A");
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while s.reads.load(Ordering::SeqCst) == before {
+        assert!(std::time::Instant::now() < deadline, "B never asked");
+        std::thread::yield_now();
+    }
     listed.lock().unwrap().clear();
     s.release.send(()).unwrap();
     assert!(a.join().unwrap().is_ok());
@@ -193,7 +212,7 @@ fn running(h: &Hub, i: usize) -> bool {
 #[test]
 fn discovery_stops_the_server_of_an_app_taken_off_the_list() {
     let listed: Listed = Arc::new(Mutex::new(vec!["photocraft", "wordcraft"]));
-    let h = hub(Arc::new(AtomicUsize::new(0))).with_allow(allow_from(&listed));
+    let h = hub(Arc::new(AtomicUsize::new(0))).with_list(list_from(&listed));
     let photo = json!({"app": "photocraft", "tool": "layer.new", "arguments": {}});
     for discover in [
         |h: &Hub| drop(h.list_apps()),
@@ -234,7 +253,7 @@ fn an_app_whose_tool_list_fails_after_it_is_taken_off_the_list_is_stopped() {
             }))
         }),
     )
-    .with_allow(allow_from(&listed));
+    .with_list(list_from(&listed));
     let r = h.call_tool("photocraft", "layer.new", json!({}), Duration::from_secs(5));
     assert!(r.is_err(), "{r:?}");
     assert!(!running(&h, 0), "its server is stopped");
@@ -245,11 +264,11 @@ fn an_app_whose_tool_list_fails_after_it_is_taken_off_the_list_is_stopped() {
 #[test]
 fn a_held_app_taken_off_the_list_is_stopped_when_it_is_let_go() {
     let listed: Listed = Arc::new(Mutex::new(vec!["photocraft", "wordcraft"]));
-    let h = hub(Arc::new(AtomicUsize::new(0))).with_allow(allow_from(&listed));
+    let h = hub(Arc::new(AtomicUsize::new(0))).with_list(list_from(&listed));
     h.find_tools("blur", Some("photocraft"), 10).unwrap();
-    let held = h.hold(&h.slots[0], false, |conn| {
+    let held = h.hold(0, false, |conn| {
         listed.lock().unwrap().retain(|id| *id != "photocraft");
-        assert!(h.offered(0).is_err());
+        assert!(h.index("photocraft").is_err());
         conn.is_some()
     });
     assert_eq!(held, Some(true), "still running while it was held");
@@ -290,7 +309,7 @@ fn an_app_taken_off_the_list_while_it_starts_is_not_called() {
             }))
         }),
     )
-    .with_allow(allow_from(&listed));
+    .with_list(list_from(&listed));
     let r = h.with_conn(0, |conn, _| {
         conn.call_tool("layer.new", json!({}), Duration::from_secs(5))
     });
@@ -314,7 +333,7 @@ fn a_refused_call_does_not_start_the_app() {
     let on = Arc::new(AtomicBool::new(true));
     let switch = on.clone();
     let h = hub(starts.clone())
-        .with_allow(allow_from(&listed))
+        .with_list(list_from(&listed))
         .with_switch(Box::new(move || switch.load(Ordering::SeqCst)));
     let e = h.with_conn(0, |_, _| Ok(())).unwrap_err();
     assert!(e.contains("no longer available"), "{e}");

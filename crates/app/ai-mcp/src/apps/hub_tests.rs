@@ -16,6 +16,14 @@ pub(super) fn entry(id: &str, name: &str) -> AppEntry {
     }
 }
 
+impl Hub {
+    /// Offer the apps only while `on`: no list otherwise, as when the launcher's switch is off.
+    pub(super) fn with_switch(mut self, on: Box<dyn Fn() -> bool + Send + Sync>) -> Self {
+        let list = std::mem::replace(&mut self.list, Box::new(|| Ok(None)));
+        self.with_list(Box::new(move || if on() { list() } else { Ok(None) }))
+    }
+}
+
 /// A fake app with `tools`; `tools/call` echoes the tool name and arguments.
 fn app_conn(tools: Value) -> Conn {
     fake(move |m, req| {
@@ -554,6 +562,7 @@ fn a_call_waiting_for_the_app_never_starts_once_agents_are_turned_off() {
         "{b}"
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1, "B never reached the app");
+    on.store(true, Ordering::SeqCst);
     assert_eq!(
         h.list_apps()["apps"][0]["started"],
         false,
@@ -573,7 +582,7 @@ fn an_app_held_for_a_moment_is_stopped_when_it_is_let_go() {
         .with_switch(Box::new(move || switch.load(Ordering::SeqCst)));
     h.find_tools("blur", Some("photocraft"), 10).unwrap();
     let slot = &h.slots[0];
-    let held = h.hold(slot, false, |conn| {
+    let held = h.hold(0, false, |conn| {
         on.store(false, Ordering::SeqCst);
         assert!(h.check_switch().is_err());
         conn.as_ref().is_some_and(|c| c.closed().is_none())
@@ -589,7 +598,7 @@ fn an_app_held_for_a_moment_is_stopped_when_it_is_let_go() {
         lock(&slot.conn).is_some(),
         "a stop left over from before doesn't stop the app started anew"
     );
-    h.hold(slot, false, |_| ());
+    h.hold(0, false, |_| ());
     assert!(lock(&slot.conn).is_some());
 }
 
