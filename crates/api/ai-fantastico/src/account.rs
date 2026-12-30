@@ -11,7 +11,8 @@
 //!   provider checks the worst-case cost against the cap before generating anything;
 //! - retries the same request after `429` and `503`, honouring `Retry-After`, within the budget;
 //! - mints a new key and retries **once** after `401` and `402`: the key may have been revoked, or
-//!   its cap reached before it expired.
+//!   its cap reached before it expired;
+//! - does neither once part of a streamed reply has reached the caller: the refusal is final.
 //!
 //! The account routes (`/config`, `/balance`, `/models`) take the account key and mint nothing.
 
@@ -22,6 +23,7 @@ use craft_ai_core::SecretString;
 use serde_json::{Map, Value, json};
 
 use crate::errors::Error;
+use crate::jobs;
 use crate::provider_error::{ProviderError, empty_completion};
 use crate::time::{now_ms, parse_iso_ms};
 use crate::transport::{HttpRequest, HttpResponse, Method, Transport};
@@ -634,6 +636,11 @@ impl Account {
                 ))),
             };
             let err = match outcome {
+                // Text the caller already has cannot be taken back: neither a retry nor a new key
+                // may send the request again, or the whole reply would follow the partial one.
+                Err(Failure::Provider(p)) if jobs::text_shown() => {
+                    return Err(Failure::Final(p.into_error()));
+                }
                 Err(Failure::Provider(p)) if p.is_transient() && retries < RETRIES => p,
                 other => return other,
             };

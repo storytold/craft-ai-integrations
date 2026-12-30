@@ -134,4 +134,12 @@ FA = [
      '        self.runtime = None;\n        self.mint_if_needed()?;\n        self.note_runtime_key(used);\n',
      '        self.runtime = None;\n        self.mint_if_needed()?;\n        used.clear();\n        self.note_runtime_key(used);\n',
      P, 'lib', 'a_refusal_that_echoes_its_credential_returns_no_key'),
+    # Text the caller already has is never followed by a second reply.
+    ('partial-reply-sent-again', ACCOUNT,
+     'if jobs::text_shown() => {', 'if false => {',
+     P, 'conformance', 'a_reply_refused_after_its_first_text_is_not_sent_again'),
+    # A stream refused before any text is still sent again.
+    ('refusal-before-text-is-final', ACCOUNT,
+     'if jobs::text_shown() => {', 'if true => {',
+     P, 'conformance', 'a_stream_refused_before_any_text_is_sent_again'),
 ]

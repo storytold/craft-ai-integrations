@@ -222,6 +222,9 @@ struct Sink {
     /// Whether the last reply came as a stream, so its text has gone out as deltas. A server may
     /// answer a streaming request with a whole reply, whose text then still has to be delivered.
     streamed: Cell<bool>,
+    /// Whether any text has gone out as deltas. Deltas cannot be taken back, so from then on the
+    /// request is not sent again: a second reply would follow the first one's beginning.
+    shown: Cell<bool>,
 }
 
 thread_local! {
@@ -243,6 +246,7 @@ pub(crate) fn with_sink<R>(cell: &Arc<JobCell>, deltas: bool, f: impl FnOnce() -
         cell: Arc::clone(cell),
         deltas,
         streamed: Cell::new(false),
+        shown: Cell::new(false),
     }));
     let r = f();
     let streamed = SINK.with(|s| {
@@ -272,11 +276,22 @@ pub(crate) fn emit_text(text: &str) {
         if let Ok(slot) = s.try_borrow()
             && let Some(sink) = slot.as_ref().filter(|k| k.deltas)
         {
+            sink.shown.set(true);
             sink.cell.push(Event::TextDelta {
                 text: text.to_owned(),
             });
         }
     });
+}
+
+/// Whether text of the job this thread works for has already gone out as deltas.
+pub(crate) fn text_shown() -> bool {
+    SINK.with(|s| {
+        s.try_borrow()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(|k| k.shown.get()))
+            .unwrap_or(false)
+    })
 }
 
 /// Whether the job this thread works for has ended (cancelled, or failed on its backlog).

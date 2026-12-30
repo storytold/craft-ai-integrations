@@ -36,6 +36,12 @@ enum Chat {
     Slow,
     /// A whole JSON reply even when the request asks for a stream.
     WholeForStream,
+    /// The first stream ends in an error event with this code, after a piece of text or before
+    /// any; the next ones are whole.
+    RefusedOnce {
+        code: u16,
+        after_text: bool,
+    },
 }
 
 struct Fake {
@@ -61,6 +67,12 @@ impl Fake {
             mint_refused: true,
             ..Arc::into_inner(Self::new(Chat::Text)).unwrap()
         })
+    }
+
+    /// Chat requests received so far.
+    fn chats(&self) -> usize {
+        let log = self.log.lock().unwrap();
+        log.iter().filter(|(url, _)| url.ends_with(CHAT)).count()
     }
 }
 
@@ -160,22 +172,30 @@ impl Wire for Fake {
         let stream = body["stream"] == true;
         let mode = *self.chat.lock().unwrap();
         let usage = json!({"prompt_tokens": 3, "completion_tokens": 4, "cost": 0.00042});
+        let whole = [
+            json!({"id": "g", "choices": [{"delta": {"role": "assistant", "content": "Hel"}}]}),
+            json!({"choices": [{"delta": {"content": "lo"}}]}),
+            json!({"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": usage}),
+        ];
         Ok(match (mode, stream) {
+            (Chat::RefusedOnce { code, after_text }, _) => {
+                let refusal = json!({"error": {"message": "refused", "code": code}});
+                let chunks = match (self.chats(), after_text) {
+                    (1, true) => vec![whole[0].clone(), refusal],
+                    (1, false) => vec![refusal],
+                    _ => whole.to_vec(),
+                };
+                reply(200, "text/event-stream", std::io::Cursor::new(sse(&chunks)))
+            }
             (Chat::Slow, _) => reply(200, "text/event-stream", Slow(0)),
             (Chat::WholeForStream, _) => json_reply(
                 200,
                 json!({"choices": [{"message": {"role": "assistant", "content": "Hello"},
                         "finish_reason": "stop"}], "usage": usage}),
             ),
-            (Chat::Text, true) => reply(
-                200,
-                "text/event-stream",
-                std::io::Cursor::new(sse(&[
-                    json!({"id": "g", "choices": [{"delta": {"role": "assistant", "content": "Hel"}}]}),
-                    json!({"choices": [{"delta": {"content": "lo"}}]}),
-                    json!({"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": usage}),
-                ])),
-            ),
+            (Chat::Text, true) => {
+                reply(200, "text/event-stream", std::io::Cursor::new(sse(&whole)))
+            }
             (Chat::Text, false) => json_reply(
                 200,
                 json!({"choices": [{"message": {"role": "assistant", "content": "Hello"},
@@ -292,6 +312,38 @@ fn a_whole_reply_to_a_streaming_request_is_delivered_once() {
     let (state, events, _) = finish(&p, &chat("hi").streaming());
     assert_eq!(state, JobState::Succeeded);
     assert_eq!(texts(&events), ["Hello"]);
+}
+
+/// Deltas cannot be taken back: once text has reached the caller, a refusal that would otherwise
+/// be retried (503) or answered with a new key (401) ends the job, and nothing is sent again.
+#[test]
+fn a_reply_refused_after_its_first_text_is_not_sent_again() {
+    for code in [503, 401] {
+        let fake = Fake::new(Chat::RefusedOnce {
+            code,
+            after_text: true,
+        });
+        let (state, events, _) = finish(&provider(&fake), &chat("hi").streaming());
+        assert!(
+            matches!(state, JobState::Failed { .. }),
+            "{code}: {state:?}"
+        );
+        assert_eq!(texts(&events), ["Hel"], "{code}");
+        assert_eq!(fake.chats(), 1, "{code}");
+    }
+}
+
+/// A stream refused before any text loses nothing: a new key still gets the whole reply, once.
+#[test]
+fn a_stream_refused_before_any_text_is_sent_again() {
+    let fake = Fake::new(Chat::RefusedOnce {
+        code: 401,
+        after_text: false,
+    });
+    let (state, events, _) = finish(&provider(&fake), &chat("hi").streaming());
+    assert_eq!(state, JobState::Succeeded);
+    assert_eq!(texts(&events), ["Hel", "lo"]);
+    assert_eq!(fake.chats(), 2);
 }
 
 #[test]
