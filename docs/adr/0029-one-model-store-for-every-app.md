@@ -9,22 +9,25 @@ LightCraft, EffectCraft and FilmCraft each download models into a folder of thei
 downloader. None of them looks in the shared folder map (ADR 0007), so two apps that use the same
 model download it twice. `ai-client` has the map, but it brings ComfyUI, the hosted services and the
 keychain with it, so the launcher wrote the store's path a second time instead of using it. The map
-also knew a file only by name and size: SAM 3 in ComfyUI's folder is `sam3.safetensors`, an app
-wants `model.safetensors`, so it would download the same 3.4 GB again.
+also knew a file only by name and size: our VitMatte file `vitmatte-base.onnx` is `onnx/model.onnx`
+where it comes from, so a person who has it under that name would download the same 387 MB again.
 
 ## Decision
 
 `craft-ai-models` holds the three rules an app needs, and nothing else: which folders to look in,
-which one to download into, and one download into a folder at a time. `FolderDesk` uses it too, so
-there is one implementation.
+which one to download into, and one download at a time, into a folder and of a model. `FolderDesk`
+uses it too, so there is one implementation.
 
 - A model is its size and SHA-256. The name does not matter for a model of one file. A model of
   several files must have them in one folder under their own names, because its loader opens them so.
 - The suite's own folder is always looked in, also when it is not in the person's list.
 - A checked file is remembered in `verified-models.json` with its size and time of change, so
   only the first app reads it.
-- It never moves, links, renames or deletes a model file. `ModelStore::holds` tells an app that a file
-  is shared, so the app does not offer to delete it as its own.
+- What an app's download leaves is read before it counts as the model, whatever the app checked.
+- It never moves, links, renames, replaces or deletes a model file. When the model's folder has a file
+  of that name with other bytes (damaged, or another version), the model goes into a folder beside it,
+  with part of its SHA-256 in the name. `ModelStore::holds` tells an app that a file is shared, so the
+  app does not offer to delete it as its own.
 - `craft-ai-native` has its secret stores behind the feature `secrets`, on by default. This crate
   leaves it out.
 
@@ -32,6 +35,10 @@ An app keeps its own downloader, licence notice and loader.
 
 ## Consequences
 
+A damaged file stays on the disk until the person removes it. A model that is also damaged in the
+folder beside it is an error that names that folder, not a third copy.
+
 Files an app downloaded into its own folder before are still found by that app only, until the person
 links that folder. Two files with different bytes (SAM 2.1 as ONNX and as safetensors) are two models,
-and both are needed when two engines need them.
+and both are needed when two engines need them. So are the SAM 3 files of ComfyUI
+(`sam3.safetensors`) and of the built-in engine (`model.safetensors`).

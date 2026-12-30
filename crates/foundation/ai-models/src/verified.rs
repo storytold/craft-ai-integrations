@@ -129,6 +129,18 @@ impl Verified {
         };
         self.entries = read(&self.file);
         self.entries.insert(key, entry);
+        self.save();
+    }
+
+    /// Drops what is recorded of the file, from the entries on disk now as [`record`](Self::record).
+    pub(crate) fn remove(&mut self, path: &Path) {
+        self.entries = read(&self.file);
+        if key(&resolved(path)).is_some_and(|key| self.entries.remove(&key).is_some()) {
+            self.save();
+        }
+    }
+
+    fn save(&mut self) {
         if self.entries.len() > MAX_ENTRIES {
             self.entries.retain(|path, _| Path::new(path).is_file());
         }

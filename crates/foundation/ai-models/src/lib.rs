@@ -16,7 +16,7 @@
 //!     sha256: "0000000000000000000000000000000000000000000000000000000000000000",
 //! };
 //! let cancel = std::sync::atomic::AtomicBool::new(false);
-//! // Uses the copy another app has, or runs the app's own checked download.
+//! // Uses the copy another app has, or runs the app's own download and checks what it left.
 //! let _path = store.obtain_file("my-model", &model, &cancel, &mut |_, _| {}, my_download)?;
 //! # Ok(())
 //! # }
@@ -26,7 +26,8 @@
 //!
 //! - A model is its bytes: size and SHA-256. A name alone never identifies one, and a file with the
 //!   right bytes under another name is the same model.
-//! - It never moves, renames, links or deletes a model file.
+//! - It never moves, renames, links, replaces or deletes a model file. A model whose name is taken by
+//!   other bytes goes into a folder beside them.
 //! - The person's own choice of download folder always wins over the suite's suggestion.
 
 #![deny(

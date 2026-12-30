@@ -1,5 +1,6 @@
-//! One download into a folder at a time, over all apps.
+//! One download into a folder, and of a model, at a time, over all apps.
 
+use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,6 +9,7 @@ use std::time::Duration;
 use craft_ai_core::{AiError, ErrorKind};
 use sha2::{Digest, Sha256};
 
+use crate::find::Wanted;
 use crate::place::same_place_key;
 use crate::store::ModelStore;
 
@@ -34,6 +36,27 @@ impl ModelStore {
             waiting,
         )
     }
+
+    /// Waits until no other caller gets any of these files through [`obtain_file`](Self::obtain_file)
+    /// or [`obtain_set`](Self::obtain_set), into whatever folder, and keeps others out until the
+    /// returned files are dropped. In one order for everybody, so two sets that share files do not
+    /// wait for each other.
+    pub(crate) fn model_locks(
+        &self,
+        wanted: &[Wanted<'_>],
+        cancel: &AtomicBool,
+    ) -> Result<Vec<File>, AiError> {
+        let models: BTreeSet<_> = wanted
+            .iter()
+            .map(|file| file.sha256.to_ascii_lowercase())
+            .collect();
+        models
+            .iter()
+            // Not a path, so it is never the name of a folder's lock.
+            .map(|sha256| lock_file(self.shared().path(), &format!("sha256:{sha256}")))
+            .map(|lock| wait_for(&lock, cancel, &mut || Ok(())))
+            .collect()
+    }
 }
 
 /// The lock file for downloads into `destination`: the same one for every spelling of that folder,
@@ -48,7 +71,12 @@ fn lock_path(shared: &Path, destination: &Path) -> PathBuf {
             Some(std::fs::canonicalize(above).ok()?.join(rest))
         })
         .unwrap_or_else(|| destination.to_owned());
-    let digest = Sha256::digest(same_place_key(&place).as_bytes());
+    lock_file(shared, &same_place_key(&place))
+}
+
+/// The lock file for `what`, beside the shared store.
+fn lock_file(shared: &Path, what: &str) -> PathBuf {
+    let digest = Sha256::digest(what.as_bytes());
     let id: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
     shared.with_file_name(format!("model-{id}.download.lock"))
 }

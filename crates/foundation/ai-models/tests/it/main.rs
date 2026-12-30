@@ -1,9 +1,12 @@
 //! One models folder for every app: what is found, what is not, and where a new model goes.
 
+mod obtain;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use craft_ai_core::AiError;
 use craft_ai_core::model_folders::{FolderOrigin, ModelFolder};
 use craft_ai_models::{Check, ModelStore, ObtainError, Wanted};
 use craft_ai_native::shared::SharedStore;
@@ -118,16 +121,16 @@ fn same(found: Option<PathBuf>, expected: &Path) {
     );
 }
 
-/// The case that wasted 3.4 GB: ComfyUI has the model under its own name, an app wants it under
-/// another. A file of the same name and size with other bytes is not the model.
+/// The case that wastes 387 MB: the person has the VitMatte file as its source names it, an app wants
+/// it under the name in our catalogue. A file of that name and size with other bytes is not the model.
 #[test]
 fn a_model_another_program_named_differently_is_found() {
     let pc = Computer::new();
     pc.link("comfy", FolderOrigin::ComfyUi, false);
-    pc.write("models/app/model.safetensors", b"other weights");
-    let there = pc.write("comfy/sam3/sam3.safetensors", b"model weights");
+    pc.write("models/app/vitmatte-base.onnx", b"other weights");
+    let there = pc.write("comfy/vitmatte/model.onnx", b"model weights");
     let sha = sha256(b"model weights");
-    let file = wanted("model.safetensors", b"model weights", &sha);
+    let file = wanted("vitmatte-base.onnx", b"model weights", &sha);
     same(find(&pc.app(), &file).0, &there);
 }
 
@@ -136,7 +139,9 @@ fn a_model_another_program_named_differently_is_found() {
 #[test]
 fn a_download_not_in_place_yet_is_not_found() {
     let pc = Computer::new();
-    pc.write("models/m/a.onnx.part", b"weights");
+    for end in ["part", "tmp", "incomplete", "CRDOWNLOAD"] {
+        pc.write(&format!("models/m/a.onnx.{end}"), b"weights");
+    }
     let sha = sha256(b"weights");
     let file = wanted("a.onnx", b"weights", &sha);
     assert_eq!(find(&pc.app(), &file).0, None);
@@ -319,9 +324,10 @@ fn cancel_is_not_the_same_as_not_found() {
     let pc = Computer::new();
     let sha = sha256(b"weights");
     let file = wanted("a.onnx", b"weights", &sha);
-    let ask = |cancelled: bool| {
-        let cancel = AtomicBool::new(cancelled);
-        let mut progress = |_, _| {};
+    // Canceled before the search, or not until the first file is being read.
+    let ask = |before: bool, reading: bool| {
+        let cancel = AtomicBool::new(before);
+        let mut progress = |_, _| cancel.store(reading, Ordering::Relaxed);
         let mut check = Check::Hash {
             cancel: &cancel,
             progress: &mut progress,
@@ -330,20 +336,32 @@ fn cancel_is_not_the_same_as_not_found() {
         [set, pc.app().find_file(&file, &mut check)].map(|answer| answer.map_err(|e| e.kind))
     };
     let stopped = Err(craft_ai_core::ErrorKind::Cancelled);
-    assert_eq!(ask(true), [stopped.clone(), stopped.clone()], "no file");
+    assert_eq!(
+        ask(true, false),
+        [stopped.clone(), stopped.clone()],
+        "no file"
+    );
     let first = pc.write("models/a/a.onnx", b"weights");
-    assert_eq!(ask(true), [stopped.clone(), stopped.clone()], "one to read");
+    assert_eq!(
+        ask(true, false),
+        [stopped.clone(), stopped.clone()],
+        "one to read"
+    );
 
     // A copy that was checked before does not turn a cancelled reading into an answer.
     std::fs::remove_file(&first).unwrap();
     pc.write("models/b/a.onnx", b"weights");
     assert!(
-        ask(false)
+        ask(false, false)
             .iter()
             .all(|answer| matches!(answer, Ok(Some(_))))
     );
     pc.write("models/a/a.onnx", b"weights");
-    assert_eq!(ask(true)[0], stopped, "one to read before a checked one");
+    assert_eq!(
+        ask(false, true)[0],
+        stopped,
+        "one to read before a checked one"
+    );
 }
 
 /// Every app gets the same folder, and it is in the list the launcher shows.
@@ -430,9 +448,12 @@ fn apps_that_want_a_model_at_once_download_it_once() {
                 downloads.fetch_add(1, Ordering::SeqCst);
                 std::fs::create_dir_all(folder).unwrap();
                 std::thread::sleep(Duration::from_millis(50));
-                let bytes: &[u8] = if fails { b"weigh" } else { b"weights" };
-                std::fs::write(folder.join("a.onnx"), bytes).unwrap();
-                if fails { Err("cut") } else { Ok(()) }
+                if fails {
+                    std::fs::write(folder.join("a.onnx.part"), b"weigh").unwrap();
+                    return Err("cut");
+                }
+                std::fs::write(folder.join("a.onnx"), b"weights").unwrap();
+                Ok(())
             })
     };
     assert!(matches!(get(true), Err(ObtainError::Download("cut"))));

@@ -13,6 +13,7 @@ use craft_ai_client::{
 };
 use craft_ai_core::{AiError, ErrorKind};
 use craft_ai_features::{NativeRoute, Source, enlarge_picture};
+use craft_ai_models::ModelStore;
 use craft_ai_native::shared::SharedStore;
 use download_lock::hold_download_lock;
 use sha2::{Digest, Sha256};
@@ -148,6 +149,23 @@ fn a_damaged_file_is_downloaded_again() {
     std::fs::write(&path, vec![0; model().len()]).unwrap();
     assert_eq!(plainly(&desk, &route(&server.url)).unwrap(), path);
     assert_eq!(std::fs::read(&path).unwrap(), model());
+}
+
+/// A file that every app has as checked and that was then damaged, with its size and time kept, is
+/// refused by its checksum. The list of checked files does not bring it back as the model.
+#[test]
+fn a_damaged_file_that_counts_as_checked_is_downloaded_again() {
+    let server = serving(model());
+    let (dir, desk, models) = world();
+    let route = route(&server.url);
+    let path = target(&models);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, vec![0; model().len()]).unwrap();
+    ModelStore::new(SharedStore::new(dir.path().join("connections.json")))
+        .remember(&path, &route.models[0].sha256);
+    assert_eq!(plainly(&desk, &route).unwrap(), path);
+    assert_eq!(std::fs::read(&path).unwrap(), model());
+    assert_eq!(server.count(), 1);
 }
 
 /// A full-size file that cannot be read may be intact, so it is reported and left where it is.

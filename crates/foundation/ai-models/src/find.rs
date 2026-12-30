@@ -34,6 +34,17 @@ pub enum Check<'a> {
     },
 }
 
+/// How a file is named while it is still being downloaded: by our own downloader, by the apps, by
+/// Hugging Face's tools and by browsers.
+const UNFINISHED: [&str; 6] = [
+    "part",
+    "tmp",
+    "partial",
+    "incomplete",
+    "crdownload",
+    "download",
+];
+
 impl ModelStore {
     /// A file with `wanted`'s bytes, under whatever name it has. `None` when no shared folder holds
     /// one, or when it was not checked yet and `check` is [`Check::Known`].
@@ -45,10 +56,10 @@ impl ModelStore {
         let mut verified = Verified::load(self.shared());
         let mut candidates = Vec::new();
         for folder in self.folders()? {
-            candidates.extend(files_of_size(&folder, &[wanted.size]));
+            candidates.extend(files_of_size(&folder, &[wanted.size], &|| go_on(check))?);
         }
         // A download that is complete but not in place yet: it gets its real name in a moment.
-        candidates.retain(|(path, _)| path.extension().is_none_or(|e| e != "part"));
+        candidates.retain(|(path, _)| !is_unfinished(path));
         // The expected name first: most likely right, so the fewest files are read.
         candidates.sort_by_key(|(path, _)| !has_name(path, wanted.filename));
         let known = |path: &Path| verified.matches(path, wanted.sha256) == Some(true);
@@ -76,8 +87,8 @@ impl ModelStore {
         };
         let mut verified = Verified::load(self.shared());
         for folder in self.folders()? {
-            for (path, _) in files_of_size(&folder, &[first.size]) {
-                let Some(folder) = path.parent().filter(|_| has_name(&path, first.filename)) else {
+            for (path, _) in files_of_size(&folder, &[first.size], &|| go_on(check))? {
+                let Some(folder) = folder_of(&path, first.filename) else {
                     continue;
                 };
                 if holds_all(&mut verified, folder, wanted, check)? {
@@ -94,10 +105,18 @@ impl ModelStore {
     pub fn remember(&self, path: &Path, sha256: &str) {
         Verified::load(self.shared()).record(path, sha256);
     }
+
+    /// Forgets what is recorded of the file at `path`, so the next search reads it. For a file the
+    /// caller has just read and found to have other bytes: size and time of change can be the same as
+    /// before the damage.
+    pub fn forget(&self, path: &Path) {
+        Verified::load(self.shared()).remove(path);
+    }
 }
 
-/// An error once the person has cancelled. Asked after each reading, and before a search says "not
-/// there": with no file to read nothing else asked, and that answer makes an app download.
+/// An error once the person has cancelled. Asked while folders are listed, which can take long on a
+/// network drive, after each reading, and before a search says "not there": that answer makes an app
+/// download.
 fn go_on(check: &Check<'_>) -> Result<(), AiError> {
     match check {
         Check::Hash { cancel, .. } if cancel.load(Ordering::Relaxed) => Err(AiError::cancelled()),
@@ -105,8 +124,20 @@ fn go_on(check: &Check<'_>) -> Result<(), AiError> {
     }
 }
 
+/// Whether `path` ends in `name`, which may have folders in it (`onnx/model.onnx`).
 fn has_name(path: &Path, name: &str) -> bool {
-    path.file_name().is_some_and(|n| n == name)
+    path.ends_with(name)
+}
+
+/// The folder that holds the file at `path` as `name`: with `name` in a sub-folder, the one above it.
+fn folder_of<'a>(path: &'a Path, name: &str) -> Option<&'a Path> {
+    let up = Path::new(name).components().count();
+    path.ancestors().nth(up).filter(|_| has_name(path, name))
+}
+
+fn is_unfinished(path: &Path) -> bool {
+    let end = path.extension().unwrap_or_default();
+    UNFINISHED.iter().any(|e| end.eq_ignore_ascii_case(e))
 }
 
 /// Whether every file of `wanted` is in `folder`. Sizes come first: nothing is read for a folder
@@ -133,7 +164,7 @@ fn holds_all(
 
 /// Whether the file at `path` has `wanted`'s bytes. One that cannot be read does not. Cancel is an
 /// error at once: taken for "no", the search would go on and could still give another copy.
-fn is_model(
+pub(crate) fn is_model(
     verified: &mut Verified,
     path: &Path,
     wanted: &Wanted<'_>,
@@ -142,9 +173,22 @@ fn is_model(
     if let Some(answer) = verified.matches(path, wanted.sha256) {
         return Ok(answer);
     }
+    match check {
+        Check::Known => Ok(false),
+        Check::Named => Ok(has_name(path, wanted.filename)),
+        Check::Hash { .. } => has_bytes(verified, path, wanted, check),
+    }
+}
+
+/// [`is_model`] from the bytes alone, whatever is recorded of the file. Only [`Check::Hash`] reads.
+pub(crate) fn has_bytes(
+    verified: &mut Verified,
+    path: &Path,
+    wanted: &Wanted<'_>,
+    check: &mut Check<'_>,
+) -> Result<bool, AiError> {
     let answer = match check {
-        Check::Known => false,
-        Check::Named => has_name(path, wanted.filename),
+        Check::Known | Check::Named => false,
         Check::Hash { cancel, progress } => verified
             .hash(path, cancel, progress)
             .is_some_and(|sha256| sha256.eq_ignore_ascii_case(wanted.sha256)),

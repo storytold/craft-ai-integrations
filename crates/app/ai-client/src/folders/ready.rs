@@ -53,14 +53,14 @@ impl FolderDesk {
             .map(|f| Path::new(&f.path).join(folder));
         if let Some(directory) = &chosen
             && let Some(route) = as_found(route, directory)
-            && let Some(found) = checked(&route, directory, cancel, progress)?
+            && let Some(found) = self.checked(&route, directory, cancel, progress)?
         {
             return Ok(found);
         }
         for directory in self.candidates(route)?.into_keys() {
             if chosen.as_ref() != Some(&directory)
                 && let Some(route) = as_found(route, &directory)
-                && let Some(found) = checked(&route, &directory, cancel, progress)?
+                && let Some(found) = self.checked(&route, &directory, cancel, progress)?
             {
                 return Ok(found);
             }
@@ -75,7 +75,7 @@ impl FolderDesk {
         make(&destination)?;
         // The caller that held the lock before may have finished the download.
         if all_there(route, &destination)
-            && let Some(found) = checked(route, &destination, cancel, progress)?
+            && let Some(found) = self.checked(route, &destination, cancel, progress)?
         {
             return Ok(found);
         }
@@ -100,6 +100,29 @@ impl FolderDesk {
         };
         install_into(route, &destination, request)?;
         Ok(destination.join(&weights.filename))
+    }
+
+    /// The weights file when every file in `directory` passes its checksum, `None` when one does not
+    /// or cannot be read. Cancel is an error.
+    fn checked(
+        &self,
+        route: &NativeRoute,
+        directory: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(usize, Progress),
+    ) -> Result<Option<PathBuf>, AiError> {
+        match verify_directory(route, directory, cancel, progress) {
+            Ok(weights) => Ok(Some(weights)),
+            Err(e) if e.kind == ErrorKind::Cancelled => Err(e),
+            Err(_) => {
+                // Damaged with its size and time kept, the file still counts as checked in the store,
+                // and `other_name` would give back the one that was refused here.
+                for file in &route.models {
+                    self.models.forget(&directory.join(&file.filename));
+                }
+                Ok(None)
+            }
+        }
     }
 
     /// A model of one file, found by its bytes: ComfyUI or another app may have it under a name of
@@ -186,21 +209,6 @@ fn as_found<'a>(route: &'a NativeRoute, directory: &Path) -> Option<Cow<'a, Nati
     let mut route = route.clone();
     route.models.first_mut()?.filename = name;
     Some(Cow::Owned(route))
-}
-
-/// The weights file when every file in `directory` passes its checksum, `None` when one does not
-/// or cannot be read. Cancel is an error.
-fn checked(
-    route: &NativeRoute,
-    directory: &Path,
-    cancel: &AtomicBool,
-    progress: &mut dyn FnMut(usize, Progress),
-) -> Result<Option<PathBuf>, AiError> {
-    match verify_directory(route, directory, cancel, progress) {
-        Ok(weights) => Ok(Some(weights)),
-        Err(e) if e.kind == ErrorKind::Cancelled => Err(e),
-        Err(_) => Ok(None),
-    }
 }
 
 /// Whether the file passes its checksum. Cancel is an error, and so is a file that cannot be read:
