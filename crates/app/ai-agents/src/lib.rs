@@ -6,7 +6,10 @@
 //! ```json
 //! { "version": 1, "apps": [
 //!   { "id": "photocraft", "name": "PhotoCraft",
-//!     "command": "C:/Program Files/PhotoCraft/photocraft-cli.exe", "args": ["mcp"] } ] }
+//!     "command": "C:/Program Files/PhotoCraft/photocraft-cli.exe",
+//!     "args": ["mcp",
+//!       "--automation-read-root", "C:/Users/Ana/Documents/ArtCraft/Agents/PhotoCraft",
+//!       "--automation-write-root", "C:/Users/Ana/Documents/ArtCraft/Agents/PhotoCraft"] } ] }
 //! ```
 //!
 //! Turning the switch off removes the list. Three kinds of programs use it, all through this crate:
@@ -79,7 +82,11 @@ pub struct AppEntry {
     pub name: String,
     /// The CLI to run.
     pub command: PathBuf,
-    /// Its arguments (`["mcp"]`).
+    /// Passed unchanged to the row's command. For Flatpak rows, `command` is the absolute path
+    /// to the `flatpak` executable and `args` starts with `run`. When omitted,
+    /// `args` defaults to `["mcp"]`. An explicit `[]` stays empty. An app's `mcp` command requires
+    /// `--automation-read-root` and `--automation-write-root`, each naming an existing folder.
+    /// Both may name the same folder.
     pub args: Vec<String>,
 }
 
