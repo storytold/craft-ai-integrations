@@ -6,7 +6,7 @@
 //!
 //! | Module | What it holds |
 //! |---|---|
-//! | [`secrets`] | the [`SecretStore`](secrets::SecretStore) trait and its stores: OS keychain, passphrase-encrypted file, environment, in-memory, and a layered chain |
+//! | `secrets` (feature `secrets`, on by default) | the `SecretStore` trait and its stores: OS keychain, passphrase-encrypted file, environment, in-memory, and a layered chain |
 //! | [`shared`] | [`SharedStore`](shared::SharedStore): the launcher's versioned connections file, read by apps, updated under a lock with an atomic write |
 //! | [`ConsentFile`] | one app's consent ledger on disk; damage makes the app ask again |
 //! | [`HistoryFile`] | the shared request log (`jobs.jsonl`): locked appends, size-capped rotation, tolerant reads |
@@ -36,6 +36,7 @@ mod fsutil;
 mod history_file;
 pub mod owner_only;
 pub mod paths;
+#[cfg(feature = "secrets")]
 pub mod secrets;
 pub mod shared;
 

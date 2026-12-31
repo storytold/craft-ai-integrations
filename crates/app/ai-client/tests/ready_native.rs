@@ -13,6 +13,7 @@ use craft_ai_client::{
 };
 use craft_ai_core::{AiError, ErrorKind};
 use craft_ai_features::{NativeRoute, Source, enlarge_picture};
+use craft_ai_models::{Check, ModelStore, Wanted};
 use craft_ai_native::shared::SharedStore;
 use download_lock::hold_download_lock;
 use sha2::{Digest, Sha256};
@@ -32,16 +33,20 @@ fn model() -> Vec<u8> {
     (0..5000u32).map(|i| (i % 251) as u8).collect()
 }
 
+fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// The enlarging model's route with a small made-up file at `base`.
 fn route(base: &str) -> NativeRoute {
     let mut route = enlarge_picture();
     let bytes = model();
     let file = &mut route.models[0];
     file.size_bytes = bytes.len() as u64;
-    file.sha256 = Sha256::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    file.sha256 = sha256(&bytes);
     file.source = Source::Url {
         url: format!("{base}/{}", file.filename),
     };
@@ -150,6 +155,39 @@ fn a_damaged_file_is_downloaded_again() {
     assert_eq!(std::fs::read(&path).unwrap(), model());
 }
 
+/// A file that every app has as checked and that a failing disk then damaged, which changes no time, is
+/// refused by its checksum. The list of checked files does not bring it back as the model.
+#[test]
+fn a_damaged_file_that_counts_as_checked_is_downloaded_again() {
+    let server = serving(model());
+    let (dir, desk, models) = world();
+    let route = route(&server.url);
+    let path = target(&models);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, vec![0; model().len()]).unwrap();
+    // The damaged file is read and recorded, then its entry gets the SHA-256 it had before.
+    let zeros = sha256(&vec![0; model().len()]);
+    let damaged = Wanted {
+        filename: &route.models[0].filename,
+        size: model().len() as u64,
+        sha256: &zeros,
+    };
+    let store = ModelStore::new(SharedStore::new(dir.path().join("connections.json")));
+    let cancel = AtomicBool::new(false);
+    let mut check = Check::Hash {
+        cancel: &cancel,
+        progress: &mut |_, _| {},
+    };
+    assert!(store.find_file(&damaged, &mut check).unwrap().is_some());
+    let list = dir.path().join("verified-models.json");
+    let text = std::fs::read_to_string(&list).unwrap();
+    assert!(text.contains(&zeros));
+    std::fs::write(&list, text.replace(&zeros, &route.models[0].sha256)).unwrap();
+    assert_eq!(plainly(&desk, &route).unwrap(), path);
+    assert_eq!(std::fs::read(&path).unwrap(), model());
+    assert_eq!(server.count(), 1);
+}
+
 /// A full-size file that cannot be read may be intact, so it is reported and left where it is.
 #[cfg(unix)]
 #[test]
@@ -169,7 +207,8 @@ fn a_file_that_cannot_be_read_is_not_deleted() {
     assert!(path.exists());
 }
 
-/// A copy in a folder the person linked is used where it is, whatever damaged copies there are.
+/// A copy in a folder the person linked is used where it is, whatever damaged copies there are. Also a
+/// model of several files, which the search by bytes alone does not look for.
 #[test]
 fn a_copy_in_a_linked_folder_is_used_in_place() {
     let (dir, desk, models) = world();
@@ -182,12 +221,19 @@ fn a_copy_in_a_linked_folder_is_used_in_place() {
         let copy = target(&root);
         std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
         std::fs::write(&copy, bytes).unwrap();
+        std::fs::write(copy.with_file_name("extra.json"), model()).unwrap();
         if root != models {
             desk.add(&root, None).unwrap();
         }
     }
-    let found = plainly(&desk, &route(&Server::dead_url())).unwrap();
-    assert_eq!(found, target(&good));
+    let one = route(&Server::dead_url());
+    let mut several = one.clone();
+    let mut extra = one.models[0].clone();
+    extra.filename = "extra.json".into();
+    several.models.push(extra);
+    for route in [one, several] {
+        assert_eq!(plainly(&desk, &route).unwrap(), target(&good));
+    }
 }
 
 /// A linked copy whose name differs in letter case is used under the name it has.
@@ -208,6 +254,21 @@ fn a_copy_named_in_other_letters_is_used_in_place() {
         // The deliberate-bug checker reads this line: the usual name opens the copy here anyway.
         eprintln!("skipped: this file system ignores letter case");
     }
+}
+
+/// A linked copy under another name altogether, as ComfyUI and other apps keep one, is used where it
+/// is. A model is its bytes, so the same gigabytes are never downloaded a second time.
+#[test]
+fn a_copy_under_another_name_is_used_in_place() {
+    let (dir, desk, models) = world();
+    let root = dir.path().join("linked");
+    let copy = root.join("upscale_models").join("their-own-name.onnx");
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::write(&copy, model()).unwrap();
+    desk.add(&root, None).unwrap();
+    let found = plainly(&desk, &route(&Server::dead_url())).unwrap();
+    assert_eq!(found, copy);
+    assert!(!target(&models).exists());
 }
 
 /// A download folder that has gone is reported, not made again somewhere under its old name.

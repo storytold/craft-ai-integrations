@@ -8,15 +8,21 @@ rust-version.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+default = ["secrets"]
+# The secret stores. An app that only needs the shared store and its folders leaves this out, and with
+# it the keychain and encryption crates.
+secrets = ["dep:argon2", "dep:chacha20poly1305", "dep:getrandom", "dep:keyring"]
+
 [dependencies]
 craft-ai-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 dirs = "7"
-argon2 = "0.6"
-chacha20poly1305 = "0.11"
-getrandom = "0.4"
-keyring = "4"
+argon2 = { version = "0.6", optional = true }
+chacha20poly1305 = { version = "0.11", optional = true }
+getrandom = { version = "0.4", optional = true }
+keyring = { version = "4", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # Owner-only access lists for private files: the named `unsafe` exception in `src/owner_only/win_acl.rs`.
@@ -27,3 +33,7 @@ tempfile = "3"
 
 [lints]
 workspace = true
+
+[[test]]
+name = "no_leaks"
+required-features = ["secrets"]

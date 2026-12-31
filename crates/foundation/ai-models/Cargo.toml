@@ -1,0 +1,27 @@
+[package]
+name = "craft-ai-models"
+description = "The one place on this computer that model files are kept in: finds a model any Craft app already has, and says where a new one goes. Native only."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+craft-ai-core.workspace = true
+# Without `secrets`: an app that only looks for a model file needs no keychain and no encryption.
+craft-ai-native = { path = "../ai-native", package = "craft-ai-native", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+
+[target.'cfg(windows)'.dependencies]
+# The number of a file, from a safe call. The standard library has none on Windows yet.
+winapi-util = "0.1.11"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

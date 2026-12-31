@@ -2070,6 +2070,7 @@ dependencies = [
  "craft-ai-features",
  "craft-ai-gemini",
  "craft-ai-media",
+ "craft-ai-models",
  "craft-ai-native",
  "craft-ai-openai",
  "craft-ai-sam3",
@@ -2281,6 +2282,19 @@ dependencies = [
  "time",
  "ureq 3.5.1",
  "url",
+]
+
+[[package]]
+name = "craft-ai-models"
+version = "0.1.0"
+dependencies = [
+ "craft-ai-core",
+ "craft-ai-native",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "winapi-util",
 ]
 
 [[package]]

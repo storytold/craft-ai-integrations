@@ -10,6 +10,7 @@ use std::path::Path;
 use craft_ai_comfy_env::{FolderScan, KnownFile, render_extra_paths, scan_model_folder};
 use craft_ai_core::model_folders::{FolderOrigin, ModelFolder};
 use craft_ai_core::{AiError, ErrorKind};
+use craft_ai_models::{ModelStore, same_place_key};
 use craft_ai_native::shared::SharedStore;
 
 /// What adding a folder found.
@@ -21,6 +22,8 @@ pub struct FolderAdded {
 
 pub struct FolderDesk {
     shared: SharedStore,
+    /// The part every app shares, also those that do not use this client.
+    models: ModelStore,
 }
 
 mod native;
@@ -31,7 +34,10 @@ pub use setup::{CheckedNative, NativeSetupPlan};
 
 impl FolderDesk {
     pub fn new(shared: SharedStore) -> Self {
-        Self { shared }
+        Self {
+            models: ModelStore::new(shared.clone()),
+            shared,
+        }
     }
 
     /// Reads the shared folder map without changing the registered folders.
@@ -115,24 +121,12 @@ impl FolderDesk {
     /// The folder new downloads go to, made if there is none yet: the folder the suite suggests
     /// ([`suggested_models_dir`](craft_ai_native::paths::suggested_models_dir)). This is the
     /// whole of "pick a place" for a person who accepts the suggestion, and it never moves or
-    /// changes a folder they already chose.
+    /// changes a folder they already chose. The rule itself is [`ModelStore`]'s.
     pub fn ensure_default(&self) -> Result<ModelFolder, AiError> {
-        self.ensure_default_suggesting(craft_ai_native::paths::suggested_models_dir())
-    }
-
-    /// [`ensure_default`](Self::ensure_default) with the computer's suggestion given, or `None`
-    /// when it has none. A folder the person already chose is returned without needing one.
-    fn ensure_default_suggesting(
-        &self,
-        suggested: Option<std::path::PathBuf>,
-    ) -> Result<ModelFolder, AiError> {
-        if let Some(folder) = self.chosen_default()? {
-            return Ok(folder);
+        match craft_ai_native::paths::suggested_models_dir() {
+            Some(suggested) => self.ensure_default_at(&suggested),
+            None => self.models.ensure_chosen(),
         }
-        let suggested = suggested.ok_or_else(|| {
-            AiError::invalid("this computer gives no place for app files; choose a model folder")
-        })?;
-        self.add_suggested(&suggested)
     }
 
     /// [`ensure_default`](Self::ensure_default) with the suggested folder given. Returns the
@@ -143,51 +137,18 @@ impl FolderDesk {
         if let Some(folder) = self.chosen_default()? {
             return Ok(folder);
         }
-        self.add_suggested(suggested)
-    }
-
-    /// Makes `path` the default. When another app chose a default first, returns that folder.
-    fn add_suggested(&self, path: &Path) -> Result<ModelFolder, AiError> {
-        match self.add_new(path, Some("ArtCraft models")) {
-            Ok(added) if added.folder.default => Ok(added.folder),
-            // Another app chose a default while this folder was read.
-            Ok(_) => self.choose_listed(
-                path,
-                AiError::new(ErrorKind::Internal, "no model folder could be chosen"),
-            ),
-            Err(error) if path.is_dir() => self.choose_listed(path, error),
-            Err(error) => self.chosen_default()?.ok_or(error),
+        let store = self.models.clone().with_suite_folder(suggested);
+        let mut folder = store.ensure_chosen()?;
+        // It may hold files already, from an app that puts them there without a list.
+        if folder.kinds.is_empty() {
+            folder.kinds = self.rescan(&folder.id)?.kinds;
         }
-    }
-
-    /// The default folder, or the listed folder at `path` made the default when there is none.
-    /// `otherwise` is the error when `path` is not in the list, or is another program's folder.
-    fn choose_listed(&self, path: &Path, otherwise: AiError) -> Result<ModelFolder, AiError> {
-        let place = same_place_key(path);
-        self.shared.try_update(|store| {
-            let chosen = |f: &&ModelFolder| f.origin == FolderOrigin::Chosen;
-            let mut folders = store.model_folders.iter().filter(chosen);
-            if let Some(folder) = folders.clone().find(|f| f.default) {
-                return Ok(folder.clone());
-            }
-            let mut folder = folders
-                .find(|f| same_place_key(Path::new(&f.path)) == place)
-                .cloned()
-                .ok_or(otherwise)?;
-            for f in &mut store.model_folders {
-                f.default = f.id == folder.id;
-            }
-            folder.default = true;
-            Ok(folder)
-        })?
+        Ok(folder)
     }
 
     /// Returns only an explicitly selected default, never a merely linked folder.
     fn chosen_default(&self) -> Result<Option<ModelFolder>, AiError> {
-        Ok(self
-            .list()?
-            .into_iter()
-            .find(|f| f.origin == FolderOrigin::Chosen && f.default))
+        self.models.chosen_folder()
     }
 
     /// Reads the folder again, for files added or moved since. Replaces its map.
@@ -276,23 +237,6 @@ fn scan(path: &Path) -> Result<FolderScan, AiError> {
         .map_err(|e| AiError::new(ErrorKind::InvalidRequest, e.to_string()))
 }
 
-/// Two spellings of one place compare equal: resolved when the folder exists. Case is ignored only
-/// where the file system ignores it (Windows, macOS); on Linux `/Models` and `/models` are two
-/// different folders.
-fn same_place_key(path: &Path) -> String {
-    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let text = resolved.to_string_lossy();
-    // Windows resolves a folder that exists to the `\\?\C:\...` form and one that does not to the
-    // plain form; drop the prefix so the two spellings still meet.
-    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
-    let text = text.trim_end_matches(['/', '\\']);
-    if cfg!(any(windows, target_os = "macos")) {
-        text.to_lowercase()
-    } else {
-        text.to_owned()
-    }
-}
-
 /// A label the store will accept: control characters dropped, at most 120 characters.
 fn tidy_label(name: &str) -> String {
     name.chars()
@@ -330,46 +274,6 @@ fn unique_id(name: &str, taken: &[ModelFolder]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Two spellings of one place are the same folder only where the file system ignores case,
-    /// and a trailing separator never makes a different place.
-    #[test]
-    fn case_matters_only_where_the_file_system_says_so() {
-        let upper = same_place_key(Path::new("/No/Such/Models"));
-        let lower = same_place_key(Path::new("/no/such/models/"));
-        assert_eq!(upper == lower, cfg!(any(windows, target_os = "macos")));
-        assert_eq!(
-            same_place_key(Path::new("/no/such/models")),
-            lower,
-            "a trailing separator never makes a different place"
-        );
-    }
-
-    /// With no suggestion from the computer, a folder the person chose is still the default, and
-    /// only a person with no folder at all is told to choose one.
-    #[test]
-    fn a_chosen_folder_needs_no_suggestion() {
-        let dir = tempfile::tempdir().unwrap();
-        let desk = FolderDesk::new(SharedStore::new(dir.path().join("connections.json")));
-        assert!(desk.ensure_default_suggesting(None).is_err());
-        let models = dir.path().join("models");
-        let chosen = desk.add_new(&models, None).unwrap().folder;
-        let found = desk.ensure_default_suggesting(None).unwrap();
-        assert_eq!(found.id, chosen.id);
-        assert!(found.default, "the only chosen folder becomes the default");
-    }
-
-    /// When another app chose a default while the suggested folder was being added, that default is
-    /// the folder returned, not the suggested one.
-    #[test]
-    fn a_default_chosen_meanwhile_is_the_folder_returned() {
-        let dir = tempfile::tempdir().unwrap();
-        let desk = FolderDesk::new(SharedStore::new(dir.path().join("connections.json")));
-        let chosen = desk.add_new(&dir.path().join("chosen"), None).unwrap();
-        let folder = desk.add_suggested(&dir.path().join("suggested")).unwrap();
-        assert_eq!(folder.id, chosen.folder.id);
-        assert_eq!(desk.list().unwrap().len(), 2);
-    }
 
     #[test]
     fn a_label_is_made_acceptable_not_refused() {
