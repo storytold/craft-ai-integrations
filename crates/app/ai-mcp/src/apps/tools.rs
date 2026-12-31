@@ -79,7 +79,7 @@ pub fn call(hub: &Hub, name: &str, args: &Value) -> Option<Value> {
         return Some(error_result(&e));
     }
     let result = match name {
-        LIST_APPS => Ok(text_result(&hub.list_apps())),
+        LIST_APPS => hub.list_apps().map(|apps| text_result(&apps)),
         FIND_TOOLS => find(hub, args),
         DESCRIBE_TOOL => str_arg(args, "app")
             .and_then(|app| Ok((app, str_arg(args, "tool")?)))

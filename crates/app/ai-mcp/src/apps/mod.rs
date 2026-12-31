@@ -7,6 +7,7 @@
 //! kept for the life of the gateway.
 
 pub mod child;
+mod consent;
 pub mod registry;
 pub mod search;
 
@@ -17,6 +18,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use child::Conn;
+pub use consent::List;
 use registry::AppEntry;
 
 /// The gateway's tool names.
@@ -32,8 +34,6 @@ pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(600);
 pub const MAX_CALL_TIMEOUT: Duration = Duration::from_secs(3600);
 
 type Connector = dyn Fn(&AppEntry) -> Result<Conn, String> + Send + Sync;
-/// Whether the person still lets agents use the Craft apps ([`registry::switched_on`]).
-type Switch = dyn Fn() -> bool + Send + Sync;
 
 /// What an agent is told while the launcher's switch is off.
 pub const SWITCHED_OFF: &str = "AI agents are turned off for the Craft apps. Turn on ArtCraft Launcher › Settings › AI agents › Let AI agents use Craft apps, then try again.";
@@ -48,8 +48,10 @@ type ToolList = Result<Arc<Vec<Value>>, String>;
 struct Slot {
     conn: Mutex<Option<Conn>>,
     tools: Mutex<Option<Arc<Vec<Value>>>>,
-    /// Agents were turned off while someone held `conn`: [`Hub::check_switch`] could not stop the
-    /// app's server then, so the holder does it when it lets go.
+    /// The row of the launcher's list the server was started from ([`Slot::outdated`]).
+    row: Mutex<Option<AppEntry>>,
+    /// Agents were turned off, or the app was taken off the list or changed in it, while someone
+    /// held `conn`: the server could not be stopped then, so the holder does it when it lets go.
     stop: AtomicBool,
 }
 
@@ -67,11 +69,23 @@ fn try_lock<T>(m: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
 }
 
 impl Slot {
+    /// Stop the app's server now if nobody holds it, otherwise when its holder lets go
+    /// ([`Hub::hold`]). Never waits.
+    fn stop_soon(&self) {
+        // Flag first, then try: a holder that lets go after this sees the flag.
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(mut conn) = try_lock(&self.conn) {
+            self.close(&mut conn);
+            self.stop.store(false, Ordering::SeqCst);
+        }
+    }
+
     /// Stop the app's server (its process is killed when the connection drops) and forget its
     /// tools. The caller holds `conn`.
     fn close(&self, conn: &mut Option<Conn>) {
         *conn = None;
         *lock(&self.tools) = None;
+        *lock(&self.row) = None;
     }
 }
 
@@ -81,7 +95,7 @@ pub struct Hub {
     notes: Vec<String>,
     slots: Vec<Slot>,
     connect: Box<Connector>,
-    switch: Box<Switch>,
+    list: Box<List>,
 }
 
 impl std::fmt::Debug for Hub {
@@ -93,46 +107,26 @@ impl std::fmt::Debug for Hub {
 }
 
 impl Hub {
-    /// A hub that starts each app's real CLI while the launcher's switch is on.
+    /// A hub that starts each app's real CLI while the launcher's list names that app, from the
+    /// row the list holds then.
     pub fn new(apps: Vec<AppEntry>, notes: Vec<String>) -> Self {
         Self::with_connector(apps, notes, Box::new(child::spawn))
-            .with_switch(Box::new(registry::switched_on))
+            .with_list(Box::new(registry::current))
     }
 
-    /// Ask `switch` before every tool call (tests; [`Hub::new`] asks the launcher's app list).
-    pub fn with_switch(mut self, switch: Box<Switch>) -> Self {
-        self.switch = switch;
+    /// Read the launcher's app list with `list` (tests; [`Hub::new`] reads the real one). It is
+    /// asked before each app is listed, searched, started or called.
+    pub fn with_list(mut self, list: Box<List>) -> Self {
+        self.list = list;
         self
     }
 
-    /// `Err` while the person has turned agents off. Every app server this gateway started is
-    /// stopped then, so nothing keeps running on the apps after the switch goes off. One whose
-    /// connection is held (a call, or a moment's look from listing or searching) is stopped by
-    /// its holder when it lets go ([`Self::hold`]), without this answer waiting.
-    pub fn check_switch(&self) -> Result<(), String> {
-        if (self.switch)() {
-            return Ok(());
-        }
-        for slot in &self.slots {
-            // Flag first, then try: a holder that lets go after this sees the flag.
-            slot.stop.store(true, Ordering::SeqCst);
-            if let Some(mut conn) = try_lock(&slot.conn) {
-                slot.close(&mut conn);
-                slot.stop.store(false, Ordering::SeqCst);
-            }
-        }
-        Err(SWITCHED_OFF.into())
-    }
-
-    /// Run `f` holding `slot`'s connection: waiting for it with `wait`, otherwise only if it is
+    /// Run `f` holding app `i`'s connection: waiting for it with `wait`, otherwise only if it is
     /// free (`None` while someone else holds it). After letting it go, stop the app's server if
-    /// agents were turned off meanwhile and [`Self::check_switch`] left that to this holder.
-    fn hold<R>(
-        &self,
-        slot: &Slot,
-        wait: bool,
-        f: impl FnOnce(&mut Option<Conn>) -> R,
-    ) -> Option<R> {
+    /// the list does not stand behind it any more and the stop was left to this holder
+    /// ([`Slot::stop_soon`]).
+    fn hold<R>(&self, i: usize, wait: bool, f: impl FnOnce(&mut Option<Conn>) -> R) -> Option<R> {
+        let (app, slot) = (self.apps.get(i)?, self.slots.get(i)?);
         let mut conn = if wait {
             lock(&slot.conn)
         } else {
@@ -140,12 +134,13 @@ impl Hub {
         };
         let out = f(&mut conn);
         drop(conn);
-        // If someone else holds it now, they see the flag when they let go.
-        if slot.stop.load(Ordering::SeqCst)
+        // If someone else holds it now, they see the flag when they let go. Asked again after
+        // each turn: a stop flagged while this one checked is not missed.
+        while slot.stop.load(Ordering::SeqCst)
             && let Some(mut conn) = try_lock(&slot.conn)
         {
             slot.stop.store(false, Ordering::SeqCst);
-            if !(self.switch)() {
+            if !self.stands(app, slot) {
                 slot.close(&mut conn);
             }
         }
@@ -159,33 +154,58 @@ impl Hub {
         connect: Box<Connector>,
     ) -> Self {
         let slots = apps.iter().map(|_| Slot::default()).collect();
+        let listed = apps.clone();
         Hub {
             apps,
             notes,
             slots,
             connect,
-            switch: Box::new(|| true),
+            list: Box::new(move || Ok(Some(listed.clone()))),
         }
     }
 
-    fn index(&self, app: &str) -> Result<usize, String> {
+    /// The apps the list offers now, by index, each with its row ([`Self::settle`]). `Err` when
+    /// there is no list to go by, which is not the same as a list with no app in it.
+    fn offered(&self) -> Result<Vec<(usize, AppEntry)>, String> {
+        let rows = self.settle();
+        rows.as_ref().map_err(Clone::clone)?;
+        let apps = self.apps.iter().enumerate();
+        Ok(apps
+            .filter_map(|(i, a)| Some((i, consent::row(&rows, a).ok()?)))
+            .collect())
+    }
+
+    /// The index of app `app` and its row, if the list still offers it ([`Self::settle`]).
+    fn index(&self, app: &str) -> Result<(usize, AppEntry), String> {
         let id = app.trim().to_lowercase();
-        self.apps.iter().position(|a| a.id == id).ok_or_else(|| {
-            let known: Vec<&str> = self.apps.iter().map(|a| a.id.as_str()).collect();
-            if known.is_empty() {
-                format!("no Craft app is available to agents (asked for `{app}`); turn agents on in the ArtCraft Launcher")
-            } else {
-                format!("no app `{app}`; available: {}", known.join(", "))
-            }
+        let rows = self.settle();
+        if let Some((i, a)) = self.apps.iter().enumerate().find(|(_, a)| a.id == id) {
+            return consent::row(&rows, a).map(|row| (i, row));
+        }
+        let offers = |a: &&AppEntry| consent::row(&rows, a).is_ok();
+        let known: Vec<&str> = self
+            .apps
+            .iter()
+            .filter(offers)
+            .map(|a| a.id.as_str())
+            .collect();
+        rows.as_ref().map_err(Clone::clone)?;
+        Err(if known.is_empty() {
+            format!(
+                "no Craft app is available to agents (asked for `{app}`); turn agents on in the ArtCraft Launcher"
+            )
+        } else {
+            format!("no app `{app}`; available: {}", known.join(", "))
         })
     }
 
     /// Run `f` on `app`'s connection and its tool list, starting it (or replacing a dead one) and
     /// reading the list first when it isn't known, so the list is never missing while a caller
-    /// holds the app: listing, searching and describing never wait for a call. The switch is
+    /// holds the app: listing, searching and describing never wait for a call. The list is
     /// asked again once the connection is this caller's: a call that waited for the app while
-    /// agents were turned off never starts. One that was running when they were turned off
-    /// finishes, then the app's server is stopped.
+    /// agents were turned off, or the app was taken off the list, never starts, and one whose app
+    /// changed there starts the new program. One that was running then finishes, and the app's
+    /// server is stopped after it.
     fn with_conn<R>(
         &self,
         i: usize,
@@ -194,18 +214,27 @@ impl Hub {
         let (Some(app), Some(slot)) = (self.apps.get(i), self.slots.get(i)) else {
             return Err("no such app".into());
         };
-        let run = |conn: &mut Option<Conn>| {
-            if !(self.switch)() {
+        let attempt = |conn: &mut Option<Conn>| {
+            let row = match consent::row(&self.rows(), app) {
+                Ok(row) => row,
+                Err(e) => {
+                    slot.close(conn);
+                    return Err(e);
+                }
+            };
+            if slot.outdated(Some(&row)) {
                 slot.close(conn);
-                return Err(SWITCHED_OFF.into());
             }
             if conn.as_mut().is_some_and(Conn::take_tools_changed) {
                 *lock(&slot.tools) = None;
             }
+            let mut waited = false;
             if conn.as_ref().is_none_or(|c| c.closed().is_some()) {
                 // A new process may offer other tools than the one it replaces.
                 slot.close(conn);
-                *conn = Some((self.connect)(app)?);
+                *lock(&slot.row) = Some(row.clone());
+                *conn = Some((self.connect)(&row)?);
+                waited = true;
             }
             let Some(c) = conn.as_mut() else {
                 return Err(format!("{} is not connected", app.name));
@@ -214,29 +243,37 @@ impl Hub {
             let list = match known {
                 Some(list) => list,
                 None => {
+                    waited = true;
                     let list = Arc::new(c.list_tools()?);
                     *lock(&slot.tools) = Some(Arc::clone(&list));
                     list
                 }
             };
-            let out = f(c, &list);
-            if !(self.switch)() {
+            // Asked again: the list may have changed while the app started or read its tools.
+            if waited && consent::row(&self.rows(), app)? != row {
+                return Err(consent::changed(&app.name));
+            }
+            f(c, &list)
+        };
+        let run = |conn: &mut Option<Conn>| {
+            let out = attempt(conn);
+            // On every path, a failed start or tool list included: agents may have been turned
+            // off, or the app taken off the list or changed in it, while this ran.
+            if !self.stands(app, slot) {
                 slot.close(conn);
             }
             out
         };
-        self.hold(slot, true, run)
+        self.hold(i, true, run)
             .unwrap_or_else(|| Err(format!("{} is not connected", app.name)))
     }
 
-    /// `app`'s tools, read once and again after the app says they changed. While a call holds
-    /// the app, the list read before it is used: the app can't announce a change mid-call that
-    /// matters to a caller waiting on it anyway.
-    fn tools(&self, i: usize) -> Result<Arc<Vec<Value>>, String> {
-        let Some(slot) = self.slots.get(i) else {
-            return Err("no such app".into());
-        };
-        self.hold(slot, false, |conn| {
+    /// The tools read before from app `i` as `row` names it, unless the app says they changed or
+    /// has stopped. While a call holds the app, the list read before it is used: the app can't
+    /// announce a change mid-call that matters to a caller waiting on it anyway. Never waits.
+    fn known_tools(&self, i: usize, row: &AppEntry) -> Option<Arc<Vec<Value>>> {
+        let slot = self.slots.get(i)?;
+        self.hold(i, false, |conn| {
             let changed = conn.as_mut().is_some_and(Conn::take_tools_changed);
             // An app that changed its tools, or that stopped, gets its list read again: the next
             // use starts it anew, and a restarted app may offer other tools.
@@ -244,24 +281,29 @@ impl Hub {
                 *lock(&slot.tools) = None;
             }
         });
-        if let Some(t) = lock(&slot.tools).as_ref() {
-            return Ok(Arc::clone(t));
+        slot.tools_of(row)
+    }
+
+    /// App `i`'s tools, for an agent that looks: the known ones, or read now.
+    fn tools(&self, i: usize, row: &AppEntry) -> Result<Arc<Vec<Value>>, String> {
+        if let Some(known) = self.known_tools(i, row) {
+            return Ok(known);
         }
+        self.not_busy_with_old(i, row)?;
         self.with_conn(i, |_, list| Ok(Arc::clone(list)))
     }
 
-    /// `craft_list_apps`.
-    pub fn list_apps(&self) -> Value {
+    /// `craft_list_apps`: the apps the list offers now.
+    pub fn list_apps(&self) -> Result<Value, String> {
         let apps: Vec<Value> = self
-            .apps
-            .iter()
-            .zip(&self.slots)
-            .map(|(a, s)| {
+            .offered()?
+            .into_iter()
+            .map(|(i, a)| {
                 let mut o = Map::new();
                 o.insert("app".into(), json!(a.id));
                 o.insert("name".into(), json!(a.name));
                 // A call holds the connection: the app runs, and is busy with it.
-                let running = self.hold(s, false, |c| {
+                let running = self.hold(i, false, |c| {
                     c.as_ref().is_some_and(|c| c.closed().is_none())
                 });
                 let started = match running {
@@ -272,7 +314,7 @@ impl Hub {
                     }
                 };
                 o.insert("started".into(), json!(started));
-                if let Some(t) = lock(&s.tools).as_ref() {
+                if let Some(t) = self.slots.get(i).and_then(|s| s.tools_of(&a)) {
                     o.insert("tools".into(), json!(t.len()));
                 }
                 Value::Object(o)
@@ -282,7 +324,7 @@ impl Hub {
         if !self.notes.is_empty() {
             out["notes"] = json!(self.notes);
         }
-        out
+        Ok(out)
     }
 
     /// `craft_find_tools`.
@@ -292,16 +334,16 @@ impl Hub {
         app: Option<&str>,
         limit: usize,
     ) -> Result<Value, String> {
-        let which: Vec<usize> = match app {
+        let which: Vec<(usize, AppEntry)> = match app {
             Some(a) => vec![self.index(a)?],
-            None => (0..self.apps.len()).collect(),
+            None => self.offered()?,
         };
         // Every app is started at once, so one that hangs in its start does not hold up the
         // others; the answer waits at most for the slowest one's own deadline.
         let results: Vec<(usize, ToolList)> = std::thread::scope(|s| {
             let handles: Vec<_> = which
                 .iter()
-                .map(|&i| (i, s.spawn(move || self.tools(i))))
+                .map(|(i, row)| (*i, s.spawn(move || self.tools(*i, row))))
                 .collect();
             handles
                 .into_iter()
@@ -360,8 +402,8 @@ impl Hub {
 
     /// `craft_describe_tool`: the tool's full definition, input schema included.
     pub fn describe_tool(&self, app: &str, tool: &str) -> Result<Value, String> {
-        let i = self.index(app)?;
-        let tools = self.tools(i)?;
+        let (i, row) = self.index(app)?;
+        let tools = self.tools(i, &row)?;
         tools
             .iter()
             .find(|t| t.get("name").and_then(Value::as_str) == Some(tool))
@@ -377,7 +419,7 @@ impl Hub {
         arguments: Value,
         timeout: Duration,
     ) -> Result<Value, String> {
-        let i = self.index(app)?;
+        let (i, row) = self.index(app)?;
         let offers = |tools: &[Value]| {
             if tools
                 .iter()
@@ -390,8 +432,11 @@ impl Hub {
                 ))
             }
         };
-        offers(&self.tools(i)?)?;
-        // Asked again: the app may have been restarted while this call waited for it.
+        // Refused at once when the app is known not to have it, without waiting for the app.
+        if let Some(known) = self.known_tools(i, &row) {
+            offers(&known)?;
+        }
+        // Asked again: the app may have been started, or started anew, for this call.
         self.with_conn(i, |conn, list| {
             offers(list)?;
             conn.call_tool(tool, arguments, timeout)
@@ -404,3 +449,11 @@ pub mod tools;
 #[cfg(test)]
 #[path = "hub_tests.rs"]
 mod hub_tests;
+
+#[cfg(test)]
+#[path = "hub_consent_tests.rs"]
+mod hub_consent_tests;
+
+#[cfg(test)]
+#[path = "hub_changed_row_tests.rs"]
+mod hub_changed_row_tests;
