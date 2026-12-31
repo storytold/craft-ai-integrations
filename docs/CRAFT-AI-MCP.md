@@ -46,21 +46,35 @@ local configuration folder (`%LOCALAPPDATA%\ArtCraft\mcp` on Windows, beside the
 ```json
 { "version": 1, "apps": [
   { "id": "photocraft", "name": "PhotoCraft",
-    "command": "C:/Program Files/PhotoCraft/photocraft-cli.exe", "args": ["mcp"] } ] }
+    "command": "C:/Program Files/PhotoCraft/photocraft-cli.exe",
+    "args": ["mcp",
+      "--automation-read-root", "C:/Users/Ana/Documents/ArtCraft/Agents/PhotoCraft",
+      "--automation-write-root", "C:/Users/Ana/Documents/ArtCraft/Agents/PhotoCraft"] } ] }
 ```
 
-`command` must be an absolute path; `args` defaults to `["mcp"]`. Rows with a bad id, a relative
-command or a repeated id are left out, and `craft_list_apps` says why. Without the file the
-gateway offers no app: agents are turned off.
+`command` must be an absolute path. For Flatpak rows, `command` is the absolute path to the
+`flatpak` executable and `args` starts with `run`. The gateway passes `args` unchanged.
+When omitted, `args` defaults to `["mcp"]`. An explicit `[]` stays empty.
+Rows with a bad id, a relative command or a repeated id are left out, and `craft_list_apps` says why.
+Without the file the gateway offers no app: agents are turned off. The gateway keeps the rows it
+reads at startup. The MCP client only needs to restart a running gateway to pick up added,
+removed, or changed rows.
 
 The format is read and written in one place, the crate `craft-ai-agents` (`crates/app/ai-agents`):
 the launcher writes the list with it, the gateway reads it with it, and each app asks it whether
 the person lets agents use that app (`craft_ai_agents::allowed("photocraft")`). Nobody else parses
 the file.
 
-Every app is started as plain `<app>-cli mcp`. The suite's rule for that command: it works in the
-app's open window when the app is running and accepts agents, and otherwise in a session without
-a window; `--headless` forces the latter. So the launcher needs no per-app arguments.
+An app's `mcp` command requires both `--automation-read-root` (agents may open files from it) and
+`--automation-write-root` (agents may save files to it). Each must name an existing folder, and both may name the same folder. The app checks them; the gateway
+neither checks nor adds them. The launcher (since storytold/craft-launcher#2303) makes one
+folder for both, `Documents/ArtCraft/Agents/<App>` unless the person chose another one, and writes
+the two options after `mcp` in every row. Its row for a Flatpak app runs `flatpak run`, with
+`--filesystem=<folder>` among the options. Rows from an older launcher lack the folders until the
+updated launcher writes the list again.
+
+The suite's rule for the command: it works in the app's open window when the app is running and
+accepts agents, and otherwise in a session without a window; `--headless` forces the latter.
 
 The file is also the person's consent, for the apps as well as the gateway: the launcher writes it
 only while Settings › AI agents › *Let AI agents use Craft apps* is on, and removes it when that is
