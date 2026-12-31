@@ -1,4 +1,6 @@
-#![doc = include_str!("../../../../docs/ADD-AN-ENGINE.md")]
+// Read by rustdoc alone (the docs, and the guide's examples as doc tests): a vendored copy of this crate has no
+// file outside its own folder, so an ordinary build must not need the guide.
+#![cfg_attr(any(doc, doctest), doc = include_str!("../../../../docs/ADD-AN-ENGINE.md"))]
 #![deny(
     clippy::unwrap_used,
     clippy::expect_used,
