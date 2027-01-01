@@ -140,6 +140,7 @@ mod tests {
             kinds: vec![],
             expires_at: Some(1_000),
             unknown_steps: vec![],
+            tool_results: false,
         });
         l
     }

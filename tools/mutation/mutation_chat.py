@@ -10,6 +10,8 @@ A = 'crates/api/ai-openai/src/chat.rs'
 S = 'crates/api/ai-openai/src/stream.rs'
 OA = 'craft-ai-openai'
 CL = 'craft-ai-client'
+C = 'crates/foundation/ai-core/src/consent.rs'
+T = 'consent_tool_results'
 
 CH = [
     ('order-not-checked', 'crates/foundation/ai-core/src/request.rs', '        crate::chat::check(self, limits)?;\n', '', M, 'lib', 'out_of_order'),
@@ -28,4 +30,8 @@ CH = [
     ('tool-only-reply-fails-as-json', A, 'if structured && !only_tools {', 'if structured {', OA, 'conversation', 'ask_for_a_tool_first'),
     ('conversation-words-in-record', 'crates/app/ai-client/src/run_record.rs', 'prompts.extend(said.iter().map(String::as_str));', '', CL, 'run_record', 'words_of_a_conversation'),
     ('tool-arguments-in-record', 'crates/app/ai-client/src/run_record.rs', 'Event::ToolCall { arguments, .. } => results.push(arguments),', 'Event::ToolCall { .. } => {}', CL, 'run_record', 'words_of_a_conversation'),
+    ('text-yes-covers-tool-results', C, '&& (self.tool_results || !d.sends_tool_results())', '', M, T, 'does_not_cover'),
+    ('text-yes-changes-the-tool-one', C, '            && self.tool_results == d.sends_tool_results()\n', '', M, T, 'does_not_lengthen'),
+    ('tool-results-yes-not-saved', C, 'tool_results: d.sends_tool_results(),', 'tool_results: false,', M, T, 'does_not_cover'),
+    ('tool-results-not-shown', 'crates/app/ai-egui/src/text.rs', 'if d.sends_tool_results() {', 'if false {', 'craft-ai-egui', 'lib', 'tool_results_are_named'),
 ]

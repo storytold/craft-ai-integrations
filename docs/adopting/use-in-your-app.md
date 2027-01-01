@@ -214,6 +214,11 @@ once for that address. Over `https`, or with no key, a server on this computer n
 The plan's disclosure sets `key_in_clear`, and the shared `disclosure_lines` adds a line saying
 the saved key goes too, unencrypted, and why. An app with its own consent screen must show it.
 
+Tool results in a conversation need a yes of their own, even when the person already agreed to send
+text. `Disclosure::sends_tool_results` says when, and `disclosure_lines` adds a line for it, which
+an app with its own consent screen must show too. Send a tool's answer as a `tool-result` input,
+never inside a `prompt`, or nobody is asked.
+
 <!-- snippet: consent -->
 ```rust
 use craft_ai_core::{ConsentLedger, ConsentTerm, ErrorKind};

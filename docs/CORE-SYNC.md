@@ -33,6 +33,7 @@ Known additions used by integrations but absent from the inspected upstream cont
 | `model_folders` and `StoreFile::model_folders`, its default and validation errors | The client stores the person's shared model-folder map in this field. Removing it would stop that API compiling or lose the map on a rewrite. |
 | `jpeg`: `MAX_XMP_FRAGMENTS` and the Extended XMP fragment counter | Every JPEG decoder in this workspace (rten, candle, returned pictures) refuses an over-cap file through this one check before decoding. |
 | `chat`, `InputRole::Assistant`, `InputRole::ToolResult`, the order check in `Request::validate` and `Event::ToolCall::id` | The OpenAI-compatible adapter and `AppTools::reply_for` carry conversations with tool results through them. |
+| `ConsentRecord::tool_results` and `Disclosure::sends_tool_results` | Without them a yes to sending text would also cover what an app's tools read. |
 
 These are pure contract additions and need their own upstream review. No change here authorises
 opening a PR or publishing them in craft-libs. The local `draft/presets.rs` split is only file
