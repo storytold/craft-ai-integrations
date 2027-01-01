@@ -21,6 +21,7 @@ CH = [
     ('call-answered-twice', K, 'waiting.swap_remove(at);', 'let _ = at;', M, 'lib', 'out_of_order'),
     ('model-may-speak-last', K, 'if model_spoke_last {', 'if false {', M, 'lib', 'out_of_order'),
     ('turn-text-unbounded', K, 'is_none_or(|n| n > most)', 'is_none_or(|_| false)', M, 'lib', 'text_limit'),
+    ('tool-result-text-unbounded', K, '        if of_model(&input.role) {', '        if matches!(input.role, InputRole::Assistant) {', M, 'lib', 'text_limit'),
     ('repeated-id-accepted', K, '!usable_id(&call.id) || !ids.insert(call.id.as_str())', '!usable_id(&call.id) || (!ids.insert(call.id.as_str()) && false)', M, 'lib', 'unusable_reply'),
     ('unusable-id-accepted', K, '!usable_id(&call.id) || !ids.insert(call.id.as_str())', '!ids.insert(call.id.as_str())', M, 'lib', 'unusable_reply'),
     ('parse-error-quotes-the-words', K, '.map_err(|_| AiError::invalid("a conversation input could not be read"))', '.map_err(|e| AiError::invalid(e.to_string()))', M, 'lib', 'unusable_reply'),

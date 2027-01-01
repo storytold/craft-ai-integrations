@@ -115,20 +115,26 @@ fn an_unusable_reply_is_refused_without_quoting_it() {
 #[test]
 fn turns_keep_the_text_limit() {
     let limits = Limits {
-        max_text_bytes: 64,
+        max_text_bytes: 128,
         ..Limits::default()
     };
-    let long = with_tool_result(
-        asks(says(empty(), "a"), &["1"]),
-        &ToolResult::new("1", "x".repeat(65)),
-    )
-    .unwrap();
-    let error = long.validate(&spec(), &limits).unwrap_err();
-    assert!(
-        error.message.contains("over the limit"),
-        "{}",
-        error.message
-    );
+    let asked = |text: &str| {
+        let calls = vec![ToolCall::new("1", "f", "{}")];
+        with_assistant(says(empty(), "a"), &AssistantTurn::new(text, calls)).unwrap()
+    };
+    let check = |said: &str, result: &str| {
+        with_tool_result(asked(said), &ToolResult::new("1", result))
+            .unwrap()
+            .validate(&spec(), &limits)
+            .map_err(|e| e.message)
+    };
+    // The short pair passes, so each refusal below is about the one turn that is too long.
+    assert_eq!(check("hi", "ok"), Ok(()));
+    let long = "x".repeat(129);
+    for error in [check(&long, "ok"), check("hi", &long)] {
+        let error = error.unwrap_err();
+        assert!(error.contains("over the limit"), "{error}");
+    }
 }
 
 #[test]
