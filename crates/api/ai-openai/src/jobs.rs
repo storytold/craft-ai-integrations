@@ -276,7 +276,7 @@ fn run_chat(
     }
     if !p.stream {
         let completion = chat::parse_completion(&http.read_json(resp, crate::http::CHAT_REPLY)?)?;
-        for event in chat::events_for(&completion, p.structured)? {
+        for event in chat::events_for(&completion, p.structured, p.turn)? {
             cell.push(event);
         }
         return Ok(completion.usage);
@@ -326,15 +326,12 @@ fn run_chat(
     }
     let completion = state.into_completion();
     if p.structured {
-        for event in chat::events_for(&completion, true)? {
+        for event in chat::events_for(&completion, true, p.turn)? {
             cell.push(event);
         }
     } else {
-        for (name, arguments) in &completion.tool_calls {
-            cell.push(Event::ToolCall {
-                name: name.clone(),
-                arguments: arguments.clone(),
-            });
+        for event in chat::tool_events(&completion.tool_calls, p.turn) {
+            cell.push(event);
         }
     }
     Ok(completion.usage)

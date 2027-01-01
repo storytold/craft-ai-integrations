@@ -200,7 +200,9 @@ fn streamed_tool_call_arrives_whole() {
         .events
         .iter()
         .filter_map(|e| match e {
-            Event::ToolCall { name, arguments } => Some((name.clone(), arguments.clone())),
+            Event::ToolCall {
+                name, arguments, ..
+            } => Some((name.clone(), arguments.clone())),
             _ => None,
         })
         .collect();

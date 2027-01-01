@@ -147,8 +147,8 @@ let request = Request::new(role.capability.clone())
     .with_param("tone", serde_json::json!("plain"));
 ```
 
-- **Inputs** are `prompt`, `system`, `source`, `mask`, `reference` and `context`. Send only the
-  ones your `Role` lists. A model that cannot take them is never offered for your tool.
+- **Inputs** are `prompt`, `system`, `source`, `mask`, `reference`, `context`, `assistant` and
+  `tool-result`. Send only the ones your `Role` lists. A model that cannot take them is never offered for your tool.
 - **Reference pictures for Generative fill** are optional `reference` inputs, added after the
   source, mask and prompt, in the order you want them used. Gemini and ArtCraft Omni take them;
   FLUX.1 Fill takes none. Ask `route_facts` or `plan` first: a model that cannot take references
@@ -168,6 +168,12 @@ let request = Request::new(role.capability.clone())
 - Some tools have a fixed shape that every model and every app agrees on. Selection is one:
   use `craft_ai_core::segment` (`with_clicks`, `with_area`, `read_found`, `mask`) and never invent
   your own parameters or result labels for it.
+- A conversation is another: use `craft_ai_core::chat`. List `prompt`, `assistant` and
+  `tool-result` in your `Role`, offer the tools in the `tools` param, and run each step with
+  `AppTools::reply_for`, which returns the reply with its tool calls (`run` leaves them out). Add
+  the reply with `with_assistant`, one `with_tool_result` for each call, and plan again. Check a
+  call's arguments before you run it: they are the model's own text. Stop after a number of steps
+  you choose, because a model can keep asking.
 
 ## 6. Plan
 

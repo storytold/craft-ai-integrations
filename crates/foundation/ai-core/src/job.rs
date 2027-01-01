@@ -67,10 +67,22 @@ pub struct Output {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
-    TextDelta { text: String },
-    ToolCall { name: String, arguments: String },
+    TextDelta {
+        text: String,
+    },
+    /// The model asks for a tool. Send its answer back as a `tool-result` input with this `id`
+    /// (see [`crate::chat`]).
+    ToolCall {
+        /// Empty only in an event saved before calls had ids.
+        #[serde(default)]
+        id: String,
+        name: String,
+        arguments: String,
+    },
     Output(Output),
-    Notice { message: String },
+    Notice {
+        message: String,
+    },
 }
 
 /// What a provider charged or counted. All fields optional: many providers report none.
@@ -174,6 +186,7 @@ mod tests {
     fn snapshot_json_round_trip() {
         let mut s = JobSnapshot::new(Running { percent: Some(40) });
         s.events.push(Event::ToolCall {
+            id: "c1".into(),
             name: "lookup".into(),
             arguments: "{}".into(),
         });

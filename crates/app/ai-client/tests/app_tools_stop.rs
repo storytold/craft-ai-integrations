@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use craft_ai_client::{AiClient, AppTools, ProviderFactory, RoleStatus};
+use craft_ai_core::chat::ToolCall;
 use craft_ai_core::{
     AiError, AppId, Binding, CapabilityId, CapabilitySpec, Connection, ConnectionId, ConsentLedger,
     Event, InputRole, JobId, JobSnapshot, JobState, ModelId, ModelInfo, Payload, Provider, Request,
@@ -25,6 +26,8 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 enum Mode {
     /// Finishes at once with a streamed text reply and no outputs.
     Text,
+    /// Finishes at once, saying a little and asking for a tool.
+    AsksForATool,
     /// Runs for ever and refuses to stop.
     Refuses,
     /// Sends an answer that cannot be read (an error that is not worth trying again).
@@ -75,6 +78,20 @@ impl Provider for Stub {
                     },
                     Event::TextDelta {
                         text: "world".to_owned(),
+                    },
+                ],
+                usage: None,
+            }),
+            Mode::AsksForATool => Ok(JobSnapshot {
+                state: JobState::Succeeded,
+                events: vec![
+                    Event::TextDelta {
+                        text: "Looking.".to_owned(),
+                    },
+                    Event::ToolCall {
+                        id: "c1".to_owned(),
+                        name: "read_document".to_owned(),
+                        arguments: "{}".to_owned(),
                     },
                 ],
                 usage: None,
@@ -185,6 +202,28 @@ fn planned(tools: &AppTools) -> Result<(craft_ai_client::Plan, ConsentLedger), S
     let mut ledger = ConsentLedger::default();
     ledger.grant(plan.disclosure());
     Ok((plan, ledger))
+}
+
+/// A conversation gets the tool calls with their ids, and silence is an error, not an empty turn.
+#[test]
+fn a_conversation_reply_keeps_its_tool_calls() -> TestResult {
+    let w = world(Mode::AsksForATool, false)?;
+    let (plan, ledger) = planned(&w.tools)?;
+    let limit = Duration::from_secs(5);
+    let turn = w.tools.reply_for(&plan, &ledger, limit)?;
+    assert_eq!(turn.text, "Looking.");
+    assert_eq!(
+        turn.tool_calls,
+        [ToolCall::new("c1", "read_document", "{}")]
+    );
+
+    let quiet = world(Mode::Counting, false)?;
+    let (plan, ledger) = planned(&quiet.tools)?;
+    assert_eq!(
+        quiet.tools.reply_for(&plan, &ledger, limit),
+        Err("The model sent no reply.".to_owned())
+    );
+    Ok(())
 }
 
 /// A text tool's reply is returned as one text output, not lost because it arrived as text.

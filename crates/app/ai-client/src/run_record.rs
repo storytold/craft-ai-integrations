@@ -20,6 +20,7 @@
 
 use std::time::Duration;
 
+use craft_ai_core::chat;
 use craft_ai_core::consent::DisclosureItem;
 use craft_ai_core::{AiError, ErrorKind, Event, JobState, Locality, Payload, Usage};
 use serde::Serialize;
@@ -157,6 +158,13 @@ impl RunRecord {
         secrets: &[&str],
     ) -> Self {
         let disclosure = plan.disclosure();
+        // What a conversation input says, out of its JSON, so an error that quotes it is cleaned.
+        let said: Vec<String> = plan
+            .request
+            .inputs
+            .iter()
+            .flat_map(|i| chat::texts(&i.role, &i.payload))
+            .collect();
         let mut prompts: Vec<&str> = plan
             .request
             .inputs
@@ -166,6 +174,7 @@ impl RunRecord {
                 _ => None,
             })
             .collect();
+        prompts.extend(said.iter().map(String::as_str));
         prompts.extend(text_values(plan.request.params.values()));
         // What the run returned as text, gathered first so a message quoting it is cleaned too: the
         // whole streamed text (single deltas can be a letter long) and each text result.
@@ -179,7 +188,8 @@ impl RunRecord {
                         results.push(text);
                     }
                 }
-                Event::Notice { .. } | Event::ToolCall { .. } => {}
+                Event::ToolCall { arguments, .. } => results.push(arguments),
+                Event::Notice { .. } => {}
             }
         }
         results.push(&streamed);

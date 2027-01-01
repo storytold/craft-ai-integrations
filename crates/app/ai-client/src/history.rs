@@ -34,6 +34,8 @@ fn new_run_id(at_ms: u64) -> String {
     format!("{at_ms:x}-{:x}-{n:x}", std::process::id())
 }
 
+/// What the person asked. In a conversation that is the newest prompt: the log already holds the
+/// earlier ones, and clipping them all would keep the oldest.
 fn prompt_text(plan: &Plan) -> Option<String> {
     let parts: Vec<&str> = plan
         .request
@@ -45,6 +47,12 @@ fn prompt_text(plan: &Plan) -> Option<String> {
             _ => None,
         })
         .collect();
+    let from = if plan.request.count(&InputRole::Assistant) > 0 {
+        parts.len().saturating_sub(1)
+    } else {
+        0
+    };
+    let parts = parts.get(from..).unwrap_or_default();
     (!parts.is_empty()).then(|| clip_prompt(&parts.join("\n\n")))
 }
 

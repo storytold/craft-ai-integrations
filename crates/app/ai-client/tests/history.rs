@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use craft_ai_client::{AiClient, ProviderFactory};
+use craft_ai_core::chat::{self, AssistantTurn};
 use craft_ai_core::history::MAX_PROMPT_CHARS;
 use craft_ai_core::{
     AiError, AppId, Binding, CapabilityId, Connection, ConnectionId, ConsentLedger, CostEstimate,
@@ -243,6 +244,26 @@ fn a_long_prompt_is_clipped() {
         .clone()
         .unwrap();
     assert_eq!(kept.chars().count(), MAX_PROMPT_CHARS);
+}
+
+/// The log keeps the newest prompt of a conversation, not the opening one again on every step.
+#[test]
+fn a_conversation_logs_its_newest_prompt() {
+    let w = world(Behaviour::default(), |c| c.keep_prompts_in_history(true));
+    let said = AssistantTurn::new("Hello.", Vec::new());
+    let talk = chat::with_assistant(request(), &said)
+        .unwrap()
+        .with_input(InputRole::Prompt, Payload::text("now shorter"));
+    let plan = w.client.plan(&role(), talk).unwrap();
+    let mut ledger = ConsentLedger::default();
+    ledger.grant(plan.disclosure());
+    w.client
+        .start(&plan, &ledger)
+        .unwrap()
+        .wait(Duration::from_millis(1), Duration::from_secs(5))
+        .unwrap();
+    let kept = w.client.history().unwrap().entries[0].start.prompt.clone();
+    assert_eq!(kept.as_deref(), Some("now shorter"));
 }
 
 #[test]
