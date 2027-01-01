@@ -114,6 +114,7 @@ impl Request {
         if let Some(missing) = spec.requires.iter().find(|r| !counts.contains_key(r)) {
             return Err(AiError::invalid(format!("a '{missing}' input is required")));
         }
+        crate::chat::check(self, limits)?;
         if self.outputs == 0 || self.outputs > spec.max_outputs {
             return Err(AiError::unsupported(format!(
                 "this model returns at most {} output(s); {} requested",

@@ -3,20 +3,23 @@
 //! tested without a server.
 //!
 //! Inputs map to messages in the order given, except that `system` inputs come first: `system`
-//! becomes a system message, `prompt` and `context` become user messages. Only text inputs are sent; a non-text payload is refused rather
-//! than silently dropped.
+//! becomes a system message, `prompt` and `context` become user messages. Only text inputs are
+//! sent; a non-text payload is refused rather than silently dropped.
+//!
+//! A conversation ([`craft_ai_core::chat`]) maps one to one: an `assistant` input becomes an
+//! assistant message with its `tool_calls`, and a `tool-result` input becomes a `tool` message.
+//! Every tool call in a reply leaves here with an id the app can answer to, made up when the
+//! server gave none.
 //!
 //! Params that are passed through (anything else is ignored): `temperature`, `top_p`,
 //! `max_tokens`, `seed`, `stop`, `frequency_penalty`, `presence_penalty`, `tools`, `tool_choice`
 //! and `response_format`. Giving `response_format` makes the request *structured*: the reply is
 //! checked to be JSON and arrives as one `application/json` output instead of text deltas.
 
+use craft_ai_core::chat::{self, MAX_TOOL_CALLS, ToolCall};
 use craft_ai_core::job::{Event, Output};
 use craft_ai_core::{AiError, ErrorKind, InputRole, Payload, Request, Usage};
 use serde_json::{Map, Value, json};
-
-/// Most parallel tool calls tracked in one reply, whole or streamed.
-pub(crate) const MAX_TOOL_CALLS: usize = 64;
 
 const PASS_THROUGH: &[&str] = &[
     "temperature",
@@ -37,21 +40,33 @@ pub(crate) struct ChatPlan {
     pub body: Value,
     pub stream: bool,
     pub structured: bool,
+    /// How many earlier replies the conversation holds.
+    pub turn: usize,
 }
 
 pub(crate) fn plan(model: &str, req: &Request) -> Result<ChatPlan, AiError> {
     let mut system = Vec::new();
     let mut messages = Vec::new();
     for input in &req.inputs {
-        let role = if input.role == InputRole::System {
-            "system"
-        } else if input.role == InputRole::Prompt || input.role == InputRole::Context {
-            "user"
-        } else {
-            return Err(AiError::unsupported(format!(
-                "text models do not take a {} input",
-                input.role
-            )));
+        let role = match input.role {
+            InputRole::System => "system",
+            InputRole::Prompt | InputRole::Context => "user",
+            InputRole::Assistant => {
+                messages.push(assistant_message(&input.payload)?);
+                continue;
+            }
+            InputRole::ToolResult => {
+                let r = chat::tool_result(&input.payload)?;
+                messages
+                    .push(json!({"role": "tool", "tool_call_id": r.call, "content": r.content}));
+                continue;
+            }
+            _ => {
+                return Err(AiError::unsupported(format!(
+                    "text models do not take a {} input",
+                    input.role
+                )));
+            }
         };
         let Payload::Text { text } = &input.payload else {
             return Err(AiError::unsupported(
@@ -89,14 +104,38 @@ pub(crate) fn plan(model: &str, req: &Request) -> Result<ChatPlan, AiError> {
         body: Value::Object(body),
         stream: req.stream,
         structured,
+        turn: req.count(&InputRole::Assistant),
     })
+}
+
+/// An earlier reply as the message the server sent it as.
+fn assistant_message(payload: &Payload) -> Result<Value, AiError> {
+    let turn = chat::assistant_turn(payload)?;
+    let calls: Vec<Value> = turn
+        .tool_calls
+        .iter()
+        .map(|c| {
+            json!({"id": c.id, "type": "function",
+                   "function": {"name": c.name, "arguments": c.arguments}})
+        })
+        .collect();
+    let mut message = Map::new();
+    message.insert("role".into(), json!("assistant"));
+    // A reply that only asked for tools had no text, which this API writes as null.
+    let content = (!turn.text.is_empty()).then_some(turn.text);
+    message.insert("content".into(), json!(content));
+    if !calls.is_empty() {
+        message.insert("tool_calls".into(), Value::Array(calls));
+    }
+    Ok(Value::Object(message))
 }
 
 /// What a finished reply held.
 #[derive(Debug, Default)]
 pub(crate) struct Completion {
     pub text: String,
-    pub tool_calls: Vec<(String, String)>,
+    /// As the server sent them: an id may be missing or repeated until [`tool_events`].
+    pub tool_calls: Vec<ToolCall>,
     pub usage: Option<Usage>,
 }
 
@@ -154,7 +193,12 @@ pub(crate) fn parse_completion(v: &Value) -> Result<Completion, AiError> {
             .pointer("/function/arguments")
             .and_then(Value::as_str)
             .unwrap_or("{}");
-        tool_calls.push((name.to_owned(), args.to_owned()));
+        // A call with no name runs nothing, and could not be sent back in the conversation.
+        if name.is_empty() {
+            continue;
+        }
+        let id = call.get("id").and_then(Value::as_str).unwrap_or_default();
+        tool_calls.push(ToolCall::new(id, name, args));
     }
     Ok(Completion {
         text,
@@ -173,10 +217,30 @@ pub(crate) fn error_text(e: &Value) -> String {
         .to_owned()
 }
 
-/// Turns a finished reply into events: structured replies become one JSON output.
-pub(crate) fn events_for(c: &Completion, structured: bool) -> Result<Vec<Event>, AiError> {
+/// The reply's tool calls as events, each with an id the app can answer to. `turn` is
+/// [`ChatPlan::turn`].
+pub(crate) fn tool_events(calls: &[ToolCall], turn: usize) -> Vec<Event> {
+    chat::with_usable_ids(calls.to_vec(), turn)
+        .into_iter()
+        .map(|c| Event::ToolCall {
+            id: c.id,
+            name: c.name,
+            arguments: c.arguments,
+        })
+        .collect()
+}
+
+/// Turns a finished reply into events: structured replies become one JSON output. `turn` is
+/// [`ChatPlan::turn`].
+pub(crate) fn events_for(
+    c: &Completion,
+    structured: bool,
+    turn: usize,
+) -> Result<Vec<Event>, AiError> {
     let mut events = Vec::new();
-    if structured {
+    // A reply that only asks for tools has no answer yet, so there is no JSON to check.
+    let only_tools = c.text.trim().is_empty() && !c.tool_calls.is_empty();
+    if structured && !only_tools {
         // The text is the model's own JSON, re-read here, so it gets the same budget as a reply.
         let parsed = crate::http::parse_json(
             c.text.trim().as_bytes(),
@@ -194,12 +258,7 @@ pub(crate) fn events_for(c: &Completion, structured: bool) -> Result<Vec<Event>,
             text: c.text.clone(),
         });
     }
-    for (name, arguments) in &c.tool_calls {
-        events.push(Event::ToolCall {
-            name: name.clone(),
-            arguments: arguments.clone(),
-        });
-    }
+    events.extend(tool_events(&c.tool_calls, turn));
     Ok(events)
 }
 
@@ -314,7 +373,7 @@ mod tests {
         assert_eq!(c.text, "hello");
         assert_eq!(
             c.tool_calls,
-            [("get_time".into(), "{\"tz\":\"UTC\"}".into())]
+            [ToolCall::new("", "get_time", "{\"tz\":\"UTC\"}")]
         );
         assert_eq!(c.usage.unwrap().output_units, Some(5));
     }
@@ -334,17 +393,17 @@ mod tests {
             text: " {\"a\": 1} ".into(),
             ..Completion::default()
         };
-        let events = events_for(&ok, true).unwrap();
+        let events = events_for(&ok, true, 0).unwrap();
         assert!(matches!(&events[0], Event::Output(_)));
         let bad = Completion {
             text: "sure! here it is".into(),
             ..Completion::default()
         };
         assert_eq!(
-            events_for(&bad, true).unwrap_err().kind,
+            events_for(&bad, true, 0).unwrap_err().kind,
             ErrorKind::Provider
         );
-        let plain = events_for(&bad, false).unwrap();
+        let plain = events_for(&bad, false, 0).unwrap();
         assert!(matches!(&plain[0], Event::TextDelta { .. }));
     }
 }

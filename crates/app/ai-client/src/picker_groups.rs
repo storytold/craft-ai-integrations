@@ -300,7 +300,9 @@ fn input_rank(role: &InputRole) -> u8 {
         InputRole::Prompt => 3,
         InputRole::System => 4,
         InputRole::Context => 5,
-        InputRole::Other(_) => 6,
+        InputRole::Assistant => 6,
+        InputRole::ToolResult => 7,
+        InputRole::Other(_) => 8,
     }
 }
 
@@ -312,6 +314,8 @@ fn input_name(role: &InputRole) -> String {
         InputRole::Prompt => "a prompt".to_owned(),
         InputRole::System => "a system message".to_owned(),
         InputRole::Context => "context".to_owned(),
+        InputRole::Assistant => "earlier replies".to_owned(),
+        InputRole::ToolResult => "tool results".to_owned(),
         InputRole::Other(other) => other.clone(),
     }
 }

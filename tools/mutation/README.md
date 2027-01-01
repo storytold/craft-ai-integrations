@@ -10,6 +10,7 @@ honouring `CARGO_BUILD_JOBS` from the build resource.
 |---|---|
 | `mutation_check.py` | `u1 u3 u4 p4 p10 v1 v2 v3 sd vx lc lr nr ct u2 wf` (connections, model sources, node packs, media, client flows, declarative adapter, workflow library). Cases for `u2` are in `mutation_u2.py`. |
 | `mutation_check.py seg` | Shared selection contract: points, box, description and checked result metadata. |
+| `mutation_check.py ch` | Conversations with tool results: their order, call ids, the separate yes for tool results, and that run records keep none of the words. |
 | `mutation_check.py rt` | rten model runner, bounded picture decoding, resampling and prompt assembly. |
 | `mutation_check.py rt` | rten engine picture handling: bounded PNG and JPEG decoding, mask encoding, resampling. |
 | `mutation_check.py bp` | Local Burn weight preparation (`ai-burn-setup`): source hashes, cache key, damaged saved weights, cancel. |

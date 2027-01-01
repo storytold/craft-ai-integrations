@@ -8,10 +8,11 @@
 //! that streams past either is refused rather than allowed to grow the reply until the
 //! request timeout.
 
+use craft_ai_core::chat::{MAX_TOOL_CALLS, ToolCall};
 use craft_ai_core::{AiError, ErrorKind, Usage};
 use serde_json::Value;
 
-use crate::chat::{Completion, MAX_TOOL_CALLS, error_text, usage_from};
+use crate::chat::{Completion, error_text, usage_from};
 
 /// Largest single SSE line accepted, in bytes.
 pub(crate) const MAX_SSE_LINE: usize = 1024 * 1024;
@@ -29,7 +30,7 @@ pub(crate) const MAX_STREAM_TOTAL: usize = crate::http::CHAT_REPLY.bytes;
 pub(crate) struct SseState {
     /// All text so far (needed for the structured check at the end).
     pub text: String,
-    tools: Vec<(String, String)>,
+    tools: Vec<ToolCall>,
     pub usage: Option<Usage>,
     /// `[DONE]` was seen.
     pub done: bool,
@@ -61,13 +62,13 @@ impl SseState {
         self
     }
 
-    /// Bytes kept from the stream so far: the text plus every tool call's name and arguments.
+    /// Bytes kept from the stream so far: the text plus every tool call's id, name and arguments.
     fn kept(&self) -> usize {
         self.text.len()
             + self
                 .tools
                 .iter()
-                .map(|(name, args)| name.len() + args.len())
+                .map(|c| c.id.len() + c.name.len() + c.arguments.len())
                 .sum::<usize>()
     }
 
@@ -138,14 +139,20 @@ impl SseState {
             return;
         }
         if self.tools.len() <= index {
-            self.tools.resize(index + 1, (String::new(), String::new()));
+            self.tools.resize(index + 1, ToolCall::new("", "", ""));
         }
         if let Some(slot) = self.tools.get_mut(index) {
+            // The id comes whole, and some servers repeat it on every fragment.
+            if let Some(id) = call.get("id").and_then(Value::as_str)
+                && slot.id.is_empty()
+            {
+                id.clone_into(&mut slot.id);
+            }
             if let Some(n) = call.pointer("/function/name").and_then(Value::as_str) {
-                slot.0.push_str(n);
+                slot.name.push_str(n);
             }
             if let Some(a) = call.pointer("/function/arguments").and_then(Value::as_str) {
-                slot.1.push_str(a);
+                slot.arguments.push_str(a);
             }
         }
     }
@@ -155,8 +162,13 @@ impl SseState {
         let tool_calls = self
             .tools
             .into_iter()
-            .filter(|(name, _)| !name.is_empty())
-            .map(|(n, a)| (n, if a.is_empty() { "{}".to_owned() } else { a }))
+            .filter(|c| !c.name.is_empty())
+            .map(|mut c| {
+                if c.arguments.is_empty() {
+                    c.arguments.push_str("{}");
+                }
+                c
+            })
             .collect();
         Completion {
             text: self.text,
@@ -180,8 +192,8 @@ mod tests {
             "event: message",
             r#"data: {"choices":[{"delta":{"content":"Hel"}}]}"#,
             r#"data:{"choices":[{"delta":{"content":"lo"}}]}"#,
-            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"f","arguments":"{\"a\""}}]}}]}"#,
-            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":":1}"}}]},"finish_reason":"tool_calls"}]}"#,
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"f","arguments":"{\"a\""}}]}}]}"#,
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"arguments":":1}"}}]},"finish_reason":"tool_calls"}]}"#,
             r#"data: {"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":4}}"#,
             "data: [DONE]",
         ];
@@ -195,7 +207,7 @@ mod tests {
         assert!(s.done && s.finished);
         let c = s.into_completion();
         assert_eq!(c.text, "Hello");
-        assert_eq!(c.tool_calls, [("f".into(), "{\"a\":1}".into())]);
+        assert_eq!(c.tool_calls, [ToolCall::new("c1", "f", "{\"a\":1}")]);
         assert_eq!(c.usage.unwrap().input_units, Some(2));
     }
 

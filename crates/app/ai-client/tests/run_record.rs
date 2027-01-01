@@ -11,6 +11,7 @@ use std::time::Duration;
 use craft_ai_client::{
     AiClient, Finished, Plan, ProviderFactory, RunOutcome, RunOutput, RunRecord,
 };
+use craft_ai_core::chat::{self, AssistantTurn, ToolCall, ToolResult};
 use craft_ai_core::job::{Event, JobState, Output, Usage};
 use craft_ai_core::mock::{MockProvider, Outcome, Script};
 use craft_ai_core::{
@@ -365,6 +366,7 @@ fn notices_usage_and_a_job_not_yet_ended_are_all_kept() {
                 message: "kept the original link https://cdn.example.com/x.png?sig=1".into(),
             },
             Event::ToolCall {
+                id: "c1".into(),
                 name: "lookup".into(),
                 arguments: "{}".into(),
             },
@@ -418,6 +420,47 @@ fn text_parameter_values_are_removed_from_messages() {
     let want = "style tone [request text removed] needs max_tokens over 8";
     assert_eq!(rec.error.unwrap().message, want);
     assert_eq!(rec.notices, vec![want.to_owned()]);
+}
+
+/// What a conversation carries (an earlier reply, a tool's arguments and its answer) and what the
+/// new reply asks a tool for are removed from messages too.
+#[test]
+fn the_words_of_a_conversation_are_removed_from_messages() {
+    let asked = AssistantTurn::new(
+        "earlier words",
+        vec![ToolCall::new("c1", "find", r#"{"q":"old query"}"#)],
+    );
+    let request = chat::with_assistant(request(), &asked).unwrap();
+    let request =
+        chat::with_tool_result(request, &ToolResult::new("c1", "the \"secret\" page")).unwrap();
+    let said = r#"bad earlier words {"q":"old query"} the "secret" page end"#;
+    let rec = failed_with(request, said);
+    let gone = "[request text removed]";
+    assert_eq!(
+        rec.error.unwrap().message,
+        format!("bad {gone} {gone} {gone} end")
+    );
+
+    let world = mock_world(Script::default());
+    let plan = world.client.plan(&role(), self::request()).unwrap();
+    let done = Finished {
+        state: JobState::Succeeded,
+        events: vec![
+            Event::ToolCall {
+                id: "c2".into(),
+                name: "find".into(),
+                arguments: r#"{"q":"new query"}"#.into(),
+            },
+            Event::Notice {
+                message: r#"odd {"q":"new query"} end"#.into(),
+            },
+        ],
+        usage: None,
+    };
+    assert_eq!(
+        record(&plan, &done).notices,
+        ["odd [result text removed] end"]
+    );
 }
 
 /// Request text and keys are also found as JSON writes them, as when an adapter quotes the body

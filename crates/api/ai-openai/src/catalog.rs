@@ -36,10 +36,16 @@ fn spec(capability: &str) -> Option<CapabilitySpec> {
         .map(CapabilitySpec::new)
 }
 
+/// Most prompts, earlier replies and tool results in one request, each counted on its own. Above
+/// what a model's context holds in practice; it stops a runaway loop, not a long chat.
+const CHAT_INPUTS: u32 = 4096;
+
 fn text_spec() -> Option<CapabilitySpec> {
     Some(
         spec("text.complete")?
-            .accepting(InputRole::Prompt, 64)
+            .accepting(InputRole::Prompt, CHAT_INPUTS)
+            .accepting(InputRole::Assistant, CHAT_INPUTS)
+            .accepting(InputRole::ToolResult, CHAT_INPUTS)
             .requiring(InputRole::Prompt)
             .accepting(InputRole::Context, 64)
             .accepting(InputRole::System, 1)
@@ -181,10 +187,13 @@ pub fn suggest(id: &str) -> Vec<Kind> {
     kinds
 }
 
+/// Earlier replies are plain chat, so every chat model takes them. Tool results are left out with
+/// the tools, and a reply that asked for one cannot be sent without its result.
 fn plain_text_spec() -> Option<CapabilitySpec> {
     Some(
         spec("text.complete")?
-            .accepting(InputRole::Prompt, 64)
+            .accepting(InputRole::Prompt, CHAT_INPUTS)
+            .accepting(InputRole::Assistant, CHAT_INPUTS)
             .requiring(InputRole::Prompt)
             .accepting(InputRole::Context, 64)
             .accepting(InputRole::System, 1),

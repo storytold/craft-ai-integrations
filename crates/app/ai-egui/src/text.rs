@@ -52,6 +52,9 @@ pub fn disclosure_lines(d: &Disclosure) -> Vec<String> {
     if !d.param_names.is_empty() {
         lines.push(format!("settings: {}", d.param_names.join(", ")));
     }
+    if d.sends_tool_results() {
+        lines.push(TOOL_RESULTS_LINE.to_owned());
+    }
     if !d.unknown_steps.is_empty() {
         lines.push(unknown_steps_line(&d.unknown_steps));
     }
@@ -98,6 +101,10 @@ pub fn unknown_steps_line(steps: &[String]) -> String {
     }
     format!("the workflow uses add-on steps that may send this off this computer: {names}")
 }
+
+/// Says that what the tools answered goes too, because the person may not have seen it.
+pub const TOOL_RESULTS_LINE: &str =
+    "what this app's tools read for the model, which can include parts of your document";
 
 /// Says the saved key goes too, and why that is asked about although the address is on this
 /// computer.
@@ -238,6 +245,20 @@ mod tests {
         assert_eq!(lines.last().map(String::as_str), Some(KEY_IN_CLEAR_LINE));
         assert!(KEY_IN_CLEAR_LINE.contains("saved key, unencrypted"));
         assert!(KEY_IN_CLEAR_LINE.contains("someone else's program"));
+    }
+
+    #[test]
+    fn tool_results_are_named_in_plain_words() {
+        let item = |role| DisclosureItem {
+            role,
+            kind: PayloadKind::Text,
+            bytes: Some(5),
+        };
+        let line = TOOL_RESULTS_LINE.to_owned();
+        let plain = disclosure(vec![item(InputRole::Assistant)], &[]);
+        assert!(!disclosure_lines(&plain).contains(&line));
+        let told = disclosure(vec![item(InputRole::ToolResult)], &[]);
+        assert!(disclosure_lines(&told).contains(&line));
     }
 
     #[test]

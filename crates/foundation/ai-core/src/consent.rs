@@ -7,8 +7,14 @@
 //! by itself: pointing a connection at a different host, asking for a different capability or
 //! letting a timed agreement lapse all ask again. Each kind of data lapses on its own: renewing
 //! text does not renew an image permission that has run out. Records saved before capabilities
-//! were scoped
-//! cover nothing, so they ask once more. The clock is the caller's (unix seconds). Local
+//! were scoped cover nothing, so they ask once more.
+//!
+//! What a tool answered in a conversation ([`crate::chat`]) needs a yes that named it. The person
+//! typed the prompt and saw it; what a tool read on the model's behalf they may never have seen,
+//! so a yes to sending text does not cover it. Do not fold it into [`PayloadKind::Text`]: every
+//! agreement already saved for text would then cover it without anyone being asked.
+//!
+//! The clock is the caller's (unix seconds). Local
 //! disclosures never need consent, except two that are planned as remote: a connection that
 //! sends a key over plain http (see [`Disclosure::locality_for`]), and a local workflow with
 //! steps not known to stay local, which names those steps so an agreement must name them too.
@@ -124,6 +130,11 @@ impl Disclosure {
         kinds.dedup();
         kinds
     }
+
+    /// Whether what a tool answered goes too. Such a request needs a yes that named it.
+    pub fn sends_tool_results(&self) -> bool {
+        self.items.iter().any(|i| i.role == InputRole::ToolResult)
+    }
 }
 
 /// One saved agreement: the kinds of data and workflow steps it covers, all lapsing together.
@@ -147,11 +158,15 @@ pub struct ConsentRecord {
     /// The workflow steps agreed to, by name (see [`Disclosure::unknown_steps`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unknown_steps: Vec<String>,
+    /// Whether the person was told that tool results go too (see
+    /// [`Disclosure::sends_tool_results`]). A record saved before this was asked says no.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tool_results: bool,
 }
 
 impl ConsentRecord {
     /// Same app, connection, destination and capability, and every unknown step the disclosure
-    /// names was agreed to. A record with no capability (from before consent was scoped to one)
+    /// names, and its tool results, were agreed to. A record with no capability (from before consent was scoped to one)
     /// matches nothing.
     fn covers(&self, d: &Disclosure) -> bool {
         self.app == d.app
@@ -161,13 +176,16 @@ impl ConsentRecord {
             && d.unknown_steps
                 .iter()
                 .all(|s| self.unknown_steps.contains(s))
+            && (self.tool_results || !d.sends_tool_results())
     }
 
-    /// The same agreement as `d` would make: same app, connection, destination, capability and
-    /// exactly the same step set, regardless of order or duplicate names. A new grant changes only
-    /// such a record; widening another step set would authorise kinds never agreed for those steps.
+    /// The same agreement as `d` would make: same app, connection, destination, capability,
+    /// exactly the same step set, regardless of order or duplicate names, and tool results in both
+    /// or neither. A new grant changes only such a record; widening another would authorise kinds
+    /// never agreed for those steps or results.
     fn same_scope(&self, d: &Disclosure) -> bool {
         self.covers(d)
+            && self.tool_results == d.sends_tool_results()
             && self
                 .unknown_steps
                 .iter()
@@ -185,8 +203,8 @@ pub struct ConsentLedger {
 impl ConsentLedger {
     /// True when the user must be asked before this disclosure is sent. `now` is unix seconds;
     /// the model crate has no clock, so the caller supplies it. An agreement covers one app, one
-    /// connection, one destination and one capability, for the kinds of data it named, until it
-    /// lapses.
+    /// connection, one destination and one capability, for the kinds of data it named, and for
+    /// tool results only if it named them, until it lapses.
     pub fn needs_consent(&self, d: &Disclosure, now: u64) -> bool {
         if d.locality == Locality::Local {
             return false;
@@ -210,8 +228,8 @@ impl ConsentLedger {
     }
 
     /// Records the kinds in `d` with the given expiry for the same app, connection, destination,
-    /// capability and exact workflow-step set. The latest agreement sets the expiry of the kinds
-    /// it names; other kinds, capabilities and step sets keep theirs.
+    /// capability, exact workflow-step set and use of tool results. The latest agreement sets the
+    /// expiry of the kinds it names; every other agreement keeps its own.
     fn record(&mut self, d: &Disclosure, expires_at: Option<u64>) {
         let kinds = d.kinds();
         for r in self
@@ -243,6 +261,7 @@ impl ConsentLedger {
                 kinds,
                 expires_at,
                 unknown_steps: d.unknown_steps.clone(),
+                tool_results: d.sends_tool_results(),
             });
         }
     }

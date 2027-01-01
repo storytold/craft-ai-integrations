@@ -21,6 +21,9 @@ open_enum!(
         Mask => "mask",
         Reference => "reference",
         Context => "context",
+        // What the model said before, and what its tools answered: see `crate::chat`.
+        Assistant => "assistant",
+        ToolResult => "tool-result",
     }
 );
 

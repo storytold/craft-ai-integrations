@@ -27,6 +27,7 @@
 //! | [`store`] | [`StoreFile`], the launcher's versioned shared store |
 //! | [`picks`] | model presets: [`Pick`], the curated [`Catalog`], and [`picks::choose`] |
 //! | [`jpeg`] | the Extended XMP fragment cap every JPEG decoder checks first |
+//! | [`chat`] | conversations in `text.complete`: earlier replies, tool calls and their results |
 //! | [`segment`] | the `image.segment` contract: clicks, a box, and what a selection found |
 //! | [`spec`] | a provider described as data: types, checker and substitutions |
 //! | [`provider`] | the [`Provider`] trait |
@@ -42,6 +43,7 @@
 )]
 
 pub mod capability;
+pub mod chat;
 pub mod conformance;
 pub mod connection;
 pub mod consent;

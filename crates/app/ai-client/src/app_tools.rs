@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use craft_ai_core::chat::AssistantTurn;
 use craft_ai_core::{
     AppId, ConsentLedger, Event, JobState, Locality, Output, Payload, Request, Role,
 };
@@ -261,6 +262,32 @@ impl AppTools {
         ledger: &ConsentLedger,
         limit: Duration,
     ) -> Result<Vec<Output>, String> {
+        self.finish(plan, ledger, limit).map(outputs)
+    }
+
+    /// [`run_for`](Self::run_for) for a conversation: what the model said and the tools it asked
+    /// for, ready to go back with [`craft_ai_core::chat::with_assistant`]. `run` and `run_for`
+    /// return outputs only, so a request that offers tools must use this one.
+    ///
+    /// # Errors
+    /// As [`run_for`](Self::run_for), and when the model said nothing and asked for nothing.
+    pub fn reply_for(
+        &self,
+        plan: &Plan,
+        ledger: &ConsentLedger,
+        limit: Duration,
+    ) -> Result<AssistantTurn, String> {
+        let events = self.finish(plan, ledger, limit)?;
+        AssistantTurn::from_events(&events).ok_or_else(|| "The model sent no reply.".to_owned())
+    }
+
+    /// Starts the planned job, waits for it and returns every event of a job that succeeded.
+    fn finish(
+        &self,
+        plan: &Plan,
+        ledger: &ConsentLedger,
+        limit: Duration,
+    ) -> Result<Vec<Event>, String> {
         if limit.is_zero() {
             return Err(
                 "There is no time to wait for this tool, so it was not started.".to_owned(),
@@ -292,7 +319,7 @@ impl AppTools {
             }
         })?;
         match done.state {
-            JobState::Succeeded => Ok(outputs(done.events)),
+            JobState::Succeeded => Ok(done.events),
             JobState::Failed { error } => Err(error.message),
             JobState::Cancelled => Err("Cancelled.".to_owned()),
             _ => Err("The job did not finish.".to_owned()),
@@ -311,7 +338,7 @@ impl AppTools {
 }
 
 /// What a finished job produced: its outputs, then any streamed text as one text output, so a text
-/// tool's reply is not lost.
+/// tool's reply is not lost. Tool calls are left out; [`AppTools::reply_for`] returns them.
 fn outputs(events: Vec<Event>) -> Vec<Output> {
     let mut text = String::new();
     let mut outputs = Vec::new();
