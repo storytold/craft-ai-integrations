@@ -43,13 +43,21 @@ fn head(s: &str, n: usize) -> &str {
     s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i])
 }
 
-/// The first sentence of `description`, at most [`SUMMARY_CHARS`] characters.
+/// The first sentence of `description`, at most [`SUMMARY_CHARS`] characters. A dot ends it only
+/// before white space, so `.pdf`, `document.inspect` and `1.5` stay whole, and not after `e.g.` or
+/// `i.e.`.
 pub fn summary(description: &str) -> String {
-    let first = description
-        .split_inclusive(['.', '\n'])
-        .next()
-        .unwrap_or(description)
-        .trim();
+    let ends_sentence = |i: usize| {
+        let (before, after) = (&description[..i], &description[i + 1..]);
+        after.starts_with(char::is_whitespace)
+            && !before.ends_with("e.g")
+            && !before.ends_with("i.e")
+    };
+    let end = description
+        .char_indices()
+        .find(|&(i, c)| c == '\n' || (c == '.' && ends_sentence(i)))
+        .map_or(description.len(), |(i, _)| i + 1);
+    let first = description[..end].trim();
     if first.chars().count() <= SUMMARY_CHARS {
         return first.to_string();
     }
@@ -203,6 +211,16 @@ mod tests {
         assert!(find("late", [("a", t.as_slice())], 10).is_empty());
         assert_eq!(head("äöü", 2), "äö");
         assert_eq!(head("ab", 5), "ab");
+    }
+
+    #[test]
+    fn a_dot_inside_a_word_or_abbreviation_does_not_end_the_summary() {
+        for first in [
+            "Save the page as a file (.pdf, .svg), scaled 1.5 times.",
+            "Run a command by id, e.g. `layer.new`.",
+        ] {
+            assert_eq!(summary(&format!("{first} More text.")), first);
+        }
     }
 
     #[test]
